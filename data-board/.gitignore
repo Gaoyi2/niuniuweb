@@ -1,8 +1,0 @@
-node_modules/
-*.db
-*.db-wal
-*.db-shm
-deploy/.env
-deploy/data/
-backups/
-*.log

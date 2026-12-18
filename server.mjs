@@ -2682,7 +2682,9 @@ const ASSET_MIME = {
 };
 const assetFileCache = new Map();
 const PUBLIC_DIR = path.join(__dirname, 'public');
-const STARS_DIR = path.join(PUBLIC_DIR, 'stars');
+const STARS_DIR = fs.existsSync(path.join(__dirname, 'stars'))
+  ? path.join(__dirname, 'stars')
+  : path.join(PUBLIC_DIR, 'stars');
 function getPublicFileEntry(baseDir, relPath) {
   const clean = String(relPath || '').replace(/^\/+/, '');
   if (!clean || clean.includes('..') || clean.includes('\\')) return null;
@@ -2712,13 +2714,16 @@ function getAssetEntry(relPath) {
 
 const pageHtmlCache = new Map();
 function getPageHtml(filename, vars) {
-  const full = path.join(__dirname, 'public', filename);
+  const norm = String(filename || '').replace(/\\/g, '/');
+  const full = norm.startsWith('stars/')
+    ? path.join(STARS_DIR, norm.slice('stars/'.length))
+    : path.join(PUBLIC_DIR, norm);
   const st = fs.statSync(full);
   const resolved = {};
   let sig = `${st.mtimeMs}`;
   for (const [token, assetRel] of Object.entries(vars || {})) {
     const e = assetRel.startsWith('stars/')
-      ? getPublicFileEntry(PUBLIC_DIR, assetRel)
+      ? getPublicFileEntry(STARS_DIR, assetRel.slice('stars/'.length))
       : getAssetEntry(assetRel);
     const h = e ? e.hash : '0';
     resolved[token] = h;

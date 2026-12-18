@@ -1,8 +1,27 @@
 # 牛牛宇宙 · NIUNIU COSMOS
 
-一个面向直播公会与粉丝社区的 **实时直播数据看板 + 多主播独立内容站 + B站切片自动聚合 + 水友协作后台** 全栈一体化开源项目。
+一个面向直播公会与粉丝社区的 **实时直播数据看板 + 8 座可由粉丝独立 Fork 共建的主播内容站 + B站切片自动聚合 + 水友协作后台** 全栈开源项目。
 
 > 零前端构建依赖（纯原生 ES / HTML / CSS）、零重型中间件（Node.js 22 内置 `node:sqlite` + FTS5 中文全文检索）、Docker Compose + Caddy 一键部署上线。
+
+---
+
+## 参与共建 · 认领主播独立站
+
+8 位主播的专属网站全部独立存放在根目录 [`stars/`](stars/) 下，彼此完全隔离。**任意主播的粉丝都可以 Fork 本仓库，直接修改对应文件夹打造你心目中最酷的主播独立站，提交 PR 合并即可上线！**
+
+| 主播 | 独立站源码目录 | 线上路由 | 10 秒本地预览命令 |
+| :--- | :--- | :--- | :--- |
+| **了了** | [`stars/liaoliao/`](stars/liaoliao/) | `/star/liaoliao` | `node dev-preview.mjs` → `/star/liaoliao` |
+| **鲤鱼炫** | [`stars/liyuxuan/`](stars/liyuxuan/) | `/star/liyuxuan` | `node dev-preview.mjs` → `/star/liyuxuan` |
+| **乔乔乔大王** | [`stars/qiaoqiao/`](stars/qiaoqiao/) | `/star/qiaoqiao` | `node dev-preview.mjs` → `/star/qiaoqiao` |
+| **花生米** | [`stars/huashengmi/`](stars/huashengmi/) | `/star/huashengmi` | `node dev-preview.mjs` → `/star/huashengmi` |
+| **小唯** | [`stars/xiaowei/`](stars/xiaowei/) | `/star/xiaowei` | `node dev-preview.mjs` → `/star/xiaowei` |
+| **邦邦** | [`stars/bangbang/`](stars/bangbang/) | `/star/bangbang` | `node dev-preview.mjs` → `/star/bangbang` |
+| **凯文KING** | [`stars/kevin/`](stars/kevin/) | `/star/kevin` | `node dev-preview.mjs` → `/star/kevin` |
+| **小爽** | [`stars/xiaoshuang/`](stars/xiaoshuang/) | `/star/xiaoshuang` | `node dev-preview.mjs` → `/star/xiaoshuang` |
+
+👉 详细认领方式、免数据库实时预览教程与接口字段说明请见 **[粉丝共建指南 CONTRIBUTING.md](CONTRIBUTING.md)**。
 
 ---
 
@@ -38,27 +57,15 @@
 - **小红书双列错落主播专区**：内置 Medusa 分段筛选与实时搜索，展示每位主播实拍封面（支持后台上传覆盖）、实时流水/弹幕、站内切片/写真/留言数量徽章及三连直达入口。
 - **B站切片微信风格分享卡 × 实时应援墙**：定时自动同步 B站最新及高播名场面切片（含 SSRF 安全的站内防盗链封面缓存代理 `/api/bili-cover`），卡片点击直达原片；右侧内置全站水友应援墙与免注册快捷留言表单。
 
-### 2. 八座视觉完全独立的多页主播分站（`/star/<slug>`）
-- 每位主播拥有独立的明亮美学主题与专属导航结构，均内置 6 大社区频道：
-  - `#/home`：公告与请假时间线、新人导览卡、4 路快捷传送门
-  - `#/archive`：主播名片通行证、3 维人设标签卡、可检索折叠式梗百科、高光里程碑时间轴
-  - `#/clips`：B站微信风格切片分享卡库（支持站内 MP4 Range 流式播放）+ 波点质感表情包仓库
-  - `#/gallery`：错落写真壁纸与二创画廊（支持全屏灯箱与原图下载）
-  - `#/wall`：顶部 SVG 彩旗拉花 + 图钉微倾彩色便利贴应援墙（支持点赞与水友发言认证）
-  - `#/submit`：独立 4 通道水友投稿中心（先审后发 + IP 限流）
+### 2. 八座视觉完全独立的多页主播分站（`stars/<slug>/`）
+- 每位主播拥有独立的明亮美学主题与专属导航结构，默认内置 6 大社区频道（`#/home`、`#/archive`、`#/clips`、`#/gallery`、`#/wall`、`#/submit`），同时支持粉丝完全推倒自定义页面风格。
 
 ### 3. 实时虎牙数据中心（`/data`）
-- **零丢包常驻采集器（`collector.mjs`）**：订阅虎牙 WebSocket 实时推送，500ms 批量事务写入 SQLite，支持 5 分钟 Make-before-break 无缝重连、每日永久汇总表（`daily_room_stats`）与 60 天明细滚动清理。
-- **5 大数据分析频道**：
-  - `总览 #/`：全公会营收/弹幕趋势、阵营筛选、FTS5 三元组中文弹幕全文检索与用户弹窗档案
-  - `高光 #/highlights`：弹幕密度突刺雷达与 60 秒高光时刻上下文回放
-  - `对决与作息 #/arena`：双主播同周期 PK 横评、近 60 天出勤热力日历与 10×24 昼夜作息矩阵
-  - `欧非榜 #/gifters` & `#/gifter/<uid>`：活动门票与开奖产出双层归因分析（防止门票/奖品双算）、大哥实付/产出/盈亏排行与回报率明细
-  - `每日晚报 #/digest`：自动聚合全站高光奖项，支持原生 Canvas 2D 一键导出高清 PNG 战报长图
+- **零丢包常驻采集器（`collector.mjs`）**：订阅虎牙 WebSocket 实时推送，500ms 批量事务写入 SQLite，支持 5 分钟 Make-before-break 无缝重连、每日永久汇总表与 60 天明细滚动清理。
+- **5 大数据分析频道**：总览与 FTS5 中文弹幕检索、高光密度突刺雷达、双主播 PK 与 60 天出勤热力图、欧非消费榜（活动门票/产出防双算归因）、每日晚报及 Canvas 2D 高清 PNG 战报导出。
 
 ### 4. 多水友管理员 RBAC 协作后台（`/admin`）
-- 独立社区数据库 `cosmos.db`（与 `niuniu.db` 物理隔离，绝不与采集器争抢写锁）。
-- 支持总站长与分站水友管理员多账号权限隔离、主播实拍封面上传与重置、公告/人设/里程碑结构化编辑、一键手动触发 B站切片同步、删除屏蔽记忆（`bili_blocked`）、内容直发与审核队列、完整操作审计日志。
+- 独立社区数据库 `cosmos.db`（与 `niuniu.db` 物理隔离），支持多水友管理员权限隔离、实拍封面上传、公告/人设/里程碑编辑、一键触发 B站切片同步、删除屏蔽记忆与操作审计日志。
 
 ---
 
@@ -66,55 +73,66 @@
 
 ```text
 .
-├── data-board/
-│   ├── collector.mjs          # 虎牙 WebSocket 实时弹幕/礼物采集器
-│   ├── server.mjs             # HTTP API、数据看板服务与静态资源托管
-│   ├── cosmos.mjs             # 社区后端（cosmos.db、上传托管、RBAC、B站自动同步）
-│   ├── jce.mjs                # 轻量 JCE 协议编解码
-│   ├── rollup.mjs             # 每日汇总滚存与中文高频热词提取
-│   ├── spending.mjs           # 活动门票/产出归因引擎
-│   ├── migrate.mjs            # 幂等数据库迁移与回填脚本
-│   ├── config.json            # 主播房间与阵营配置
-│   ├── lottery_catalog.json   # 平台活动门票/奖品映射表
-│   ├── public/                # 零构建前端资源
-│   │   ├── cosmos.html        # 宇宙首页
-│   │   ├── index.html         # 实时数据中心（/data）
-│   │   ├── admin.html         # 水友协作后台（/admin）
-│   │   ├── assets/            # 样式与模块脚本（含 star-modules 通用套件）
-│   │   └── stars/             # 8 座主播独立多页站点
-│   └── deploy/                # Docker Compose + Caddy 生产部署配置与运维脚本
+├── stars/                     # ★ 8 座主播独立多页内容站（粉丝 Fork 魔改主目录）
+│   ├── liaoliao/              #   了了（index.html / style.css / app.js / cover.jpg）
+│   ├── liyuxuan/              #   鲤鱼炫
+│   ├── qiaoqiao/              #   乔乔乔大王
+│   ├── huashengmi/            #   花生米
+│   ├── xiaowei/               #   小唯
+│   ├── bangbang/              #   邦邦
+│   ├── kevin/                 #   凯文KING
+│   └── xiaoshuang/            #   小爽
+├── public/                    # 宇宙首页、数据中心、协作后台与公共模块套件
+│   ├── cosmos.html            #   宇宙总首页（/）
+│   ├── index.html             #   实时数据中心（/data）
+│   ├── admin.html             #   水友协作后台（/admin）
+│   └── assets/                #   公共样式脚本与 star-modules 通用套件
+├── deploy/                    # Docker Compose + Caddy 生产部署配置与运维脚本
+├── assets/screenshots/        # README 实拍展示图
 ├── openspec/                  # 功能演进规范归档
-├── LICENSE
-└── README.md
+├── dev-preview.mjs            # ★ 粉丝 10 秒免数据库本地预览脚本（npm run preview）
+├── server.mjs                 # Web 与 API 服务
+├── collector.mjs              # 虎牙 WebSocket 实时采集器
+├── cosmos.mjs                 # 社区后端（cosmos.db、上传托管、RBAC、B站自动同步）
+├── jce.mjs / rollup.mjs / spending.mjs / migrate.mjs
+├── config.json / lottery_catalog.json
+├── CONTRIBUTING.md            # ★ 粉丝认领与共建指南
+└── LICENSE                    # MIT License
 ```
 
 ---
 
 ## 快速开始
 
-### 本地开发运行
+### 方式 1：只改主播独立站（10 秒免数据库预览，推荐粉丝使用）
 
-要求 **Node.js >= 22.5**（使用内置 `node:sqlite`）。
+无需 `npm install`、无需数据库，Node.js 18+ 即可直接运行：
 
 ```bash
-cd data-board
+node dev-preview.mjs
+# 打开 http://127.0.0.1:3000/star/liaoliao 即可实时预览
+```
+
+### 方式 2：完整本地全栈运行
+
+要求 **Node.js >= 22.5**（内置 `node:sqlite`）：
+
+```bash
 npm install
 
-# 终端 1：启动实时采集器（可选，仅预览前台可跳过）
+# 终端 1：启动实时采集器（可选）
 node collector.mjs
 
-# 终端 2：启动 Web 与 API 服务（默认 http://127.0.0.1:3210）
+# 终端 2：启动完整 Web 与 API 服务（默认 http://127.0.0.1:3210）
 node server.mjs
 ```
 
-首次启动 `server.mjs` 时会自动初始化 `cosmos.db` 并在数据目录生成 `.cosmos_init_admin.txt`（包含初始总站长账号与随机密码），请登录后及时在 `/admin` 修改密码。
+### 方式 3：Docker Compose 生产部署
 
-### Docker Compose 生产部署
-
-完整运维与备份说明见 [data-board/deploy/ops-README.md](data-board/deploy/ops-README.md)：
+完整运维与备份说明见 [deploy/ops-README.md](deploy/ops-README.md)：
 
 ```bash
-cd data-board/deploy
+cd deploy
 cp .env.example .env
 # 编辑 .env 设置你的 DOMAIN（例如 example.com）
 docker compose up -d --build

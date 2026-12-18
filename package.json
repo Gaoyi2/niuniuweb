@@ -1,10 +1,11 @@
 {
-  "name": "niuniu-data-board",
+  "name": "niuniu-cosmos",
   "version": "1.0.0",
   "private": true,
-  "description": "虎牙弹幕礼物数据看板（采集 + API + 页面）",
-  "main": "collector.mjs",
+  "description": "牛牛宇宙（NIUNIU COSMOS）：虎牙实时数据看板 + 8 座主播独立内容站 + B站切片自动聚合",
+  "main": "server.mjs",
   "scripts": {
+    "preview": "node dev-preview.mjs",
     "collector": "node collector.mjs",
     "server": "node server.mjs",
     "start:api": "node server.mjs",

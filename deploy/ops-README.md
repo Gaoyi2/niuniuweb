@@ -6,7 +6,7 @@
 
 ```
 /opt/niuniu/
-├── src/                 # 代码（data-board 仓库内容，含 deploy/）
+├── src/                 # 代码（仓库根目录全部内容，含 stars/、public/、deploy/）
 ├── data/                # SQLite 数据（niuniu.db + -wal/-shm）
 ├── backups/             # 数据库备份（niuniu-*.db，保留 14 天）
 └── caddy/

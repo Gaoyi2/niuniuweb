@@ -1,0 +1,84 @@
+# 参与共建 · 粉丝认领主播独立站指南
+
+欢迎为 **牛牛宇宙（NIUNIU COSMOS）** 贡献创意与代码！
+
+本项目将 8 位主力主播的独立主页完全解耦为根目录 [`stars/`](stars/) 下的 8 个独立文件夹。无论你是想**整体重做某位主播的独立站视觉风格、增加专属互动彩蛋，还是优化某个页面的排版细节**，你只需要 Fork 仓库、专注修改对应主播的文件夹并提交 Pull Request，站长审核合并后即可直接上线！
+
+---
+
+## 1. 认领你的主播目录
+
+| 主播 | 专属目录 | 线上访问路径 | 当前视觉基调 |
+| :--- | :--- | :--- | :--- |
+| **了了** | [`stars/liaoliao/`](stars/liaoliao/) | `/star/liaoliao` | 法式胶片画报站 |
+| **鲤鱼炫** | [`stars/liyuxuan/`](stars/liyuxuan/) | `/star/liyuxuan` | 暖调日杂生活志 |
+| **乔乔乔大王** | [`stars/qiaoqiao/`](stars/qiaoqiao/) | `/star/qiaoqiao` | 奶油猫咖漫画站 |
+| **花生米** | [`stars/huashengmi/`](stars/huashengmi/) | `/star/huashengmi` | 日系毛绒手账站 |
+| **小唯** | [`stars/xiaowei/`](stars/xiaowei/) | `/star/xiaowei` | 樱粉豆奶云朵馆 |
+| **邦邦** | [`stars/bangbang/`](stars/bangbang/) | `/star/bangbang` | 法式玫瑰花房 |
+| **凯文KING** | [`stars/kevin/`](stars/kevin/) | `/star/kevin` | 白蓝热血日漫站 |
+| **小爽** | [`stars/xiaoshuang/`](stars/xiaoshuang/) | `/star/xiaoshuang` | 晴空樱花日记 |
+
+每个主播目录包含完全独立的 4 个文件（你也可以在该目录内自由新增本地静态资源）：
+- `index.html`：独立站点结构与导航栏
+- `style.css`：专属视觉样式与响应式布局
+- `app.js`：前端渲染与交互逻辑
+- `cover.jpg`：默认封面图（后台上传实拍封面时会自动覆盖，不影响本地开发）
+
+---
+
+## 2. 10 秒零配置本地预览（无需安装依赖 / 无需数据库）
+
+只要电脑装有 **Node.js 18+**，无需 `npm install`、无需运行采集器，直接执行：
+
+```bash
+git clone https://github.com/<你的用户名>/niuniuweb.git
+cd niuniuweb
+node dev-preview.mjs
+```
+
+启动后浏览器打开对应地址，例如：
+- 宇宙首页：`http://127.0.0.1:3000/`
+- 了了独立站：`http://127.0.0.1:3000/star/liaoliao`
+- 邦邦独立站：`http://127.0.0.1:3000/star/bangbang`
+
+`dev-preview.mjs` 会自动把 `/api/*` 与 `/uploads/*` 反向代理到线上只读接口，你修改 `stars/<slug>/` 里的任何 HTML/CSS/JS 后直接刷新页面，就能看到带着**真实直播状态、真实 B站切片、真实写真画廊与应援墙**的实时效果！
+
+> 如需测试本地投稿写入或协作后台，可运行 `npm install && node server.mjs`（需 Node.js >= 22.5）。
+
+---
+
+## 3. 前端可用接口速查
+
+在你的 `stars/<slug>/app.js` 中，可以直接请求以下同源接口，自由设计任何页面结构与动效：
+
+### 获取该主播全部数据：`GET /api/cosmos/star/<slug>`
+
+返回核心字段：
+- `star`：主播档案（`slug`、`room_id`、`name`、`badge_name`、`role`、`category`、`huya_url`、`avatar_proxy`、`cover_url`、`tagline`、`bio`、`announcement`、`tags`、`notices`、`persona`、`milestones`、`live: { live_status, revenue, chats }`）
+- `clips`：B站自动同步与水友投稿切片列表（`title`、`description`、`url`、`cover_url`、`duration`、`platform`、`author_nick`、`play_count`）
+- `gallery` / `wallpapers` / `stickers` / `fanart`：写真壁纸、表情包与二创作品列表
+- `memes`：直播间黑话词典列表（`term`、`meaning`、`category`、`example`）
+- `notes`：应援墙便签列表（`id`、`nick`、`content`、`pinned`、`likes`、`verified_chats`）
+
+### 公共复用模块（可选）
+
+如果不想从零手写图库灯箱、梗百科折叠、B站分享卡或投稿表单，可以直接在 `index.html` 引入公共套件：
+- `/assets/star-modules.css` & `/assets/star-modules.js`（自动继承你页面里的 `--sm-*` CSS 变量主题色）
+- 当然，你也可以**完全不用公共套件，100% 从零打造属于这位主播的独特网站**！
+
+---
+
+## 4. 提交 Pull Request 规范
+
+为了方便站长快速审核并安全合并上线，请遵守以下约定：
+
+1. **只改目标目录**：如果你是为某位主播设计独立站，PR 中**只修改 `stars/<slug>/` 目录内的文件**，不要误改后端文件或其他主播目录。
+2. **安全与隐私**：
+   - 不要引入来源不明的第三方外链 `<script>`；
+   - 所有动态渲染的文本（昵称、留言、标题、弹幕）必须做 HTML 转义，防止 XSS；
+   - 不要提交任何个人密钥、服务器地址或侵权大体积视频文件（图片单张建议压缩在 `500KB` 以内）。
+3. **兼容性与体验**：
+   - 保持桌面端（`1440px`）与手机端（`390px`）均无横向溢出；
+   - 保留顶部返回牛牛宇宙首页（`/`）与实时数据档案（`/data#/room/<room_id>`）的清晰入口。
+4. **附上预览截图**：在 PR 描述里贴上桌面端 + 手机端预览截图，审核通过后站长会第一时间合并部署到线上！
