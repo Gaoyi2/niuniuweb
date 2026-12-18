@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta name="theme-color" content="#F5F5F7">
+<title>牛牛宇宙 · NIUNIU COSMOS</title>
+<meta name="description" content="牛牛宇宙（NIUNIU COSMOS）：牛牛传媒实时虎牙数据中心与主播专属独立内容站。">
+<link rel="icon" type="image/png" href="/assets/logo.png?v=__V_LOGO__">
+<link rel="apple-touch-icon" href="/assets/logo.png?v=__V_LOGO__">
+<script>
+(function () {
+  var h = location.hash || '';
+  if (/^#\/(room|highlights|arena|gifters|gifter|digest)\b/.test(h)) {
+    location.replace('/data' + h);
+  }
+})();
+</script>
+<link rel="stylesheet" href="/assets/cosmos.css?v=__V_COSMOS_CSS__">
+</head>
+<body>
+
+<!-- ==================== 顶部 64px 建筑级玻璃顶栏（Bento × New Swiss） ==================== -->
+<header class="topbar" id="topBar">
+  <div class="tb-left">
+    <a class="tb-brand" href="/" aria-label="牛牛宇宙首页">
+      <img class="tb-logo" src="/assets/logo.png?v=__V_LOGO__" alt="牛牛宇宙" width="30" height="30">
+      <span>牛牛宇宙</span>
+    </a>
+    <span class="tb-slash" aria-hidden="true">/</span>
+    <span class="badge badge-ok" id="tbLiveBadge"><span class="dot"></span><span id="tbLiveBadgeTxt">实时同步中</span></span>
+    <nav class="tb-nav" aria-label="主导航">
+      <a class="tb-link is-on" href="/">首页</a>
+      <a class="tb-link" href="#hub">战报总览</a>
+      <a class="tb-link" href="#worlds">主播专区</a>
+      <a class="tb-link" href="#cinema">B站切片</a>
+      <a class="tb-link" href="/data">数据中心</a>
+      <a class="tb-link" href="/data#/gifters">欧非榜</a>
+      <a class="tb-link" href="/admin">协作后台</a>
+    </nav>
+  </div>
+  <div class="tb-right">
+    <button type="button" class="cmd-trigger" id="cmdOpenBtn" aria-label="打开快捷搜索面板">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+      <span>搜主播 / 页面…</span>
+      <span class="kbd">⌘K</span>
+    </button>
+    <button type="button" class="mob-search-btn" id="mobCmdBtn" aria-label="快捷搜索主播或页面">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+    </button>
+    <a class="btn btn-cta" href="/data">数据大盘<svg class="ni-ico ni-ico-ur" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.8 11.2L11.2 4.8"/><path d="M5.8 4.8h5.4v5.4"/></svg></a>
+  </div>
+</header>
+
+<!-- 移动端紧凑快捷导航条（仅 <= 1100px 显示） -->
+<nav class="mob-subnav" aria-label="移动端快捷导航">
+  <a class="ms-link is-on" href="/">星图首页</a>
+  <a class="ms-link" href="#hub">战报总览</a>
+  <a class="ms-link" href="#worlds">主播专区</a>
+  <a class="ms-link" href="#cinema">B站切片</a>
+  <a class="ms-link" href="/data#/gifters">欧非榜</a>
+  <a class="ms-link" href="/admin">协作后台</a>
+</nav>
+
+<!-- ==================== 60fps 全屏动态星环主舞台（实时弹幕气泡 + 底部高能快讯轨） ==================== -->
+<section class="cosmos-stage" id="cosmosStage" aria-label="牛牛宇宙动态交互星图">
+  <div class="cosmos-bg-wrap" id="cosmosBgWrap" aria-hidden="true">
+    <img class="cosmos-bg-img" src="/assets/cosmos-bg.jpg?v=__V_COSMOS_BG__" alt="" fetchpriority="high" decoding="async" width="1600" height="900">
+    <div class="cosmos-scrim"></div>
+  </div>
+  <canvas class="cosmos-canvas" id="cosmosCanvas" aria-hidden="true"></canvas>
+
+  <div class="stage-corner-left">
+    <div class="stage-live-chip">
+      <span class="pulse-dot" aria-hidden="true"></span>
+      <span id="stageLiveSummary">实时连接虎牙 10 间直播间…</span>
+    </div>
+    <h1 class="stage-h1">牛牛宇宙</h1>
+    <p class="stage-lead">全公会 10 间直播间实时脉搏 · 点击星体直达虎牙现场或进入主播独立世界。</p>
+  </div>
+
+  <div class="stage-corner-right">
+    <button type="button" class="motion-pill" id="motionToggle">
+      <span id="motionIcon" aria-hidden="true">⏸</span>
+      <span id="motionLabel">暂停动效</span>
+    </button>
+  </div>
+
+  <div class="orrery-wrap" id="orreryWrap">
+    <svg class="orrery-svg" viewBox="0 0 1000 580" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
+      <defs>
+        <radialGradient id="binaryAura" cx="50%" cy="50%" r="50%">
+          <stop offset="0%" stop-color="#FFFDF2" stop-opacity="0.76"/>
+          <stop offset="42%" stop-color="#FFD08A" stop-opacity="0.24"/>
+          <stop offset="100%" stop-color="#FFD08A" stop-opacity="0"/>
+        </radialGradient>
+      </defs>
+      <circle cx="500" cy="290" r="150" fill="url(#binaryAura)"/>
+      <g class="astro-outer">
+        <ellipse cx="500" cy="290" rx="442" ry="244" fill="none" stroke="rgba(255,250,235,0.34)" stroke-width="1" stroke-dasharray="2 8"/>
+      </g>
+      <g class="astro-inner">
+        <ellipse cx="500" cy="290" rx="112" ry="66" fill="none" stroke="rgba(255,245,215,0.44)" stroke-width="1" stroke-dasharray="4 6"/>
+      </g>
+      <ellipse class="orbit-track" data-tier="1" cx="500" cy="290" rx="205" ry="114" fill="none" stroke="rgba(255,250,238,0.52)" stroke-width="1.2"/>
+      <ellipse class="orbit-track" data-tier="2" cx="500" cy="290" rx="318" ry="174" fill="none" stroke="rgba(255,250,238,0.42)" stroke-width="1.15"/>
+      <ellipse class="orbit-track" data-tier="3" cx="500" cy="290" rx="420" ry="228" fill="none" stroke="rgba(255,250,238,0.35)" stroke-width="1.1"/>
+    </svg>
+    <div class="orrery-nodes" id="orreryNodes"></div>
+    <div class="live-bubble-layer" id="liveBubbleLayer" aria-hidden="true"></div>
+    <div class="star-card-shell" id="starPopover" hidden></div>
+  </div>
+
+  <div class="mob-cosmos" id="mobCosmos"></div>
+
+  <!-- 底部实时高能快讯轨 + 向下导览 -->
+  <div class="stage-bottom-dock">
+    <div class="pulse-dock" id="stagePulseDock" aria-label="牛牛宇宙实时快讯">
+      <span class="pulse-dock-tag"><span class="pulse-dot"></span>此刻现场</span>
+      <div class="pulse-dock-track" id="pulseDockTrack">
+        <span class="pulse-dock-item">正在同步全公会最新弹幕与高能礼物…</span>
+      </div>
+    </div>
+    <a class="stage-scroll-cue" href="#mainStart" aria-label="向下查看战报总览与主播专区">
+      <span>向下探索</span>
+      <svg class="ni-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
+    </a>
+  </div>
+  <div class="stage-horizon" aria-hidden="true"></div>
+</section>
+
+<!-- ==================== 宽幅 Bento × New Swiss 工作台主体（1440px） ==================== -->
+<main class="main-canvas" id="mainStart">
+  <div class="wrap">
+
+    <!-- 5 格今日公会实时脉搏条 -->
+    <section class="swiss-strip" aria-label="今日实时数据摘要">
+      <div class="swiss-cell">
+        <div class="swiss-k">今日公会总流水</div>
+        <div class="swiss-v is-accent" id="tbRevenue">¥--</div>
+      </div>
+      <div class="swiss-cell">
+        <div class="swiss-k">正在营业直播间</div>
+        <div class="swiss-v" id="tbLive">-- / 10</div>
+      </div>
+      <div class="swiss-cell">
+        <div class="swiss-k">今日实时弹幕</div>
+        <div class="swiss-v" id="tbChats">--</div>
+      </div>
+      <div class="swiss-cell">
+        <div class="swiss-k">今日人气榜首</div>
+        <div class="swiss-v" id="tbChamp" style="font-size:15px">--</div>
+      </div>
+      <div class="swiss-cell swiss-cell-act">
+        <a class="btn btn-cta" style="width:100%" href="/data">进入实时数据中心<svg class="ni-ico ni-ico-ur" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.8 11.2L11.2 4.8"/><path d="M5.8 4.8h5.4v5.4"/></svg></a>
+        <a class="btn btn-outline" style="width:100%" href="/data#/gifters">欧非消费榜</a>
+      </div>
+    </section>
+
+    <!-- [01] 牛牛传媒实时战报与全家福策展 -->
+    <section class="sec" id="hub">
+      <div class="head-row">
+        <div>
+          <div class="eyebrow">01 · 公会战报与全员合影</div>
+          <h2 class="h1">牛牛传媒总览与老板直通车</h2>
+        </div>
+        <div class="head-acts">
+          <a class="btn btn-outline" href="/data#/highlights">高光雷达</a>
+          <a class="btn btn-outline" href="/data#/digest">每日晚报</a>
+          <a class="btn btn-cta" href="/admin">水友协作后台<svg class="ni-ico ni-ico-ur" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.8 11.2L11.2 4.8"/><path d="M5.8 4.8h5.4v5.4"/></svg></a>
+        </div>
+      </div>
+
+      <div class="bento-grid">
+        <!-- 左 4 列通高：牛牛传媒全家福 -->
+        <div class="bento span-4 row-span-2 family-bento" id="family">
+          <div class="bento-kicker">
+            <span>牛牛传媒 · 全员全家福</span>
+            <span class="badge badge-accent">团魂纪念</span>
+          </div>
+          <button type="button" class="family-frame" id="familyPosterBtn" aria-label="点击全屏查看牛牛传媒全家福">
+            <img src="/assets/niuniu-family.jpg" alt="牛牛传媒全员全家福海报" loading="lazy" width="1080" height="1920">
+            <span class="family-zoom">点击放大预览</span>
+          </button>
+          <div class="family-foot">
+            <a class="btn btn-cta" style="flex:1" href="/assets/niuniu-family.jpg" download="牛牛传媒全家福.jpg">保存壁纸<svg class="ni-ico ni-ico-d" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3.2v6.6"/><path d="M5 7.2l3 3 3-3"/><path d="M3.2 12.6h9.6"/></svg></a>
+            <button type="button" class="btn btn-outline" id="familyOpenLightbox">全屏<svg class="ni-ico ni-ico-ur" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.8 11.2L11.2 4.8"/><path d="M5.8 4.8h5.4v5.4"/></svg></button>
+          </div>
+        </div>
+
+        <!-- 右上 8 列：老板 vs 牛牛员工 今日 KPI 实时拉锯战 + 全员直达 -->
+        <div class="bento span-8 dot-bg telemetry-bento">
+          <div class="bento-kicker">
+            <span>老板 vs 全员 · 今日 KPI 实时战报</span>
+            <span class="duel-quote-pill" id="duelHeadline">正在统计今日实时战况…</span>
+          </div>
+          <div class="tel-top">
+            <div>
+              <div class="big-num" id="bentoTotalRev">¥--</div>
+              <div class="tel-sub" id="bentoSubText">正在同步 10 间虎牙直播间官方实时流水与弹幕…</div>
+            </div>
+            <div class="tel-mini-kpis">
+              <div><div class="swiss-k">今日活跃水友</div><div class="mono tel-mini-v" id="bentoActiveUsers">--</div></div>
+              <div><div class="swiss-k">员工今日领跑</div><div class="tel-mini-v" id="bentoTopStaff" style="color:var(--accent)">--</div></div>
+            </div>
+          </div>
+
+          <!-- 三方 KPI 实时拉锯条（黑心大老板 vs 牛牛老板 vs 牛牛员工） -->
+          <div class="duel-box" id="bossDuelBox"></div>
+
+          <!-- 全员 10 格流水占比微条 + 头像直达 -->
+          <div class="seg-head">
+            <span>全员今日流水占比</span>
+            <span class="mono" id="segHoverHint">悬停色块查看每位主播占比，点击直达</span>
+          </div>
+          <div class="seg-bar" id="revSegBar" aria-label="各主播流水占比分段条"></div>
+          <div class="family-roster" id="familyRoster"></div>
+        </div>
+
+        <!-- 右下 8 列（4 + 4）：双老板直通虎牙 -->
+        <div class="span-8 boss-bento-pair" id="bossSplit"></div>
+      </div>
+    </section>
+
+    <!-- [02] 主播专区 · 宽幅小红书双列错落瀑布流 + Medusa 分段筛选 -->
+    <section class="sec" id="worlds">
+      <div class="head-row">
+        <div>
+          <div class="eyebrow">02 · 8 座独立多页主播主页</div>
+          <h2 class="h1">主播专区</h2>
+        </div>
+        <div class="filter-bar">
+          <div class="seg-tabs" id="worldFilterTabs" role="tablist" aria-label="主播筛选">
+            <button type="button" class="seg-tab active" data-wfilter="all">全部 8</button>
+            <button type="button" class="seg-tab" data-wfilter="live">直播中</button>
+            <button type="button" class="seg-tab" data-wfilter="CS2">CS2</button>
+            <button type="button" class="seg-tab" data-wfilter="无畏契约">无畏契约</button>
+          </div>
+          <input type="search" class="filter-inp" id="worldSearchInp" placeholder="搜主播名 / 房间号 / 粉丝牌…">
+        </div>
+      </div>
+      <div class="worlds-showcase" id="worldsShowcase"></div>
+    </section>
+
+    <!-- [03] B站热门切片分享卡 × 全站水友实时应援墙 -->
+    <section class="sec" id="cinema">
+      <div class="head-row">
+        <div>
+          <div class="eyebrow">03 · B站自动同步切片 × 水友互动应援</div>
+          <h2 class="h1">B站切片精选与水友应援墙</h2>
+        </div>
+        <div class="head-acts">
+          <a class="btn btn-outline" href="/star/liaoliao#/clips">逛全部切片</a>
+          <a class="btn btn-outline" href="/admin">打开水友协作后台<svg class="ni-ico ni-ico-ur" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.8 11.2L11.2 4.8"/><path d="M5.8 4.8h5.4v5.4"/></svg></a>
+        </div>
+      </div>
+
+      <div class="bento-grid cinema-grid">
+        <!-- 左 7 列：B站微信风格分享卡网格 + 精选画廊条 -->
+        <div class="bento span-7 cinema-bento">
+          <div class="bento-kicker">
+            <span>B站最新切片 · 点击卡片直达原片</span>
+            <span class="badge badge-bili" id="cinemaNowBadge"><span class="dot"></span>定时自动同步</span>
+          </div>
+          <div class="bili-filter-row" id="biliFilterRow" role="tablist" aria-label="按主播筛选 B站切片"></div>
+          <div class="bili-card-grid" id="cinemaStage"></div>
+          <div class="cinema-gal-head">
+            <span>最新上架写真与二创</span>
+            <span class="mono" style="color:var(--ink-3)">点击看大图</span>
+          </div>
+          <div class="cinema-gal-strip" id="cinemaGalStrip"></div>
+        </div>
+
+        <!-- 右 5 列：实时水友应援墙 + 首页快捷留言表单 -->
+        <div class="bento span-5 wall-bento">
+          <div class="bento-kicker">
+            <span>全站水友应援墙</span>
+            <span class="mono" id="wallCountHint" style="color:var(--ink-2)">实时收录</span>
+          </div>
+          <div class="wall-feed" id="wallFeed"></div>
+          <form class="wall-quick-form" id="quickWallForm">
+            <div class="wqf-title">顺手留下一句应援，一起点亮牛牛宇宙</div>
+            <div class="wqf-row">
+              <select class="wqf-inp" id="wqfStar" aria-label="选择主播"></select>
+              <input class="wqf-inp" id="wqfNick" type="text" maxlength="20" placeholder="你的水友昵称" required>
+            </div>
+            <div class="wqf-row wqf-row-msg">
+              <input class="wqf-inp" id="wqfContent" type="text" maxlength="140" placeholder="写一句夸夸、接梗或应援…" required>
+              <button type="submit" class="btn btn-cta" id="wqfSubmitBtn">发送应援</button>
+            </div>
+            <div class="wqf-msg" id="wqfFeedback" aria-live="polite"></div>
+          </form>
+        </div>
+      </div>
+    </section>
+
+  </div>
+</main>
+
+<footer class="ed-foot">
+  <div class="wrap ed-foot-in">
+    <div class="ef-brand">
+      <img src="/assets/logo.png?v=__V_LOGO__" alt="牛牛宇宙" width="24" height="24" loading="lazy">
+      <span class="ef-title">牛牛宇宙 · NIUNIU COSMOS</span>
+      <span class="tb-slash">/</span>
+      <span class="ef-sub">虎牙实时数据中心 × 主播专属内容站</span>
+    </div>
+    <div class="ef-links">
+      <a href="/data">实时数据</a>
+      <a href="/data#/highlights">高光雷达</a>
+      <a href="/data#/gifters">欧非消费榜</a>
+      <a href="/data#/digest">每日晚报</a>
+      <a href="/admin">水友协作后台</a>
+    </div>
+  </div>
+</footer>
+
+<!-- 全家福 / 画廊通用大图弹窗 -->
+<dialog class="ni-dialog" id="familyDialog" aria-label="大图预览">
+  <div class="nd-head">
+    <strong id="dialogTitle">牛牛传媒全员全家福</strong>
+    <div style="display:flex;gap:8px;align-items:center">
+      <a class="btn btn-outline" style="padding:5px 11px;font-size:12px" id="dialogStarLink" href="/#worlds" hidden>逛 TA 主页</a>
+      <a class="btn btn-cta" style="padding:5px 11px;font-size:12px" id="dialogDownload" href="/assets/niuniu-family.jpg" download="牛牛传媒全家福.jpg">下载原图<svg class="ni-ico ni-ico-d" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3.2v6.6"/><path d="M5 7.2l3 3 3-3"/><path d="M3.2 12.6h9.6"/></svg></a>
+      <button type="button" class="btn btn-outline" style="padding:5px 10px" id="familyDialogClose" aria-label="关闭">✕</button>
+    </div>
+  </div>
+  <div class="nd-body">
+    <img id="dialogImg" src="/assets/niuniu-family.jpg" alt="大图预览">
+  </div>
+</dialog>
+
+<!-- ⌘K 快捷命令面板 -->
+<dialog class="cmd-dialog" id="cmdDialog" aria-label="快捷跳转命令面板">
+  <div class="cmd-head">
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+    <input type="search" id="cmdInput" placeholder="输入主播名、房间号、粉丝牌或页面关键词…" autocomplete="off">
+    <span class="kbd">ESC</span>
+  </div>
+  <div class="cmd-list" id="cmdList"></div>
+</dialog>
+
+<script defer src="/assets/cosmos.js?v=__V_COSMOS_JS__"></script>
+</body>
+</html>

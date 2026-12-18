@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta name="theme-color" content="#F5F5F7">
+<title>牛牛宇宙 · 实时数据</title>
+<link rel="icon" type="image/png" href="assets/logo.png?v=__V_LOGO__">
+<link rel="apple-touch-icon" href="assets/logo.png?v=__V_LOGO__">
+<link rel="preconnect" href="https://huyaimg.msstatic.com">
+<link rel="dns-prefetch" href="https://huyaimg.msstatic.com">
+<script>
+(function () {
+  try {
+    var h = location.hash || '';
+    var m = /^#\/room\/([^/?#]+)/.exec(h);
+    var url = m ? ('api/room/' + encodeURIComponent(decodeURIComponent(m[1])) + '?range=today&compare=1')
+      : ((!h || h === '#' || h === '#/') ? 'api/overview?range=today&compare=1' : '');
+    if (url) window.__PREFETCH__ = { url: url, promise: fetch(url, { cache: 'no-store', headers: { Accept: 'application/json' } }) };
+  } catch (e) {}
+})();
+</script>
+<link rel="stylesheet" href="assets/app.css?v=__V_CSS__">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="wrap topbar-in">
+    <a class="brand" href="/" title="返回牛牛宇宙星图首页" aria-label="返回牛牛宇宙星图首页">
+      <img class="logo" src="/assets/logo.png?v=__V_LOGO__" alt="牛牛宇宙" width="34" height="34">
+      <span class="brand-txt">
+        <span class="brand-name">牛牛宇宙</span>
+        <span class="brand-sub mono">DATA CENTER</span>
+      </span>
+    </a>
+    <nav class="topnav" id="topnav" aria-label="主频道">
+      <a class="tn-link is-on" href="#/" data-nav="overview">
+        <svg class="tn-ic" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>
+        <span>总览</span>
+      </a>
+      <a class="tn-link" href="#/highlights" data-nav="highlights">
+        <svg class="tn-ic" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2L3 14h7l-1 8 10-12h-7l1-8z"/></svg>
+        <span>高光</span>
+      </a>
+      <a class="tn-link" href="#/arena" data-nav="arena">
+        <svg class="tn-ic" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 17.5L3 6V3h3l11.5 11.5"/><path d="M13 19l6-6"/><path d="M16 16l4 4"/><path d="M19 21l2-2"/><path d="M14.5 6.5L18 3h3v3l-3.5 3.5"/><path d="M5 14l4 4"/><path d="M7 17l-3 3"/><path d="M3 19l2 2"/></svg>
+        <span>对决与作息</span>
+      </a>
+      <a class="tn-link" href="#/gifters" data-nav="gifters">
+        <svg class="tn-ic" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2l2.6 5.4L20 8.5l-4 4 .9 5.5L12 15.4 7.1 18l.9-5.5-4-4 5.4-1.1L12 2z"/></svg>
+        <span>欧非榜</span>
+      </a>
+      <a class="tn-link" href="#/digest" data-nav="digest">
+        <svg class="tn-ic" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 22h16a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v16a2 2 0 0 1-2 2zm0 0a2 2 0 0 1-2-2v-9c0-1.1.9-2 2-2h2"/><path d="M18 14h-8"/><path d="M15 18h-5"/><path d="M10 6h8v4h-8z"/></svg>
+        <span>晚报</span>
+      </a>
+    </nav>
+    <div class="top-right">
+      <button type="button" class="kbtn" data-action="open-palette" aria-haspopup="dialog" aria-label="搜索主播、水友或弹幕">
+        <svg class="ic" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.4-3.4"/></svg>
+        <span class="kbtn-txt">搜索主播 / 水友 / 弹幕…</span>
+        <span class="kbtn-mob">搜人/弹幕</span>
+        <kbd class="kbd kbd-btn" id="kbdTop">Ctrl K</kbd>
+      </button>
+      <button type="button" class="live-tag live-btn" id="liveToggle" data-action="toggle-pause" aria-pressed="false" title="点击暂停或继续每 15 秒自动刷新"><i class="live-dot" aria-hidden="true"></i><span class="live-txt" id="liveTxt">实时采集</span></button>
+      <span class="clock mono" id="clock" title="最近刷新时间">--:--:--</span>
+      <button type="button" class="icon-btn top-ref" data-action="refresh" title="立即刷新数据" aria-label="立即刷新数据">
+        <svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.9-3M4 4v4h4M4 13a8 8 0 0 0 14.9 3M20 20v-4h-4"/></svg>
+      </button>
+    </div>
+  </div>
+</header>
+<div class="progress" id="progress" aria-hidden="true"></div>
+
+<main class="wrap main">
+  <div id="view"></div>
+</main>
+<div id="modalRoot"></div>
+<div id="paletteRoot"></div>
+
+<script defer src="assets/app.js?v=__V_JS__"></script>
+</body>
+</html>

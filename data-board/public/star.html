@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>星球加载中… · 牛牛宇宙</title>
+<link rel="icon" type="image/png" href="/assets/logo.png?v=__V_LOGO__">
+<link rel="stylesheet" href="/assets/star.css?v=__V_STAR_CSS__">
+</head>
+<body class="star-body">
+
+<header class="s-nav">
+  <div class="s-wrap s-nav-in">
+    <a class="s-back" href="/">
+      <img src="/assets/logo.png?v=__V_LOGO__" alt="牛牛宇宙" width="28" height="28">
+      <span><svg class="ni-ico ni-ico-l" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.5 8H3.5"/><path d="M7.5 4L3.5 8l4 4"/></svg>返回牛牛宇宙</span>
+    </a>
+    <div class="s-sibs" id="siblingBar" aria-label="切换主播星球"></div>
+    <div class="s-nav-right">
+      <a class="s-nav-btn" href="/data">数据中心</a>
+      <a class="s-nav-btn is-muted" href="/admin">后台</a>
+    </div>
+  </div>
+</header>
+
+<main class="s-wrap s-main" id="starApp">
+  <div class="s-loading">正在跃迁至目标星球…</div>
+</main>
+
+<!-- 原生模态弹窗：投稿（梗 / 切片 / 壁纸表情包二创）与图片灯箱 -->
+<dialog class="s-dialog" id="submitDialog" closedby="any" aria-labelledby="submitDialogTitle">
+  <div class="sd-head">
+    <h1 class="sd-title" id="submitDialogTitle">水友投稿</h1>
+    <button type="button" class="sd-close" id="submitDialogClose" aria-label="关闭">✕</button>
+  </div>
+  <form class="sd-body" id="submitForm"></form>
+</dialog>
+
+<dialog class="s-dialog s-lightbox" id="lightboxDialog" closedby="any" aria-labelledby="lbTitle">
+  <div class="sd-head">
+    <h1 class="sd-title" id="lbTitle">图片预览</h1>
+    <button type="button" class="sd-close" id="lbClose" aria-label="关闭">✕</button>
+  </div>
+  <div class="lb-body" id="lbBody"></div>
+</dialog>
+
+<div class="s-toast" id="starToast" role="status" aria-live="polite" hidden></div>
+
+<script defer src="/assets/star.js?v=__V_STAR_JS__"></script>
+</body>
+</html>

@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta name="theme-color" content="#FAF6EF">
+<title>了了 · LIAOLIAO FILM ZINE — 独立法式胶片画报站</title>
+<meta name="description" content="了了【牛牛】独立专属网站：法式胶片画报风格，包含刊首封面、名场面放映室、胶片壁纸画廊、表情包暗房、黑话词典与手写信签墙。">
+<link rel="icon" type="image/png" href="/assets/logo.png?v=__V_LOGO__">
+<link rel="stylesheet" href="/assets/star-modules.css?v=20261219c">
+<link rel="stylesheet" href="/stars/liaoliao/style.css?v=__V_CSS__">
+</head>
+<body>
+
+<!-- 顶栏刊号条 -->
+<div class="zine-meta-bar">
+  <div class="z-wrap zm-in">
+    <div class="zm-left">
+      <a class="zm-back" href="/"><svg class="ni-ico ni-ico-l" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.5 8H3.5"/><path d="M7.5 4L3.5 8l4 4"/></svg>返回牛牛宇宙</a>
+      <span class="zm-sep" aria-hidden="true">/</span>
+      <span class="zm-issue">ISSUE № 01 · HUYA 31460383 · 粉丝牌 i了</span>
+    </div>
+    <div class="zm-right">
+      <span class="zm-live" id="zmLiveStatus">正在连接直播状态…</span>
+      <a class="zm-link" href="/data#/room/31460383">实时数据档案</a>
+      <a class="zm-link" href="/admin">编辑部后台</a>
+    </div>
+  </div>
+</div>
+
+<!-- 法式画报独立刊头 + 多页导航菜单 -->
+<header class="zine-masthead">
+  <div class="z-wrap">
+    <div class="mh-top">
+      <a class="mh-brand" href="#/home">
+        <span class="mh-en">LIAOLIAO FILM ZINE</span>
+        <span class="mh-zh">了了画报</span>
+      </a>
+      <div class="mh-actions">
+        <a class="z-btn z-btn-ghost" href="#/submit">水友投稿</a>
+        <a class="z-bib" href="https://www.huya.com/31460383" target="_blank" rel="noopener noreferrer">
+          <span>虎牙直播间</span>
+          <span class="z-bib-orb" aria-hidden="true"><svg class="ni-ico ni-ico-ur" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.8 11.2L11.2 4.8"/><path d="M5.8 4.8h5.4v5.4"/></svg></span>
+        </a>
+      </div>
+    </div>
+
+    <nav class="mh-nav" id="zineNav" aria-label="了了主页栏目导航">
+      <a class="mn-item is-on" href="#/home" data-route="home"><span>01</span> 首页</a>
+      <a class="mn-item" href="#/archive" data-route="archive"><span>02</span> 档案入坑</a>
+      <a class="mn-item" href="#/clips" data-route="clips"><span>03</span> 切片与表情包</a>
+      <a class="mn-item" href="#/gallery" data-route="gallery"><span>04</span> 写真画廊</a>
+      <a class="mn-item" href="#/wall" data-route="wall"><span>05</span> 应援留言墙</a>
+      <a class="mn-item" href="#/submit" data-route="submit"><span>06</span> 水友投稿</a>
+    </nav>
+  </div>
+</header>
+
+<!-- 多页动态视口 -->
+<main class="z-wrap z-main" id="zineView" aria-live="polite">
+  <div class="z-loading">正在显影当期画报…</div>
+</main>
+
+<!-- 独立杂志封底页脚 -->
+<footer class="zine-footer">
+  <div class="z-wrap zf-in">
+    <div class="zf-left">
+      <div class="zf-mark">LIAOLIAO FILM ZINE · ISSUE № 01</div>
+      <div class="zf-sub">牛牛宇宙 · 八星独立站点之一 · 实时联动虎牙房间 31460383</div>
+    </div>
+    <div class="zf-links">
+      <a href="#/home">首页</a>
+      <a href="#/archive">档案</a>
+      <a href="#/clips">切片</a>
+      <a href="#/gallery">画廊</a>
+      <a href="#/wall">应援墙</a>
+      <a href="#/submit">投稿</a>
+      <a href="/">返回首页</a>
+    </div>
+  </div>
+</footer>
+
+<!-- 原生 <dialog> 投稿箱 & 暗房灯箱 -->
+<dialog class="z-dialog" id="submitDialog" closedby="any" aria-labelledby="sdTitle">
+  <div class="zd-head">
+    <h1 class="zd-title" id="sdTitle">向了了编辑部投稿</h1>
+    <button type="button" class="zd-close" id="sdClose" aria-label="关闭">✕</button>
+  </div>
+  <form class="zd-body" id="submitForm"></form>
+</dialog>
+
+<dialog class="z-dialog z-lightbox" id="lightboxDialog" closedby="any" aria-labelledby="lbTitle">
+  <div class="zd-head">
+    <h1 class="zd-title" id="lbTitle">暗房原图预览</h1>
+    <button type="button" class="zd-close" id="lbClose" aria-label="关闭">✕</button>
+  </div>
+  <div class="zl-body" id="lbBody"></div>
+</dialog>
+
+<div class="z-toast" id="zineToast" role="status" aria-live="polite" hidden></div>
+
+<script defer src="/assets/star-modules.js?v=20261219c"></script>
+<script defer src="/stars/liaoliao/app.js?v=__V_JS__"></script>
+</body>
+</html>

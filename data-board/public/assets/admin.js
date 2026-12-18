@@ -1,0 +1,789 @@
+/* 牛牛宇宙 · 多水友管理员协作后台逻辑 */
+(function () {
+  'use strict';
+
+  var root = document.getElementById('adminRoot');
+  var toastEl = document.getElementById('adminToast');
+  var pwDialog = document.getElementById('pwDialog');
+  var pwForm = document.getElementById('pwForm');
+  var pwClose = document.getElementById('pwClose');
+
+  var state = {
+    admin: null,
+    stars: [],
+    tab: 'pending', // 'pending' | 'content' | 'users'
+    selectedStar: '',
+    pending: { total: 0, notes: [], memes: [], clips: [], gallery: [] },
+    starDetail: null,
+    createKind: 'clip', // 'clip' | 'gallery' | 'meme'
+    users: [],
+    logs: [],
+  };
+
+  var toastTimer = null;
+  function esc(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+  function toast(msg) {
+    if (!toastEl) return;
+    toastEl.textContent = msg;
+    toastEl.hidden = false;
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { toastEl.hidden = true; }, 3200);
+  }
+  function fmtTime(ts) {
+    if (!ts) return '—';
+    var d = new Date(Number(ts));
+    var p = function (n) { return String(n).padStart(2, '0'); };
+    return (d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+  }
+  function readFileAsDataUrl(file) {
+    return new Promise(function (resolve, reject) {
+      var fr = new FileReader();
+      fr.onload = function () { resolve(fr.result); };
+      fr.onerror = reject;
+      fr.readAsDataURL(file);
+    });
+  }
+  async function api(url, opts) {
+    var r = await fetch(url, opts || { cache: 'no-store' });
+    var j = await r.json().catch(function () { return {}; });
+    if (!r.ok) throw new Error(j.error || ('请求失败 ' + r.status));
+    return j;
+  }
+
+  if (pwClose && pwDialog) pwClose.addEventListener('click', function () { pwDialog.close(); });
+  if (pwForm) {
+    pwForm.addEventListener('submit', async function (e) {
+      e.preventDefault();
+      var fd = new FormData(pwForm);
+      try {
+        await api('/api/admin/password', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ old_password: fd.get('old_password'), new_password: fd.get('new_password') }),
+        });
+        pwForm.reset();
+        pwDialog.close();
+        toast('密码修改成功！');
+      } catch (err) { toast(err.message); }
+    });
+  }
+
+  function renderLogin(errMsg) {
+    root.innerHTML =
+      '<div class="a-login-wrap">' +
+        '<form class="a-login-card" id="loginForm">' +
+          '<div class="al-head">' +
+            '<img src="/assets/logo.png" alt="牛牛宇宙" width="42" height="42">' +
+            '<div><h1 class="al-title">牛牛宇宙 · 水友协作后台</h1><div class="al-sub">总站长与水友分站管理员内容协作工作台</div></div>' +
+          '</div>' +
+          (errMsg ? '<div style="margin-bottom:12px;padding:9px 12px;border-radius:10px;background:#FEF2F2;color:#DC2626;font-size:12.5px">' + esc(errMsg) + '</div>' : '') +
+          '<div class="a-field"><label>管理员账号</label><input class="a-inp" name="username" required autocomplete="username" placeholder="输入用户名（如 admin）" autofocus></div>' +
+          '<div class="a-field"><label>登录密码</label><input class="a-inp" type="password" name="password" required autocomplete="current-password" placeholder="输入密码"></div>' +
+          '<button type="submit" class="a-btn a-btn-primary" style="width:100%;height:40px;margin-top:4px">登录管理后台</button>' +
+          '<div style="margin-top:14px;text-align:center;font-size:12px;color:var(--muted)"><a href="/"><svg class="ni-ico ni-ico-l" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.5 8H3.5"/><path d="M7.5 4L3.5 8l4 4"/></svg>返回牛牛宇宙首页</a></div>' +
+        '</form>' +
+      '</div>';
+    var f = document.getElementById('loginForm');
+    f.addEventListener('submit', async function (e) {
+      e.preventDefault();
+      var fd = new FormData(f);
+      try {
+        await api('/api/admin/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username: fd.get('username'), password: fd.get('password') }),
+        });
+        await boot();
+      } catch (err) {
+        renderLogin(err.message);
+      }
+    });
+  }
+
+  function starNameOf(slug) {
+    var hit = state.stars.find(function (s) { return s.slug === slug; });
+    return hit ? hit.name.replace(/【牛牛】/g, '') : slug;
+  }
+
+  function renderPendingTab() {
+    var P = state.pending;
+    if (!P.total) {
+      return '<div class="a-card"><h2>待审核收件箱</h2><div class="a-empty">当前没有待审核的水友留言或投稿，全部处理完毕啦！</div></div>';
+    }
+    var blocks = '';
+    if (P.notes.length) {
+      blocks += '<div class="a-card"><h2>待审核应援留言 <span>' + P.notes.length + '</span></h2><div class="a-list">' + P.notes.map(function (n) {
+        return '<div class="a-item"><div class="a-item-main">' +
+          '<div class="a-item-head"><span class="a-chip is-hot">' + esc(starNameOf(n.star_slug)) + '</span><span class="a-chip">应援留言</span><span>@' + esc(n.nick) + (n.huya_uid ? (' · UID ' + esc(n.huya_uid)) : '') + ' · ' + fmtTime(n.created_at) + '</span></div>' +
+          '<div class="a-item-txt">' + esc(n.content) + '</div>' +
+        '</div><div class="a-item-acts">' +
+          '<button type="button" class="a-btn a-btn-ok a-btn-sm" data-mod="wall|' + n.id + '|approve">通过上架</button>' +
+          '<button type="button" class="a-btn a-btn-danger a-btn-sm" data-mod="wall|' + n.id + '|reject">驳回</button>' +
+        '</div></div>';
+      }).join('') + '</div></div>';
+    }
+    if (P.clips.length) {
+      blocks += '<div class="a-card"><h2>待审核名场面切片 <span>' + P.clips.length + '</span></h2><div class="a-list">' + P.clips.map(function (c) {
+        return '<div class="a-item">' +
+          (c.cover_url ? '<img class="a-thumb" src="' + esc(c.cover_url) + '" alt="">' : '') +
+          '<div class="a-item-main">' +
+            '<div class="a-item-head"><span class="a-chip is-hot">' + esc(starNameOf(c.star_slug)) + '</span><span class="a-chip">' + esc(c.platform) + '</span><span>@' + esc(c.author_nick) + '</span></div>' +
+            '<div class="a-item-txt"><b>' + esc(c.title) + '</b></div>' +
+            '<div class="a-item-sub"><a href="' + esc(c.url) + '" target="_blank" rel="noopener noreferrer" style="color:var(--accent)">' + esc(c.url) + '<svg class="ni-ico ni-ico-ur" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.8 11.2L11.2 4.8"/><path d="M5.8 4.8h5.4v5.4"/></svg></a></div>' +
+          '</div><div class="a-item-acts">' +
+            '<button type="button" class="a-btn a-btn-ok a-btn-sm" data-mod="clip|' + c.id + '|approve">通过上架</button>' +
+            '<button type="button" class="a-btn a-btn-danger a-btn-sm" data-mod="clip|' + c.id + '|reject">驳回</button>' +
+          '</div></div>';
+      }).join('') + '</div></div>';
+    }
+    if (P.gallery.length) {
+      blocks += '<div class="a-card"><h2>待审核壁纸 / 表情包 / 二创 <span>' + P.gallery.length + '</span></h2><div class="a-list">' + P.gallery.map(function (g) {
+        return '<div class="a-item">' +
+          '<a href="' + esc(g.image_url) + '" target="_blank" rel="noopener noreferrer"><img class="a-thumb" src="' + esc(g.image_url) + '" alt=""></a>' +
+          '<div class="a-item-main">' +
+            '<div class="a-item-head"><span class="a-chip is-hot">' + esc(starNameOf(g.star_slug)) + '</span><span class="a-chip">' + esc(g.kind) + '</span><span>@' + esc(g.author_nick) + '</span></div>' +
+            '<div class="a-item-txt"><b>' + esc(g.title) + '</b></div>' +
+          '</div><div class="a-item-acts">' +
+            '<button type="button" class="a-btn a-btn-ok a-btn-sm" data-mod="gallery|' + g.id + '|approve">通过上架</button>' +
+            '<button type="button" class="a-btn a-btn-danger a-btn-sm" data-mod="gallery|' + g.id + '|reject">驳回</button>' +
+          '</div></div>';
+      }).join('') + '</div></div>';
+    }
+    if (P.memes.length) {
+      blocks += '<div class="a-card"><h2>待审核梗百科 <span>' + P.memes.length + '</span></h2><div class="a-list">' + P.memes.map(function (m) {
+        return '<div class="a-item"><div class="a-item-main">' +
+          '<div class="a-item-head"><span class="a-chip is-hot">' + esc(starNameOf(m.star_slug)) + '</span><span class="a-chip">' + esc(m.category) + '</span><span>@' + esc(m.author_nick) + '</span></div>' +
+          '<div class="a-item-txt"><b>' + esc(m.term) + '</b>：' + esc(m.meaning) + '</div>' +
+        '</div><div class="a-item-acts">' +
+          '<button type="button" class="a-btn a-btn-ok a-btn-sm" data-mod="meme|' + m.id + '|approve">通过上架</button>' +
+          '<button type="button" class="a-btn a-btn-danger a-btn-sm" data-mod="meme|' + m.id + '|reject">驳回</button>' +
+        '</div></div>';
+      }).join('') + '</div></div>';
+    }
+    return blocks;
+  }
+
+  function renderContentTab() {
+    if (!state.stars.length) {
+      return '<div class="a-card"><div class="a-empty">总站长尚未给你分配可管理的主播星球，请联系总站长勾选权限。</div></div>';
+    }
+    var pills = '<div class="a-star-pills">' + state.stars.map(function (s) {
+      return '<button type="button" class="a-sp' + (s.slug === state.selectedStar ? ' is-on' : '') + '" data-sel-star="' + esc(s.slug) + '">' +
+        '<img src="' + esc(s.avatar_proxy) + '" alt=""><span>' + esc(s.name.replace(/【牛牛】/g, '')) + '</span>' +
+      '</button>';
+    }).join('') + '</div>';
+
+    var sd = state.starDetail;
+    if (!sd || !sd.profile) return pills + '<div class="a-card"><div class="a-empty">正在加载该星球内容…</div></div>';
+    var pr = sd.profile;
+
+    var createFormHtml = '';
+    if (state.createKind === 'clip') {
+      createFormHtml =
+        '<div class="a-field"><label>切片标题 *</label><input class="a-inp" name="title" required maxlength="80" placeholder="例如：1v4 残局神级翻盘"></div>' +
+        '<div class="a-field"><label>外链地址 *（B站 / 抖音 / 虎牙）</label><input class="a-inp" name="url" type="url" required placeholder="https://www.bilibili.com/video/BV..."></div>' +
+        '<div class="a-grid-2">' +
+          '<div class="a-field"><label>时长（选填）</label><input class="a-inp" name="duration" maxlength="16" placeholder="01:45"></div>' +
+          '<div class="a-field"><label>是否精选置顶</label><select class="a-inp" name="featured"><option value="0">普通</option><option value="1">精选必看</option></select></div>' +
+        '</div>' +
+        '<div class="a-field"><label>上传封面图（选填，≤ 8MB）</label><input class="a-inp" name="file" type="file" accept="image/png,image/jpeg,image/webp,image/gif"></div>';
+    } else if (state.createKind === 'gallery') {
+      createFormHtml =
+        '<div class="a-grid-2">' +
+          '<div class="a-field"><label>媒体类型 *</label><select class="a-inp" name="kind"><option value="wallpaper">图片 / 壁纸</option><option value="sticker">水友表情包</option><option value="fanart">粉丝二创</option></select></div>' +
+          '<div class="a-field"><label>画幅比例</label><select class="a-inp" name="aspect"><option value="desktop">横屏 / 电脑壁纸</option><option value="mobile">竖屏 / 手机壁纸</option><option value="square">方形 / 表情包</option></select></div>' +
+        '</div>' +
+        '<div class="a-field"><label>作品标题 *</label><input class="a-inp" name="title" required maxlength="60"></div>' +
+        '<div class="a-field"><label>上传图片 *（PNG / JPG / WebP / GIF，≤ 8MB）</label><input class="a-inp" name="file" type="file" required accept="image/png,image/jpeg,image/webp,image/gif"></div>' +
+        '<div class="a-field"><label>署名 / 来源作者（选填）</label><input class="a-inp" name="author_nick" maxlength="24" placeholder="' + esc(state.admin.display_name) + '"></div>';
+    } else {
+      createFormHtml =
+        '<div class="a-grid-2">' +
+          '<div class="a-field"><label>梗名 / 黑话 *</label><input class="a-inp" name="term" required maxlength="40"></div>' +
+          '<div class="a-field"><label>分类</label><input class="a-inp" name="category" maxlength="20" value="弹幕黑话"></div>' +
+        '</div>' +
+        '<div class="a-field"><label>详细解释 / 出处 *</label><textarea class="a-ta" name="meaning" required maxlength="260"></textarea></div>' +
+        '<div class="a-field"><label>弹幕例句（选填）</label><input class="a-inp" name="example" maxlength="160"></div>';
+    }
+
+    var coverSectionHtml = pr.is_core ? '' : (
+      '<form class="a-card" id="coverForm">' +
+        '<h2>主播专属照片封面（覆盖首页卡片与独立站主图）<span class="a-chip ' + (pr.has_custom_cover ? 'is-hot' : '') + '">' + (pr.has_custom_cover ? '当前：已上传真人照片' : '当前：默认生成封面') + '</span></h2>' +
+        '<div class="a-cover-grid">' +
+          '<div class="a-cover-box">' +
+            '<img id="coverPreviewImg" src="' + esc(pr.effective_cover_url || ('/stars/' + pr.slug + '/cover.jpg')) + '" alt="' + esc(pr.name) + '">' +
+            '<div class="a-cover-chip"><img src="' + esc(pr.avatar_proxy || ('/api/room-avatar/' + pr.room_id)) + '" alt=""><span>' + esc(pr.name.replace(/【牛牛】/g, '')) + (pr.badge_name ? ' · ' + esc(pr.badge_name) : '') + '</span></div>' +
+          '</div>' +
+          '<div class="a-cover-meta">' +
+            '<div class="a-cover-desc">上传主播自己的照片后，将<b>自动覆盖</b>首页「八星世界」右侧照片框以及该主播独立网站的主视觉图（默认以生成封面兜底；推荐竖图或 4:4.4 比例，支持 JPG / PNG / WebP，≤ 8MB）。</div>' +
+            '<div class="a-field" style="margin:0"><label>选择新的主播照片</label><input class="a-inp" id="coverFileInput" name="cover_file" type="file" accept="image/png,image/jpeg,image/webp,image/gif"></div>' +
+            '<div class="a-cover-acts">' +
+              '<button type="submit" class="a-btn a-btn-primary" id="btnUploadCover">上传并覆盖封面</button>' +
+              (pr.has_custom_cover ? '<button type="button" class="a-btn a-btn-soft" id="btnResetCover">恢复默认生成封面</button>' : '') +
+            '</div>' +
+          '</div>' +
+        '</div>' +
+      '</form>'
+    );
+
+    return pills +
+      coverSectionHtml +
+      '<div class="a-grid-2">' +
+        '<form class="a-card" id="profileForm">' +
+          '<h2>编辑星球档案与公告 <a href="/star/' + encodeURIComponent(pr.slug) + '" target="_blank" style="font-size:12px;color:var(--accent)">预览分站<svg class="ni-ico ni-ico-ur" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.8 11.2L11.2 4.8"/><path d="M5.8 4.8h5.4v5.4"/></svg></a></h2>' +
+          '<div class="a-field"><label>一句话标语</label><input class="a-inp" name="tagline" value="' + esc(pr.tagline) + '" maxlength="120"></div>' +
+          '<div class="a-field"><label>主播简介</label><textarea class="a-ta" name="bio" maxlength="500">' + esc(pr.bio) + '</textarea></div>' +
+          '<div class="a-field"><label>星球公告（展示在分站头部右侧）</label><input class="a-inp" name="announcement" value="' + esc(pr.announcement) + '" maxlength="240"></div>' +
+          '<div class="a-field"><label>开播规律</label><input class="a-inp" name="schedule_text" value="' + esc(pr.schedule_text) + '" maxlength="120"></div>' +
+          '<div class="a-field"><label>标签（逗号分隔，最多 6 个）</label><input class="a-inp" name="tags" value="' + esc((pr.tags || []).join(', ')) + '"></div>' +
+          '<button type="submit" class="a-btn a-btn-ink">保存档案修改</button>' +
+        '</form>' +
+        '<form class="a-card" id="createContentForm">' +
+          '<h2>直接发布新内容（免审立刻上架）</h2>' +
+          '<div style="display:flex;gap:6px;margin-bottom:14px;flex-wrap:wrap">' +
+            '<button type="button" class="a-btn a-btn-sm ' + (state.createKind === 'clip' ? 'a-btn-primary' : 'a-btn-soft') + '" data-ckind="clip">名场面切片</button>' +
+            '<button type="button" class="a-btn a-btn-sm ' + (state.createKind === 'gallery' ? 'a-btn-primary' : 'a-btn-soft') + '" data-ckind="gallery">壁纸 / 表情包 / 二创</button>' +
+            '<button type="button" class="a-btn a-btn-sm ' + (state.createKind === 'meme' ? 'a-btn-primary' : 'a-btn-soft') + '" data-ckind="meme">直播间新梗</button>' +
+          '</div>' +
+          createFormHtml +
+          '<button type="submit" class="a-btn a-btn-primary">立即发布上架</button>' +
+        '</form>' +
+      '</div>' +
+
+      '<div class="a-card"><div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:12px"><h2 style="margin:0">已收录内容管理（切片 ' + sd.clips.length + ' · 图片 ' + sd.gallery.length + ' · 梗 ' + sd.memes.length + ' · 留言 ' + sd.notes.length + '）</h2>' +
+        '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
+          '<button type="button" class="a-btn a-btn-soft a-btn-sm" data-bili-sync="' + esc(pr.slug) + '">同步 TA 的 B站切片</button>' +
+          (state.me && state.me.role === 'super_admin' ? '<button type="button" class="a-btn a-btn-primary a-btn-sm" data-bili-sync="">同步全站 8 人 B站切片</button>' : '') +
+        '</div></div>' +
+        '<div class="a-list">' +
+          sd.clips.map(function (c) {
+            return '<div class="a-item"><div class="a-item-main"><div class="a-item-head"><span class="a-chip">切片 · ' + esc(c.platform) + '</span><span class="a-chip">' + esc(c.status) + '</span></div><div class="a-item-txt"><b>' + esc(c.title) + '</b></div></div>' +
+              '<div class="a-item-acts">' +
+                '<a class="a-btn a-btn-soft a-btn-sm" href="/star/' + encodeURIComponent(pr.slug) + '#/clips" target="_blank">去前台看<svg class="ni-ico ni-ico-ur" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.8 11.2L11.2 4.8"/><path d="M5.8 4.8h5.4v5.4"/></svg></a>' +
+                '<button type="button" class="a-btn a-btn-soft a-btn-sm" data-mod="clip|' + c.id + '|' + (c.featured ? 'unfeature' : 'feature') + '">' + (c.featured ? '取消精选' : '设精选') + '</button>' +
+                '<button type="button" class="a-btn a-btn-danger a-btn-sm" data-mod="clip|' + c.id + '|delete">删除</button>' +
+              '</div></div>';
+          }).join('') +
+          sd.gallery.map(function (g) {
+            var gHash = g.kind === 'sticker' ? '#/clips' : '#/gallery';
+            return '<div class="a-item"><img class="a-thumb" src="' + esc(g.image_url) + '" alt=""><div class="a-item-main"><div class="a-item-head"><span class="a-chip">' + esc(g.kind) + '</span><span class="a-chip">' + esc(g.status) + '</span></div><div class="a-item-txt"><b>' + esc(g.title) + '</b> · @' + esc(g.author_nick) + '</div></div>' +
+              '<div class="a-item-acts"><a class="a-btn a-btn-soft a-btn-sm" href="/star/' + encodeURIComponent(pr.slug) + gHash + '" target="_blank">去前台看<svg class="ni-ico ni-ico-ur" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.8 11.2L11.2 4.8"/><path d="M5.8 4.8h5.4v5.4"/></svg></a><button type="button" class="a-btn a-btn-danger a-btn-sm" data-mod="gallery|' + g.id + '|delete">删除</button></div></div>';
+          }).join('') +
+          sd.memes.map(function (m) {
+            return '<div class="a-item"><div class="a-item-main"><div class="a-item-head"><span class="a-chip">梗 · ' + esc(m.category) + '</span><span class="a-chip">' + esc(m.status) + '</span></div><div class="a-item-txt"><b>' + esc(m.term) + '</b>：' + esc(m.meaning) + '</div></div>' +
+              '<div class="a-item-acts"><a class="a-btn a-btn-soft a-btn-sm" href="/star/' + encodeURIComponent(pr.slug) + '#/archive" target="_blank">去前台看<svg class="ni-ico ni-ico-ur" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.8 11.2L11.2 4.8"/><path d="M5.8 4.8h5.4v5.4"/></svg></a><button type="button" class="a-btn a-btn-danger a-btn-sm" data-mod="meme|' + m.id + '|delete">删除</button></div></div>';
+          }).join('') +
+          sd.notes.map(function (n) {
+            return '<div class="a-item"><div class="a-item-main"><div class="a-item-head"><span class="a-chip">留言</span><span class="a-chip">' + esc(n.status) + '</span><span>@' + esc(n.nick) + '</span></div><div class="a-item-txt">' + (n.pinned ? '📌 ' : '') + esc(n.content) + '</div></div>' +
+              '<div class="a-item-acts">' +
+                '<a class="a-btn a-btn-soft a-btn-sm" href="/star/' + encodeURIComponent(pr.slug) + '#/wall" target="_blank">去前台看<svg class="ni-ico ni-ico-ur" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.8 11.2L11.2 4.8"/><path d="M5.8 4.8h5.4v5.4"/></svg></a>' +
+                '<button type="button" class="a-btn a-btn-soft a-btn-sm" data-mod="wall|' + n.id + '|' + (n.pinned ? 'unpin' : 'pin') + '">' + (n.pinned ? '取消置顶' : '置顶') + '</button>' +
+                '<button type="button" class="a-btn a-btn-danger a-btn-sm" data-mod="wall|' + n.id + '|delete">删除</button>' +
+              '</div></div>';
+          }).join('') +
+          (!sd.clips.length && !sd.gallery.length && !sd.memes.length && !sd.notes.length ? '<div class="a-empty">这个主页目前还是空白的，用上方表单发布第一条内容吧！</div>' : '') +
+        '</div>' +
+      '</div>' +
+
+      (pr.is_core ? '' : (
+        '<form class="a-card" id="noticesForm">' +
+          '<h2>公告 & 请假时间线 <button type="button" class="a-btn a-btn-soft a-btn-sm" id="btnAddNotice">+ 加一条</button></h2>' +
+          '<div class="a-mod-rows" id="noticesRows">' +
+            (pr.notices || []).map(function (n) {
+              return '<div class="a-notice-edit-row">' +
+                '<input class="a-inp" data-nf="date" value="' + esc(n.date) + '" placeholder="12.19">' +
+                '<select class="a-inp" data-nf="kind"><option value="公告"' + (n.kind === '公告' ? ' selected' : '') + '>公告</option><option value="活动"' + (n.kind === '活动' ? ' selected' : '') + '>活动</option><option value="请假"' + (n.kind === '请假' ? ' selected' : '') + '>请假</option></select>' +
+                '<input class="a-inp" data-nf="text" value="' + esc(n.text) + '" placeholder="公告或请假说明">' +
+                '<input class="a-inp" data-nf="link" value="' + esc(n.link || '') + '" placeholder="#/wall">' +
+                '<button type="button" class="a-btn a-btn-danger a-btn-sm" data-del-row>删</button>' +
+              '</div>';
+            }).join('') +
+          '</div>' +
+          '<button type="submit" class="a-btn a-btn-ink">保存公告时间线</button>' +
+        '</form>' +
+        '<form class="a-card" id="archiveModForm">' +
+          '<h2>档案室：3 张人设标签卡 & 高光里程碑 <button type="button" class="a-btn a-btn-soft a-btn-sm" id="btnAddMile">+ 加里程碑</button></h2>' +
+          '<div style="font-size:12px;font-weight:700;color:var(--muted);margin-bottom:8px">人设标签卡（最多 3 张）</div>' +
+          '<div class="a-mod-rows" id="personaRows">' +
+            (pr.persona || []).slice(0, 3).map(function (p) {
+              return '<div class="a-persona-edit-row">' +
+                '<input class="a-inp" data-pf="title" value="' + esc(p.title) + '" placeholder="人设标题">' +
+                '<input class="a-inp" data-pf="desc" value="' + esc(p.desc) + '" placeholder="人设描述">' +
+                '<input class="a-inp" data-pf="quote" value="' + esc(p.quote || '') + '" placeholder="经典口头禅">' +
+              '</div>';
+            }).join('') +
+          '</div>' +
+          '<div style="font-size:12px;font-weight:700;color:var(--muted);margin:14px 0 8px">高光里程碑时间轴</div>' +
+          '<div class="a-mod-rows" id="mileRows">' +
+            (pr.milestones || []).map(function (m) {
+              return '<div class="a-mile-edit-row">' +
+                '<input class="a-inp" data-mf="year" value="' + esc(m.year) + '" placeholder="2026">' +
+                '<input class="a-inp" data-mf="date" value="' + esc(m.date) + '" placeholder="阶段标签">' +
+                '<input class="a-inp" data-mf="title" value="' + esc(m.title) + '" placeholder="大事件标题">' +
+                '<input class="a-inp" data-mf="desc" value="' + esc(m.desc) + '" placeholder="大事件描述">' +
+                '<button type="button" class="a-btn a-btn-danger a-btn-sm" data-del-row>删</button>' +
+              '</div>';
+            }).join('') +
+          '</div>' +
+          '<button type="submit" class="a-btn a-btn-ink">保存档案人设与里程碑</button>' +
+        '</form>'
+      ));
+  }
+
+  function renderUsersTab() {
+    var starChecks = '<label class="a-chk"><input type="checkbox" name="stars" value="*"> 全部 10 颗星</label>' +
+      state.stars.map(function (s) {
+        return '<label class="a-chk"><input type="checkbox" name="stars" value="' + esc(s.slug) + '"> ' + esc(s.name.replace(/【牛牛】/g, '')) + '</label>';
+      }).join('');
+
+    return '<div class="a-grid-2">' +
+      '<form class="a-card" id="newAdminForm">' +
+        '<h2>给水友 / 运营新建管理员账号</h2>' +
+        '<div class="a-grid-2">' +
+          '<div class="a-field"><label>登录用户名 *（英文/数字）</label><input class="a-inp" name="username" required minlength="3" maxlength="32" placeholder="如 fanadmin1"></div>' +
+          '<div class="a-field"><label>显示称呼</label><input class="a-inp" name="display_name" maxlength="32" placeholder="如 水友小王"></div>' +
+        '</div>' +
+        '<div class="a-grid-2">' +
+          '<div class="a-field"><label>初始密码 *（至少 6 位）</label><input class="a-inp" name="password" required minlength="6" placeholder="设置初始密码"></div>' +
+          '<div class="a-field"><label>角色</label><select class="a-inp" name="role"><option value="editor">分站管理员（按勾选范围）</option><option value="super_admin">总站长（全部权限）</option></select></div>' +
+        '</div>' +
+        '<div class="a-field"><label>负责的主播星球（分站管理员生效）</label><div class="a-check-grid">' + starChecks + '</div></div>' +
+        '<button type="submit" class="a-btn a-btn-primary">创建账号</button>' +
+      '</form>' +
+      '<div class="a-card"><h2>已有管理员账号（' + state.users.length + '）</h2><div class="a-list">' +
+        state.users.map(function (u) {
+          var scope = u.role === 'super_admin' ? '全站最高权限' : (u.allowed_stars.includes('*') ? '全部 10 颗星' : (u.allowed_stars.map(starNameOf).join('、') || '未分配'));
+          return '<div class="a-item"><div class="a-item-main">' +
+            '<div class="a-item-head"><b>' + esc(u.display_name) + '</b> <span class="a-chip">' + esc(u.username) + '</span><span class="a-chip is-hot">' + (u.role === 'super_admin' ? '总站长' : '分站编辑') + '</span>' + (u.disabled ? '<span class="a-chip" style="color:var(--danger)">已停用</span>' : '') + '</div>' +
+            '<div class="a-item-sub">分管范围：' + esc(scope) + ' · 最近登录：' + fmtTime(u.last_login_at) + '</div>' +
+          '</div>' +
+          (u.id !== state.admin.id ? '<div class="a-item-acts">' +
+            '<button type="button" class="a-btn a-btn-soft a-btn-sm" data-toggle-user="' + u.id + '|' + (u.disabled ? '0' : '1') + '">' + (u.disabled ? '启用' : '停用') + '</button>' +
+            '<button type="button" class="a-btn a-btn-soft a-btn-sm" data-reset-pw="' + u.id + '">改密</button>' +
+          '</div>' : '') +
+          '</div>';
+        }).join('') +
+      '</div></div>' +
+    '</div>' +
+    '<div class="a-card"><h2>最近协作操作日志</h2><div class="a-list">' +
+      (state.logs.length ? state.logs.slice(0, 20).map(function (l) {
+        return '<div class="a-item" style="padding:9px 12px"><div class="a-item-main"><span style="font-weight:700">' + esc(l.admin_name) + '</span> · <span class="a-chip">' + esc(l.action) + '</span> ' + esc(l.detail) + '</div><div class="a-item-sub">' + fmtTime(l.created_at) + '</div></div>';
+      }).join('') : '<div class="a-empty">暂无操作记录</div>') +
+    '</div></div>';
+  }
+
+  function renderApp() {
+    var isSuper = state.admin.role === 'super_admin';
+    root.innerHTML =
+      '<header class="a-top"><div class="a-wrap a-top-in">' +
+        '<div class="a-brand"><img src="/assets/logo.png" alt="牛牛宇宙" width="30" height="30"><span>牛牛宇宙 · 水友协作后台</span><span class="a-role-tag">' + (isSuper ? '总站长' : '水友管理员') + ' · ' + esc(state.admin.display_name) + '</span></div>' +
+        '<div class="a-top-right">' +
+          '<a class="a-btn a-btn-soft a-btn-sm" href="/">宇宙首页</a>' +
+          '<a class="a-btn a-btn-soft a-btn-sm" href="/data">数据中心</a>' +
+          '<button type="button" class="a-btn a-btn-soft a-btn-sm" id="btnOpenPw">改密码</button>' +
+          '<button type="button" class="a-btn a-btn-soft a-btn-sm" id="btnLogout">退出</button>' +
+        '</div>' +
+      '</div></header>' +
+      '<main class="a-wrap">' +
+        '<div class="a-kpi-row">' +
+          '<div class="a-kpi' + (state.pending.notes.length ? ' is-hot' : '') + '"><div><small>待审核留言</small></div><strong>' + String(state.pending.notes.length).padStart(2, '0') + '</strong></div>' +
+          '<div class="a-kpi' + ((state.pending.total - state.pending.notes.length) > 0 ? ' is-hot' : '') + '"><div><small>待审核投稿（切片/图/梗）</small></div><strong>' + String(Math.max(0, state.pending.total - state.pending.notes.length)).padStart(2, '0') + '</strong></div>' +
+          '<div class="a-kpi"><div><small>已上架总内容</small></div><strong>' + String(state.pending.approved_total || 0).padStart(2, '0') + '</strong></div>' +
+        '</div>' +
+        '<div class="a-tabs">' +
+          '<button type="button" class="a-tab' + (state.tab === 'pending' ? ' is-on' : '') + '" data-tab="pending">待审核收件箱' + (state.pending.total ? '<span class="a-badge">' + state.pending.total + '</span>' : '') + '</button>' +
+          '<button type="button" class="a-tab' + (state.tab === 'content' ? ' is-on' : '') + '" data-tab="content">主播内容管理</button>' +
+          (isSuper ? '<button type="button" class="a-tab' + (state.tab === 'users' ? ' is-on' : '') + '" data-tab="users">水友管理员账号</button>' : '') +
+        '</div>' +
+        (state.tab === 'pending' ? renderPendingTab() : (state.tab === 'content' ? renderContentTab() : renderUsersTab())) +
+      '</main>';
+
+    bindEvents();
+  }
+
+  async function loadStarDetail(slug) {
+    state.selectedStar = slug;
+    state.starDetail = null;
+    renderApp();
+    try {
+      state.starDetail = await api('/api/admin/star/' + encodeURIComponent(slug));
+      renderApp();
+    } catch (err) { toast(err.message); }
+  }
+
+  async function refreshAll() {
+    try {
+      state.pending = await api('/api/admin/pending');
+      if (state.tab === 'content' && state.selectedStar) {
+        state.starDetail = await api('/api/admin/star/' + encodeURIComponent(state.selectedStar));
+      }
+      if (state.tab === 'users' && state.admin.role === 'super_admin') {
+        var uRes = await api('/api/admin/users');
+        state.users = uRes.users || [];
+        var lRes = await api('/api/admin/logs');
+        state.logs = lRes.logs || [];
+      }
+      renderApp();
+    } catch (err) { toast(err.message); }
+  }
+
+  function bindEvents() {
+    var bPw = document.getElementById('btnOpenPw');
+    if (bPw && pwDialog) bPw.onclick = function () { pwDialog.showModal(); };
+    var bOut = document.getElementById('btnLogout');
+    if (bOut) bOut.onclick = async function () {
+      await fetch('/api/admin/logout', { method: 'POST' });
+      state.admin = null;
+      renderLogin('');
+    };
+
+    var covForm = document.getElementById('coverForm');
+    if (covForm) {
+      var covInp = document.getElementById('coverFileInput');
+      var covImg = document.getElementById('coverPreviewImg');
+      if (covInp && covImg) {
+        covInp.onchange = function () {
+          if (covInp.files && covInp.files[0]) {
+            var url = URL.createObjectURL(covInp.files[0]);
+            covImg.src = url;
+          }
+        };
+      }
+      covForm.onsubmit = async function (e) {
+        e.preventDefault();
+        if (!covInp || !covInp.files || !covInp.files[0]) {
+          toast('请先选择一张主播照片');
+          return;
+        }
+        var f = covInp.files[0];
+        if (f.size > 8 * 1024 * 1024) {
+          toast('图片超过 8MB 上限');
+          return;
+        }
+        var btn = document.getElementById('btnUploadCover');
+        if (btn) { btn.disabled = true; btn.textContent = '上传覆盖中…'; }
+        try {
+          var b64 = await readFileAsDataUrl(f);
+          await api('/api/admin/star/' + encodeURIComponent(state.selectedStar) + '/cover', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ cover_data: b64 }),
+          });
+          toast('主播照片已上传，首页与独立站封面已实时覆盖！');
+          await refreshAll();
+        } catch (err) {
+          toast(err.message);
+        } finally {
+          if (btn) { btn.disabled = false; btn.textContent = '上传并覆盖封面'; }
+        }
+      };
+      var btnReset = document.getElementById('btnResetCover');
+      if (btnReset) {
+        btnReset.onclick = async function () {
+          if (!confirm('确定恢复为默认生成封面吗？')) return;
+          try {
+            await api('/api/admin/star/' + encodeURIComponent(state.selectedStar) + '/cover', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ reset: true }),
+            });
+            toast('已恢复为默认封面');
+            await refreshAll();
+          } catch (err) { toast(err.message); }
+        };
+      }
+    }
+
+    var pf = document.getElementById('profileForm');
+    if (pf) {
+      pf.onsubmit = async function (e) {
+        e.preventDefault();
+        var fd = new FormData(pf);
+        try {
+          await api('/api/admin/star/' + encodeURIComponent(state.selectedStar) + '/profile', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              tagline: fd.get('tagline'),
+              bio: fd.get('bio'),
+              announcement: fd.get('announcement'),
+              schedule_text: fd.get('schedule_text'),
+              tags: fd.get('tags'),
+            }),
+          });
+          toast('星球档案与公告已更新上线！');
+          await refreshAll();
+        } catch (err) { toast(err.message); }
+      };
+    }
+
+    app.querySelectorAll('[data-bili-sync]').forEach(function (b) {
+      b.onclick = async function () {
+        var target = b.getAttribute('data-bili-sync') || '';
+        var origTxt = b.textContent;
+        b.disabled = true;
+        b.textContent = '同步中…';
+        try {
+          var res = await api('/api/admin/bili/sync', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ star_slug: target }),
+          });
+          toast('B站切片同步完成：新增 ' + (res.added || 0) + ' 条，更新 ' + (res.updated || 0) + ' 条');
+          await refreshAll();
+        } catch (err) {
+          toast('同步失败：' + err.message);
+        } finally {
+          b.disabled = false;
+          b.textContent = origTxt;
+        }
+      };
+    });
+
+    var cf = document.getElementById('createContentForm');
+    if (cf) {
+      cf.onsubmit = async function (e) {
+        e.preventDefault();
+        var fd = new FormData(cf);
+        var btn = cf.querySelector('button[type="submit"]');
+        if (btn) { btn.disabled = true; btn.textContent = '发布中…'; }
+        try {
+          var routeMap = { clip: 'clips', gallery: 'gallery', meme: 'memes' };
+          var payload = {};
+          fd.forEach(function (v, k) { if (typeof v === 'string') payload[k] = v; });
+          if (payload.featured) payload.featured = payload.featured === '1';
+          var fileInp = cf.querySelector('input[type="file"]');
+          if (fileInp && fileInp.files && fileInp.files[0]) {
+            var f = fileInp.files[0];
+            if (f.size > 8 * 1024 * 1024) throw new Error('图片超过 8MB 上限');
+            var b64 = await readFileAsDataUrl(f);
+            if (state.createKind === 'clip') payload.cover_data = b64;
+            else payload.image_data = b64;
+          }
+          await api('/api/admin/star/' + encodeURIComponent(state.selectedStar) + '/' + routeMap[state.createKind], {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          });
+          toast('发布成功，已即时上架到分站！');
+          await refreshAll();
+        } catch (err) {
+          toast(err.message);
+        } finally {
+          if (btn) { btn.disabled = false; btn.textContent = '立即发布上架'; }
+        }
+      };
+    }
+
+    var sf = document.getElementById('scheduleForm');
+    if (sf && state.starDetail && state.starDetail.profile) {
+      sf.onsubmit = async function (e) {
+        e.preventDefault();
+        var fd = new FormData(sf);
+        var days = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
+        var schedule = days.map(function (d, idx) {
+          return {
+            day: d,
+            time: fd.get('s_time_' + idx) || '休',
+            content: fd.get('s_content_' + idx) || '',
+            off: fd.get('s_off_' + idx) === 'on',
+          };
+        });
+        try {
+          await api('/api/admin/star/' + encodeURIComponent(state.selectedStar) + '/modules', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ schedule: schedule }),
+          });
+          toast('本周直播排班已保存上线！');
+          await refreshAll();
+        } catch (err) { toast(err.message); }
+      };
+    }
+
+    var nf = document.getElementById('noticesForm');
+    if (nf) {
+      var btnAN = document.getElementById('btnAddNotice');
+      if (btnAN) {
+        btnAN.onclick = function () {
+          var box = document.getElementById('noticesRows');
+          if (!box) return;
+          var div = document.createElement('div');
+          div.className = 'a-notice-edit-row';
+          div.innerHTML = '<input class="a-inp" data-nf="date" value="最新" placeholder="12.19"><select class="a-inp" data-nf="kind"><option value="公告">公告</option><option value="活动">活动</option><option value="请假">请假</option></select><input class="a-inp" data-nf="text" placeholder="公告或请假说明"><input class="a-inp" data-nf="link" placeholder="#/wall"><button type="button" class="a-btn a-btn-danger a-btn-sm" data-del-row>删</button>';
+          box.appendChild(div);
+        };
+      }
+      nf.onsubmit = async function (e) {
+        e.preventDefault();
+        var rows = Array.from(nf.querySelectorAll('.a-notice-edit-row')).map(function (r) {
+          return {
+            date: r.querySelector('[data-nf="date"]').value,
+            kind: r.querySelector('[data-nf="kind"]').value,
+            text: r.querySelector('[data-nf="text"]').value,
+            link: r.querySelector('[data-nf="link"]').value,
+            link_text: '去看看',
+          };
+        }).filter(function (x) { return x.text.trim(); });
+        try {
+          await api('/api/admin/star/' + encodeURIComponent(state.selectedStar) + '/modules', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ notices: rows }),
+          });
+          toast('公告与请假时间线已保存！');
+          await refreshAll();
+        } catch (err) { toast(err.message); }
+      };
+    }
+
+    var amf = document.getElementById('archiveModForm');
+    if (amf) {
+      var btnAM = document.getElementById('btnAddMile');
+      if (btnAM) {
+        btnAM.onclick = function () {
+          var box = document.getElementById('mileRows');
+          if (!box) return;
+          var div = document.createElement('div');
+          div.className = 'a-mile-edit-row';
+          div.innerHTML = '<input class="a-inp" data-mf="year" value="2026"><input class="a-inp" data-mf="date" placeholder="月份/节点"><input class="a-inp" data-mf="title" placeholder="大事件标题"><input class="a-inp" data-mf="desc" placeholder="大事件描述"><button type="button" class="a-btn a-btn-danger a-btn-sm" data-del-row>删</button>';
+          box.appendChild(div);
+        };
+      }
+      amf.onsubmit = async function (e) {
+        e.preventDefault();
+        var persona = Array.from(amf.querySelectorAll('.a-persona-edit-row')).map(function (r) {
+          return {
+            title: r.querySelector('[data-pf="title"]').value,
+            desc: r.querySelector('[data-pf="desc"]').value,
+            quote: r.querySelector('[data-pf="quote"]').value,
+          };
+        }).filter(function (x) { return x.title.trim(); });
+        var milestones = Array.from(amf.querySelectorAll('.a-mile-edit-row')).map(function (r) {
+          return {
+            year: r.querySelector('[data-mf="year"]').value,
+            date: r.querySelector('[data-mf="date"]').value,
+            title: r.querySelector('[data-mf="title"]').value,
+            desc: r.querySelector('[data-mf="desc"]').value,
+            stamp: 'HIGHLIGHT',
+          };
+        }).filter(function (x) { return x.title.trim(); });
+        try {
+          await api('/api/admin/star/' + encodeURIComponent(state.selectedStar) + '/modules', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ persona: persona, milestones: milestones }),
+          });
+          toast('人设标签与里程碑时间轴已保存！');
+          await refreshAll();
+        } catch (err) { toast(err.message); }
+      };
+    }
+
+    var naf = document.getElementById('newAdminForm');
+    if (naf) {
+      naf.onsubmit = async function (e) {
+        e.preventDefault();
+        var fd = new FormData(naf);
+        var stars = fd.getAll('stars');
+        try {
+          await api('/api/admin/users', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              username: fd.get('username'),
+              display_name: fd.get('display_name'),
+              password: fd.get('password'),
+              role: fd.get('role'),
+              allowed_stars: stars,
+            }),
+          });
+          toast('新管理员账号已创建！');
+          await refreshAll();
+        } catch (err) { toast(err.message); }
+      };
+    }
+
+    root.onclick = async function (e) {
+      var delRow = e.target.closest('[data-del-row]');
+      if (delRow) { var rowEl = delRow.parentElement; if (rowEl) rowEl.remove(); return; }
+
+      var tabBtn = e.target.closest('[data-tab]');
+      if (tabBtn) {
+        state.tab = tabBtn.getAttribute('data-tab');
+        if (state.tab === 'content' && !state.selectedStar && state.stars.length) {
+          state.selectedStar = state.stars[0].slug;
+        }
+        await refreshAll();
+        return;
+      }
+      var sp = e.target.closest('[data-sel-star]');
+      if (sp) { await loadStarDetail(sp.getAttribute('data-sel-star')); return; }
+
+      var ck = e.target.closest('[data-ckind]');
+      if (ck) { state.createKind = ck.getAttribute('data-ckind'); renderApp(); return; }
+
+      var mod = e.target.closest('[data-mod]');
+      if (mod) {
+        var parts = mod.getAttribute('data-mod').split('|');
+        if (parts[2] === 'delete' && !confirm('确定永久删除这条内容吗？')) return;
+        try {
+          await api('/api/admin/moderate', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ type: parts[0], id: Number(parts[1]), action: parts[2] }),
+          });
+          toast('操作已完成');
+          await refreshAll();
+        } catch (err) { toast(err.message); }
+        return;
+      }
+
+      var tu = e.target.closest('[data-toggle-user]');
+      if (tu) {
+        var tp = tu.getAttribute('data-toggle-user').split('|');
+        try {
+          await api('/api/admin/users/' + tp[0], {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ disabled: tp[1] === '1' }),
+          });
+          toast('账号状态已更新');
+          await refreshAll();
+        } catch (err) { toast(err.message); }
+        return;
+      }
+
+      var rp = e.target.closest('[data-reset-pw]');
+      if (rp) {
+        var np = prompt('输入新密码（至少 6 位）：');
+        if (!np || np.length < 6) return;
+        try {
+          await api('/api/admin/users/' + rp.getAttribute('data-reset-pw'), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ reset_password: np }),
+          });
+          toast('密码已重置，对方需使用新密码重新登录');
+        } catch (err) { toast(err.message); }
+      }
+    };
+  }
+
+  async function boot() {
+    try {
+      var me = await api('/api/admin/me');
+      state.admin = me.admin;
+      state.stars = me.manageable_stars || [];
+      if (state.stars.length && !state.selectedStar) {
+        state.selectedStar = (state.stars.find(function (s) { return !s.is_core; }) || state.stars[0]).slug;
+      }
+      await refreshAll();
+    } catch {
+      renderLogin('');
+    }
+  }
+
+  boot();
+})();

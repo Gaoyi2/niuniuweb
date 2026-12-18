@@ -1,0 +1,4508 @@
+(function () {
+  'use strict';
+
+  /* ============================================================
+     constants & state
+     ============================================================ */
+  var RANGES = [['today', '今天'], ['yesterday', '昨天'], ['7d', '近7天'], ['month', '本月'], ['lastmonth', '上月'], ['30d', '近30天']];
+  var MODAL_RANGES = [['today', '今天'], ['7d', '近7天'], ['30d', '近30天'], ['all', '全部']];
+  var TABS = [
+    { key: 'gifters', label: '礼物榜', en: 'TOP GIFTERS' },
+    { key: 'chatters', label: '弹幕榜', en: 'TOP CHATTERS' },
+    { key: 'gifts', label: '最近礼物', en: 'RECENT GIFTS' },
+    { key: 'chats', label: '最新弹幕', en: 'RECENT CHATS' },
+    { key: 'search', label: '检索', en: 'SEARCH' },
+    { key: 'attendance', label: '出勤作息', en: 'ATTENDANCE' }
+  ];
+  var AUTO_REFRESH_MS = 15000;
+  var IS_MAC = /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent || '');
+
+  var state = {
+    route: { name: '__none__' },
+    mountedSig: '',
+    range: 'today', from: '', to: '',
+    group: 'all', category: 'all', status: 'all', q: '',
+    overviewTab: 'rank',
+    tab: 'gifters',
+    paused: false,
+    startedAt: 0, retentionDays: 60,
+    data: null, dataKey: '', dataSeq: 0, loading: false, hasReal: false,
+    gifters: { key: '', loading: false, error: '', data: null, seq: 0 },
+    highlights: { room: 'all', sort: 'time', key: '', loading: false, error: '', data: null, seq: 0 },
+    replayModal: { open: false, room: '', ts: 0, windowSec: 60, loading: false, error: '', data: null, seq: 0, prevFocus: null },
+    roomAttendance: { roomId: '', loading: false, error: '', data: null, seq: 0 },
+    arena: {
+      a: '10188', b: '116864', pkMetric: 'revenue', days: 60,
+      pk: { key: '', loading: false, error: '', data: null, seq: 0 },
+      att: { key: '', loading: false, error: '', data: null, seq: 0 }
+    },
+    digest: { date: '', loading: false, error: '', data: null, seq: 0, exporting: false, exportMsg: '' },
+    consumers: { group: 'all', q: '', sort: 'spend', page: 1, key: '', loading: false, error: '', data: null, seq: 0 },
+    consumerDetail: { uid: '', group: 'all', sort: 'spend', tab: 'rooms', openRooms: {}, roomMode: {}, key: '', loading: false, error: '', data: null, seq: 0 },
+    error: null, errorAt: 0, lastUpdated: 0, lastFetchAt: 0,
+    categories: [], roomsIndex: null, roomsIndexAt: 0, roomsIndexLoading: false, roomsIndexError: false,
+    popover: false,
+    roomSearch: { roomId: '', mode: 'chats', q: '', rangeOverride: '', items: [], users: [], loading: false, loadingMore: false, error: '', hasMore: false, nextBeforeId: null, engine: '', hasHistoryMatches: false, historyCount: 0, seq: 0 },
+    palette: { open: false, q: '', active: 0, model: null, users: [], userQ: '', userSig: '', userRange: '', hasHistoryMatches: false, historyCount: 0, userLoading: false, userErr: false, userSeq: 0, prevFocus: null },
+    modal: { open: false, uid: '', preview: {}, originRoom: null, scopeRoom: null, range: 'today', from: '', to: '', chatQ: '', data: null, loading: false, loadingMoreChats: false, loadingMoreGifts: false, error: null, seq: 0, prevFocus: null, prevFocusSel: null },
+    chatModal: { open: false, q: '', range: 'today', items: [], loading: false, loadingMore: false, error: '', hasMore: false, nextBeforeId: null, engine: '', seq: 0, prevFocus: null }
+  };
+
+  var viewEl, progressEl, clockEl, paletteRoot, modalRoot;
+  var fetchAbort = null;
+  var paletteTimer = null;
+  var roomSearchTimer = null;
+  var modalFilterTimer = null;
+  var chatModalTimer = null;
+  var consumerSearchTimer = null;
+  var dataCache = Object.create(null);
+  var dataCacheOrder = [];
+  function putDataCache(key, payload, ts) {
+    if (!Object.prototype.hasOwnProperty.call(dataCache, key)) {
+      dataCacheOrder.push(key);
+      if (dataCacheOrder.length > 24) {
+        var oldKey = dataCacheOrder.shift();
+        delete dataCache[oldKey];
+      }
+    }
+    dataCache[key] = { payload: payload, ts: ts };
+  }
+
+  /* ============================================================
+     icons (inline SVG, monoline, currentColor)
+     ============================================================ */
+  function svg(inner) {
+    return '<svg class="ic" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + inner + '</svg>';
+  }
+  var IC = {
+    search: svg('<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.4-3.4"/>'),
+    x: svg('<path d="M6 6l12 12M18 6L6 18"/>'),
+    chevDown: svg('<path d="M6 9l6 6 6-6"/>'),
+    chevRight: svg('<path d="M9 6l6 6-6 6"/>'),
+    arrowLeft: svg('<path d="M19 12H5M11 6l-6 6 6 6"/>'),
+    calendar: svg('<rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M8 3v4M16 3v4M3.5 10h17"/>'),
+    filter: svg('<path d="M4 5h16l-6 7.2V19l-4 1.5v-8.3z"/>'),
+    refresh: svg('<path d="M20 11a8 8 0 0 0-14.9-3M4 4v4h4M4 13a8 8 0 0 0 14.9 3M20 20v-4h-4"/>'),
+    clock: svg('<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>'),
+    home: svg('<path d="M4 10.5L12 4l8 6.5V20H4z"/><path d="M9.5 20v-6h5v6"/>'),
+    user: svg('<circle cx="12" cy="8" r="3.6"/><path d="M5 20c.8-3.6 3.5-5.5 7-5.5s6.2 1.9 7 5.5"/>'),
+    users: svg('<circle cx="9" cy="8.5" r="3.2"/><path d="M2.8 19.5c.6-3.1 2.9-4.9 6.2-4.9s5.6 1.8 6.2 4.9"/><path d="M15.5 5.6a3 3 0 0 1 0 5.8M17.6 14.9c2.1.6 3.3 2.1 3.7 4.6"/>'),
+    gift: svg('<rect x="4" y="9" width="16" height="11" rx="1.5"/><path d="M3 9h18M12 9v11M12 9c-1.5-3-4.5-3.5-4.5-1.6S10 9 12 9zm0 0c1.5-3 4.5-3.5 4.5-1.6S14 9 12 9z"/>'),
+    message: svg('<path d="M4.5 5h15A1.5 1.5 0 0 1 21 6.5v9a1.5 1.5 0 0 1-1.5 1.5H11l-4.5 4v-4H4.5A1.5 1.5 0 0 1 3 15.5v-9A1.5 1.5 0 0 1 4.5 5z"/>'),
+    alert: svg('<path d="M12 4l9 15.5H3z"/><path d="M12 10v4.5M12 17.2v.3"/>'),
+    inbox: svg('<path d="M4 13l2.5-7.5h11L20 13v6H4z"/><path d="M4 13h5l1 2.5h4L15 13h5"/>')
+  };
+  var IC_SM = {
+    filter: svg('<path d="M4 5h16l-6 7.2V19l-4 1.5v-8.3z"/>').replace('width="15" height="15"', 'width="11" height="11"'),
+    x: svg('<path d="M6 6l12 12M18 6L6 18"/>').replace('width="15" height="15"', 'width="11" height="11"')
+  };
+
+  /* ============================================================
+     utils
+     ============================================================ */
+  function $(sel, root) { return (root || document).querySelector(sel); }
+  function $$(sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); }
+  function num(v) { v = Number(v); return isFinite(v) ? v : 0; }
+  function pad2(n) { return String(n).padStart(2, '0'); }
+  function esc(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+  function money(n) {
+    n = num(n);
+    return n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+  function fmtInt(n) {
+    n = Math.round(num(n));
+    return n.toLocaleString('en-US');
+  }
+  function fmtCompact(n) {
+    n = num(n);
+    if (n >= 100000000) return (n / 100000000).toFixed(1).replace(/\.0$/, '') + '亿';
+    if (n >= 10000) return (n / 10000).toFixed(1).replace(/\.0$/, '') + '万';
+    return fmtInt(n);
+  }
+  function fmtDur(sec) {
+    sec = Math.max(0, Math.round(num(sec)));
+    if (sec <= 0) return '—';
+    if (sec < 60) return sec + '秒';
+    var m = Math.floor(sec / 60), h = Math.floor(m / 60);
+    if (h > 0) return h + '小时' + ((m % 60) ? (m % 60) + '分' : '');
+    return m + '分';
+  }
+  function fmtClock(ts) {
+    var d = new Date(num(ts));
+    return pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds());
+  }
+  function fmtMDHM(ts) {
+    var d = new Date(num(ts));
+    return pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+  }
+  function fmtDTShort(ts) {
+    var d = new Date(num(ts));
+    return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+  }
+  function fmtYMD(d) { return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); }
+  function safeAvatar(url) {
+    url = String(url == null ? '' : url).trim();
+    if (!url) return '';
+    if (/^api\/(?:room-avatar\/[A-Za-z0-9._%-]+|avatar\?u=)/.test(url)) return url;
+    if (/^http:\/\//i.test(url)) url = 'https://' + url.slice(7);
+    if (!/^https:\/\//i.test(url)) return '';
+    if (/^https:\/\/(?:huyaimg\.msstatic\.com|diy-assets\.msstatic\.com|livewebbs2\.msstatic\.com|downhdlogo\.yy\.com|thirdwx\.qlogo\.cn|thirdqq\.qlogo\.cn)\//i.test(url)) {
+      return 'api/avatar?u=' + encodeURIComponent(url);
+    }
+    return url;
+  }
+  function firstChar(name) {
+    var s = String(name == null ? '' : name).trim();
+    if (!s) return '·';
+    var arr = Array.from(s);
+    return arr[0] || '·';
+  }
+  function avatarHTML(url, name, sizeCls) {
+    var safe = safeAvatar(url);
+    var ch = esc(firstChar(name));
+    if (!safe) return '<span class="av ' + sizeCls + ' is-fb" aria-hidden="true"><span class="av-fb">' + ch + '</span></span>';
+    var eager = (sizeCls === 'av-44' || sizeCls === 'av-64');
+    var loadAttr = eager
+      ? ('decoding="async"' + (sizeCls === 'av-64' ? ' fetchpriority="high"' : ''))
+      : 'loading="lazy" decoding="async"';
+    return '<span class="av ' + sizeCls + '"><span class="av-fb" aria-hidden="true">' + ch + '</span><img src="' + esc(safe) + '" alt="" referrerpolicy="no-referrer" ' + loadAttr + ' onload="if(this.previousSibling)this.previousSibling.style.visibility=\'hidden\'" onerror="this.parentNode.classList.add(\'is-fb\');this.remove()"></span>';
+  }
+  function userCellHTML(uid, nick, avatar, roomScope) {
+    var label = nick || '未知用户';
+    var inner = avatarHTML(avatar, label, 'av-28') + '<span class="u-nick" title="' + esc(label) + '">' + esc(label) + '</span>';
+    if (!uid) return '<div class="u-cell">' + inner + '</div>';
+    var roomAttr = roomScope ? (' data-room="' + esc(roomScope) + '"') : '';
+    return '<button type="button" class="u-btn" data-action="view-user" data-uid="' + esc(uid) + '" data-nick="' + esc(label) + '" data-avatar="' + esc(safeAvatar(avatar)) + '"' + roomAttr + ' aria-label="查看 ' + esc(label) + ' 的明细">' + inner + '</button>';
+  }
+  function highlightHTML(text, kw) {
+    var s = String(text || '');
+    var q = String(kw || '').trim();
+    if (!q) return esc(s);
+    var sl = s.toLowerCase(), ql = q.toLowerCase();
+    var out = '', pos = 0, idx;
+    while ((idx = sl.indexOf(ql, pos)) !== -1) {
+      out += esc(s.slice(pos, idx)) + '<mark class="hl">' + esc(s.slice(idx, idx + q.length)) + '</mark>';
+      pos = idx + q.length;
+    }
+    return out + esc(s.slice(pos));
+  }
+  function updatePauseUI() {
+    var btn = document.getElementById('liveToggle');
+    var txt = document.getElementById('liveTxt');
+    if (btn) {
+      btn.classList.toggle('is-paused', !!state.paused);
+      btn.setAttribute('aria-pressed', state.paused ? 'true' : 'false');
+    }
+    if (txt) txt.textContent = state.paused ? '已暂停' : '实时采集';
+  }
+  function togglePause() {
+    state.paused = !state.paused;
+    updatePauseUI();
+    if (!state.paused) loadData({ force: true, reason: 'resume' });
+  }
+  function growthHTML(g, compact) {
+    if (g === null || g === undefined || !isFinite(Number(g))) {
+      return '<span class="g g-null">' + (compact ? '上期无数据' : '— 上期无数据') + '</span>';
+    }
+    g = Number(g);
+    if (g > 0) return '<span class="g g-up"><i class="tri" aria-hidden="true"></i>+' + g.toFixed(1) + '%</span>';
+    if (g < 0) return '<span class="g g-down"><i class="tri down" aria-hidden="true"></i>' + g.toFixed(1) + '%</span>';
+    return '<span class="g g-zero">' + (compact ? '0.0%' : '— 0.0%') + '</span>';
+  }
+  function statusMeta(s) {
+    if (s === 'ON') return { cls: 'st-on', label: '直播中' };
+    if (s === 'REPLAY') return { cls: 'st-replay', label: '回放' };
+    return { cls: 'st-off', label: '未开播' };
+  }
+  function statusPill(s, small) {
+    var m = statusMeta(s);
+    return '<span class="pill ' + m.cls + (small ? ' pill-sm' : '') + '"><i class="dot' + (m.cls === 'st-on' ? ' dot-live' : '') + '" aria-hidden="true"></i>' + m.label + '</span>';
+  }
+  function pctText(share) {
+    if (!(share > 0)) return '0%';
+    var p = share * 100;
+    if (p < 0.05) return '<0.1%';
+    return p.toFixed(1) + '%';
+  }
+  function meterHTML(lit) {
+    var h = '';
+    for (var i = 0; i < 8; i++) h += '<i' + (i < lit ? ' class="on"' : '') + '></i>';
+    return '<span class="meter" aria-hidden="true">' + h + '</span>';
+  }
+
+  /* ============================================================
+     routing / range helpers
+     ============================================================ */
+  function parseHash() {
+    var h = location.hash || '';
+    var m = /^#\/room\/([^/?#]+)/.exec(h);
+    if (m) {
+      var id = m[1];
+      try { id = decodeURIComponent(id); } catch (e) {}
+      return { name: 'room', id: id };
+    }
+    if (/^#\/highlights(?:[/?#]|$)/.test(h)) return { name: 'highlights' };
+    if (/^#\/arena(?:[/?#]|$)/.test(h)) return { name: 'arena' };
+    var mg = /^#\/gifter\/([^/?#]+)/.exec(h);
+    if (mg) {
+      var gid = mg[1];
+      try { gid = decodeURIComponent(gid); } catch (e) {}
+      return { name: 'gifter', uid: gid };
+    }
+    if (/^#\/gifters(?:[/?#]|$)/.test(h)) return { name: 'gifters' };
+    if (/^#\/digest(?:[/?#]|$)/.test(h)) return { name: 'digest' };
+    return { name: 'overview' };
+  }
+  function routeSig() {
+    if (state.route.name === 'room') return 'room:' + state.route.id;
+    if (state.route.name === 'gifter') return 'gifter:' + state.route.uid;
+    return state.route.name;
+  }
+  function syncTopNav() {
+    var active = state.route.name === 'room' ? 'overview' : (state.route.name === 'gifter' ? 'gifters' : state.route.name);
+    $$('#topnav .tn-link').forEach(function (a) {
+      var on = a.dataset.nav === active;
+      a.classList.toggle('is-on', on);
+      if (on) a.setAttribute('aria-current', 'page');
+      else a.removeAttribute('aria-current');
+    });
+  }
+  function routeKey() { return routeSig(); }
+  function currentRangeQuery() {
+    var q = 'range=' + encodeURIComponent(state.range);
+    if (state.range === 'custom') q += '&from=' + encodeURIComponent(state.from) + '&to=' + encodeURIComponent(state.to);
+    return q;
+  }
+  function dataKey() { return routeKey() + '|' + currentRangeQuery(); }
+  function parseYMD(s) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s || '').trim());
+    if (!m) return null;
+    var y = +m[1], mo = +m[2], d = +m[3];
+    var dt = new Date(y, mo - 1, d);
+    if (dt.getFullYear() !== y || dt.getMonth() !== mo - 1 || dt.getDate() !== d) return null;
+    return dt;
+  }
+  function validateCustom(from, to) {
+    var a = parseYMD(from), b = parseYMD(to);
+    if (!a || !b) return '请选择开始和结束日期';
+    if (a.getTime() > b.getTime()) return '开始日期不能晚于结束日期';
+    var days = Math.round((b.getTime() - a.getTime()) / 86400000) + 1;
+    if (days > 366) return '时间跨度不能超过 366 天';
+    return '';
+  }
+  function customLabel() {
+    if (!state.from || !state.to) return '自定义';
+    if (state.from.slice(0, 4) === state.to.slice(0, 4)) return state.from.slice(5) + ' ~ ' + state.to.slice(5);
+    return state.from + ' ~ ' + state.to;
+  }
+
+  /* ============================================================
+     data loading
+     ============================================================ */
+  function setProgress(on) {
+    if (progressEl) progressEl.classList.toggle('is-on', !!on);
+  }
+  function updateClock() {
+    if (clockEl) clockEl.textContent = state.lastUpdated ? fmtClock(state.lastUpdated) : '--:--:--';
+    var ct = document.getElementById('crumbTime');
+    if (ct) ct.textContent = state.lastUpdated ? fmtClock(state.lastUpdated) : '--:--:--';
+  }
+  function loadData(opts) {
+    if (state.route.name !== 'overview' && state.route.name !== 'room') return;
+    opts = opts || {};
+    var key = dataKey();
+    var seq = ++state.dataSeq;
+    if (fetchAbort) { try { fetchAbort.abort(); } catch (e) {} }
+    fetchAbort = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+    state.loading = true;
+    state.lastFetchAt = Date.now();
+    state.error = null;
+    state.errorAt = 0;
+    if (state.dataKey !== key && dataCache[key]) {
+      state.data = dataCache[key].payload;
+      state.dataKey = key;
+      state.lastUpdated = dataCache[key].ts;
+      onData(state.data);
+      updateClock();
+    }
+    renderErrBar();
+    setProgress(true);
+    renderContent();
+    var url;
+    if (state.route.name === 'overview') url = 'api/overview?' + currentRangeQuery() + '&compare=1';
+    else url = 'api/room/' + encodeURIComponent(state.route.id) + '?' + currentRangeQuery() + '&compare=1';
+    var reqPromise = null;
+    if (window.__PREFETCH__ && window.__PREFETCH__.url === url) {
+      reqPromise = window.__PREFETCH__.promise;
+      window.__PREFETCH__ = null;
+    } else {
+      window.__PREFETCH__ = null;
+      reqPromise = fetch(url, { signal: fetchAbort ? fetchAbort.signal : undefined, cache: 'no-store', headers: { Accept: 'application/json' } });
+    }
+    reqPromise
+      .then(function (res) {
+        if (!res.ok) {
+          var e = new Error('HTTP ' + res.status);
+          e.status = res.status;
+          throw e;
+        }
+        return res.json();
+      })
+      .then(function (payload) {
+        if (seq !== state.dataSeq) return;
+        state.loading = false;
+        setProgress(false);
+        if (key !== dataKey()) return;
+        state.error = null;
+        state.data = payload;
+        state.dataKey = key;
+        state.lastUpdated = num(payload.generated_at) || Date.now();
+        putDataCache(key, payload, state.lastUpdated);
+        onData(payload);
+        renderContent();
+        updateClock();
+      })
+      .catch(function (err) {
+        if (err && err.name === 'AbortError') return;
+        if (seq !== state.dataSeq) return;
+        state.loading = false;
+        setProgress(false);
+        if (key !== dataKey()) return;
+        state.error = (err && err.status === 404) ? 'notfound' : ((err && err.message) ? err.message : '网络错误');
+        state.errorAt = Date.now();
+        renderErrBar();
+        renderContent();
+      });
+  }
+  function onData(payload) {
+    document.title = (state.route.name === 'room' && payload.room && payload.room.nick)
+      ? (payload.room.nick + ' · 牛牛宇宙')
+      : '牛牛宇宙 · 实时数据';
+    if (state.route.name === 'overview') {
+      state.roomsIndex = Array.isArray(payload.rooms) ? payload.rooms : [];
+      state.roomsIndexAt = Date.now();
+      state.roomsIndexError = false;
+      var cats = [];
+      state.roomsIndex.forEach(function (r) { if (r.category && cats.indexOf(r.category) === -1) cats.push(r.category); });
+      var changed = cats.length !== state.categories.length || cats.some(function (c, i) { return c !== state.categories[i]; });
+      if (changed) {
+        state.categories = cats;
+        if (state.category !== 'all' && cats.indexOf(state.category) === -1) state.category = 'all';
+        var host = document.getElementById('railHost');
+        if (host) {
+          var hadPop = state.popover;
+          var fq = document.getElementById('filterQ');
+          var focused = !!(fq && document.activeElement === fq);
+          var s0 = focused ? fq.selectionStart : 0, s1 = focused ? fq.selectionEnd : 0;
+          if (hadPop) closePopover(false);
+          host.innerHTML = filterRailHTML('overview');
+          if (hadPop) openPopover();
+          if (focused) { var nf = document.getElementById('filterQ'); if (nf) { nf.focus(); try { nf.setSelectionRange(s0, s1); } catch (e) {} } }
+        }
+      }
+      var pm = document.getElementById('phMeta');
+      if (pm) pm.textContent = pageHeadMeta();
+    } else if (payload.room) {
+      var sc = document.querySelector('.scope-txt');
+      if (sc) sc.textContent = payload.room.nick || payload.room.room_id;
+      var cid = document.querySelector('.crumb-id');
+      if (cid) cid.textContent = payload.room.room_id;
+    }
+    if (payload.collection_started_at) state.startedAt = num(payload.collection_started_at);
+    if (payload.retention_days) state.retentionDays = num(payload.retention_days);
+    var pm2 = document.getElementById('phMeta');
+    if (pm2) pm2.textContent = pageHeadMeta();
+    var cs = document.getElementById('collectStart');
+    if (cs) cs.textContent = state.startedAt ? fmtDTShort(state.startedAt) : '—';
+    var rt = document.getElementById('retainDays');
+    if (rt) rt.textContent = String(state.retentionDays || 60);
+    renderCovBar();
+  }
+  function fmtElapsed(ms) {
+    if (ms <= 0) return '刚启动';
+    var h = ms / 3600000;
+    if (h < 1) return Math.max(1, Math.round(ms / 60000)) + ' 分钟';
+    if (h < 48) return h.toFixed(1).replace(/\.0$/, '') + ' 小时';
+    return Math.floor(h / 24) + ' 天';
+  }
+  function historyWindowHint() {
+    var days = state.retentionDays || 60;
+    var s = state.startedAt ? ('自 ' + fmtDTShort(state.startedAt) + ' 起 · ') : '';
+    return s + '明细滚动保留近 ' + days + ' 天';
+  }
+  function renderCovBar() {
+    var host = document.getElementById('covHost');
+    if (!host) return;
+    var d = state.data;
+    var started = num((d && d.collection_started_at) || state.startedAt);
+    var days = num((d && d.retention_days) || state.retentionDays) || 60;
+    var rng = d && d.range;
+    if (!started || !rng) { host.innerHTML = ''; return; }
+    var now = Date.now();
+    var retainCutoff = now - days * 86400000;
+    var from = num(rng.from), to = num(rng.to);
+    var msg = '', warn = false;
+    if (to <= started) {
+      warn = true;
+      msg = '本看板自 <b>' + esc(fmtDTShort(started)) + '</b> 开始采集，所选「' + esc(rng.label || '') + '」早于采集起点，暂无历史数据。';
+    } else if (from < started) {
+      msg = '本看板自 <b>' + esc(fmtDTShort(started)) + '</b> 开始采集（已运行 ' + esc(fmtElapsed(now - started)) + '），所选「' + esc(rng.label || '') + '」仅包含起点以来的实采数据。';
+    } else if (from < retainCutoff) {
+      warn = true;
+      msg = '弹幕与礼物明细滚动保留近 <b>' + days + ' 天</b>（最早至 ' + esc(fmtYMD(new Date(retainCutoff))) + '），更早区间的数据已自动清理。';
+    } else {
+      host.innerHTML = '';
+      return;
+    }
+    host.innerHTML = '<div class="cov-bar' + (warn ? ' is-warn' : '') + '" role="status">' +
+      (warn ? IC.alert : IC.clock) +
+      '<span>' + msg + '</span>' +
+      '<span class="cov-bar-meta">滚动保留近 ' + days + ' 天</span>' +
+    '</div>';
+  }
+  function renderErrBar() {
+    var host = document.getElementById('errHost');
+    if (!host) return;
+    if (!state.error) { host.innerHTML = ''; return; }
+    var msg = state.error === 'notfound' ? '该主播不存在或数据已下线' : ('数据刷新失败（' + state.error + '）');
+    host.innerHTML = '<div class="errbar" role="alert">' + IC.alert +
+      '<span class="errbar-msg">' + esc(msg) + '</span>' +
+      (state.errorAt ? '<span class="errbar-time mono">' + fmtClock(state.errorAt) + '</span>' : '') +
+      '<button type="button" class="btn-xs" data-action="refresh">重试</button></div>';
+  }
+
+  /* ============================================================
+     filter logic
+     ============================================================ */
+  function activeFilterCount() {
+    var n = 0;
+    if (state.group !== 'all') n++;
+    if (state.category !== 'all') n++;
+    if (state.status !== 'all') n++;
+    if (state.q.trim()) n++;
+    return n;
+  }
+  function matchRoomGroup(r, g) {
+    if (!g || g === 'all') return true;
+    if (g === 'bosses') return r.group === 'boss_behind' || r.group === 'boss_niuniu';
+    return r.group === g;
+  }
+  function getFilteredRooms() {
+    var rooms = (state.data && Array.isArray(state.data.rooms)) ? state.data.rooms : [];
+    var q = state.q.trim().toLowerCase();
+    return rooms.filter(function (r) {
+      if (!matchRoomGroup(r, state.group)) return false;
+      if (state.category !== 'all' && r.category !== state.category) return false;
+      if (state.status !== 'all' && r.live_status !== state.status) return false;
+      if (q) {
+        var hay = ((r.nick || '') + ' ' + (r.room_id || '') + ' ' + (r.category || '') + ' ' + (r.role || '') + ' ' + (r.group_label || '')).toLowerCase();
+        if (hay.indexOf(q) === -1) return false;
+      }
+      return true;
+    });
+  }
+  function buildFilteredView(d) {
+    var rooms = getFilteredRooms();
+    var filtered = activeFilterCount() > 0;
+    var T = d.totals || {};
+    var t = { revenue: 0, gift_revenue: 0, revenue_source: T.revenue_source || 'gift', chats: 0, chat_users: 0, gift_users: 0, active_users: 0, gift_count: 0, live_rooms: 0, online_now: 0, peak_online: 0 };
+    if (!filtered) {
+      t.revenue = num(T.revenue); t.gift_revenue = T.gift_revenue != null ? num(T.gift_revenue) : null;
+      t.chats = num(T.chats); t.chat_users = num(T.chat_users);
+      t.gift_users = num(T.gift_users); t.active_users = num(T.active_users);
+      t.live_rooms = num(T.live_rooms); t.online_now = num(T.online_now); t.peak_online = num(T.peak_online);
+    }
+    rooms.forEach(function (r) {
+      t.gift_count += num(r.gift_count);
+      if (filtered) {
+        t.revenue += num(r.revenue); t.gift_revenue += num(r.gift_revenue != null ? r.gift_revenue : r.revenue);
+        t.chats += num(r.chats); t.chat_users += num(r.chat_users);
+        t.gift_users += num(r.gift_users); t.active_users += num(r.active_users);
+        t.live_rooms += r.live_status === 'ON' ? 1 : 0;
+        t.online_now += num(r.online_now); t.peak_online += num(r.peak_online);
+      }
+    });
+    if (filtered) {
+      t.revenue = Math.round(t.revenue * 100) / 100;
+      t.gift_revenue = Math.round(t.gift_revenue * 100) / 100;
+    }
+    return { filtered: filtered, rooms: rooms, totals: t, totalRooms: (d.rooms || []).length };
+  }
+  function groupLabelText(g) {
+    if (g === 'niuniu') return '牛牛传媒';
+    if (g === 'bosses') return '老板层';
+    return '全部';
+  }
+  function filterSummaryInnerHTML() {
+    var chips = '';
+    if (state.group !== 'all') chips += '<button type="button" class="chip" data-action="clear-chip" data-chip="group">阵营：' + esc(groupLabelText(state.group)) + IC_SM.x + '</button>';
+    if (state.category !== 'all') chips += '<button type="button" class="chip" data-action="clear-chip" data-chip="cat">分类：' + esc(state.category) + IC_SM.x + '</button>';
+    if (state.status !== 'all') chips += '<button type="button" class="chip" data-action="clear-chip" data-chip="status">状态：直播中' + IC_SM.x + '</button>';
+    if (state.q.trim()) chips += '<button type="button" class="chip" data-action="clear-chip" data-chip="q">搜索：“' + esc(state.q.trim()) + '”' + IC_SM.x + '</button>';
+    if (!chips) return '';
+    return '<span class="sum-k">已选 <b class="mono">' + activeFilterCount() + '</b> 项</span>' + chips +
+      '<button type="button" class="link-btn sum-clear" data-action="clear-filters">清除筛选</button>';
+  }
+  function updateRailSummary() {
+    var el = document.getElementById('railSum');
+    if (!el) return;
+    var n = activeFilterCount();
+    if (!n) { el.hidden = true; el.innerHTML = ''; return; }
+    el.hidden = false;
+    el.innerHTML = filterSummaryInnerHTML();
+  }
+  function syncFilterRail() {
+    var seg = document.querySelector('.fsec-time .seg');
+    if (seg) {
+      var ae = document.activeElement;
+      var had = (ae && seg.contains(ae)) ? (ae.dataset.range || ae.dataset.action || '') : '';
+      seg.innerHTML = timeSegInnerHTML();
+      if (had) {
+        var sel = had === 'toggle-custom' ? '.seg-more' : ('[data-range="' + had + '"]');
+        var nb = seg.querySelector(sel);
+        if (nb) { try { nb.focus({ preventScroll: true }); } catch (e) {} }
+      }
+    }
+    $$('[data-action="set-group"]').forEach(function (b) {
+      var on = b.dataset.val === state.group;
+      b.classList.toggle('is-on', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+    $$('[data-action="set-cat"]').forEach(function (b) {
+      var on = b.dataset.val === state.category;
+      b.classList.toggle('is-on', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+    $$('[data-action="set-status"]').forEach(function (b) {
+      var on = b.dataset.val === state.status;
+      b.classList.toggle('is-on', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+    var fq = document.getElementById('filterQ');
+    if (fq && fq.value !== state.q) fq.value = state.q;
+    var fc = document.querySelector('.fclear');
+    if (fc) fc.hidden = !state.q;
+    updateRailSummary();
+  }
+  function setRange(key) {
+    if (state.popover) closePopover(false);
+    if (key === state.range) return;
+    state.range = key;
+    syncFilterRail();
+    if (state.route.name === 'highlights') {
+      loadHighlights(true);
+      return;
+    }
+    if (state.route.name === 'arena') {
+      loadArenaPk(true);
+      return;
+    }
+    if (state.route.name === 'gifters') {
+      state.consumers.page = 1;
+      loadConsumers(true);
+      return;
+    }
+    if (state.route.name === 'gifter') {
+      loadConsumerDetail(state.route.uid, true);
+      return;
+    }
+    loadData({ force: true, reason: 'range' });
+    if (state.route.name === 'overview' && state.overviewTab === 'gifters') loadUniverseGifters(false);
+  }
+  function setGroup(val) {
+    if (state.group === val) return;
+    state.group = val;
+    syncFilterRail();
+    renderContent();
+    if (state.overviewTab === 'gifters') loadUniverseGifters(false);
+  }
+  function setCategory(val) {
+    if (state.category === val) return;
+    state.category = val;
+    syncFilterRail();
+    renderContent();
+  }
+  function setStatus(val) {
+    if (state.status === val) return;
+    state.status = val;
+    syncFilterRail();
+    renderContent();
+  }
+  function clearChip(chip) {
+    if (chip === 'group') state.group = 'all';
+    else if (chip === 'cat') state.category = 'all';
+    else if (chip === 'status') state.status = 'all';
+    else if (chip === 'q') state.q = '';
+    syncFilterRail();
+    renderContent();
+    if (chip === 'group' && state.overviewTab === 'gifters') loadUniverseGifters(false);
+  }
+  function clearFilters() {
+    state.group = 'all';
+    state.category = 'all';
+    state.status = 'all';
+    state.q = '';
+    syncFilterRail();
+    renderContent();
+    if (state.overviewTab === 'gifters') loadUniverseGifters(false);
+  }
+
+  /* ============================================================
+     filter rail markup
+     ============================================================ */
+  function timeSegInnerHTML() {
+    var h = '';
+    RANGES.forEach(function (r) {
+      var on = state.range === r[0];
+      h += '<button type="button" class="seg-btn' + (on ? ' is-on' : '') + '" data-action="range" data-range="' + r[0] + '" aria-pressed="' + on + '">' + r[1] + '</button>';
+    });
+    var customOn = state.range === 'custom';
+    h += '<button type="button" class="seg-btn seg-more' + (customOn ? ' is-on' : '') + '" data-action="toggle-custom" aria-haspopup="dialog" aria-expanded="' + (state.popover ? 'true' : 'false') + '">' +
+      (customOn ? IC.calendar : '') +
+      '<span' + (customOn ? ' class="mono seg-custom-lab"' : '') + '>' + esc(customOn ? customLabel() : '更多') + '</span>' +
+      (customOn ? '' : IC.chevDown) +
+      '</button>';
+    return h;
+  }
+  function rangePopHTML() {
+    return '<div class="range-pop" id="rangePop" role="dialog" aria-label="自定义时间范围" hidden>' +
+      '<div class="rp-head"><span class="rp-title">自定义范围</span><span class="rp-en mono">CUSTOM RANGE</span></div>' +
+      '<div class="rp-fields">' +
+        '<label class="rp-field"><span class="rp-k">开始日期</span><input type="date" id="customFrom" autocomplete="off"></label>' +
+        '<span class="rp-arrow" aria-hidden="true"><svg class="ni-ico ni-ico-r" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8h9"/><path d="M8.5 4l4 4-4 4"/></svg></span>' +
+        '<label class="rp-field"><span class="rp-k">结束日期</span><input type="date" id="customTo" autocomplete="off"></label>' +
+      '</div>' +
+      '<div class="rp-err" id="rangeErr" role="alert" hidden></div>' +
+      '<div class="rp-foot">' +
+        '<span class="rp-hint">含首尾两天 · 最长 366 天</span>' +
+        '<span class="rp-acts"><button type="button" class="btn btn-ghost btn-sm" data-action="cancel-custom">取消</button><button type="button" class="btn btn-ink btn-sm" data-action="apply-custom">应用</button></span>' +
+      '</div>' +
+    '</div>';
+  }
+  function filterRailHTML(scope) {
+    var isOverview = scope === 'overview';
+    var h = '<section class="rail" aria-label="筛选">';
+    h += '<div class="rail-in">';
+    h += '<div class="rail-lead"><span class="rail-lead-en mono"><i class="rail-sq" aria-hidden="true"></i>FILTER</span><span class="rail-lead-zh">筛选</span></div>';
+    // time
+    h += '<div class="fsec fsec-time">';
+    h += '<div class="fsec-head"><span class="fsec-k">时间范围</span><span class="fsec-en mono">RANGE</span></div>';
+    h += '<div class="seg" role="group" aria-label="时间范围">' + timeSegInnerHTML() + '</div>';
+    h += rangePopHTML();
+    h += '</div>';
+    if (isOverview) {
+      // group
+      h += '<div class="fsec fsec-grp"><div class="fsec-head"><span class="fsec-k">阵营</span><span class="fsec-en mono">ROSTER</span></div><div class="seg" role="group" aria-label="阵营">';
+      [['all', '全部'], ['niuniu', '牛牛传媒'], ['bosses', '老板层']].forEach(function (g) {
+        var on = state.group === g[0];
+        h += '<button type="button" class="seg-btn' + (on ? ' is-on' : '') + '" data-action="set-group" data-val="' + g[0] + '" aria-pressed="' + on + '">' + g[1] + '</button>';
+      });
+      h += '</div></div>';
+      // category
+      h += '<div class="fsec fsec-cat"><div class="fsec-head"><span class="fsec-k">分类</span><span class="fsec-en mono">CATEGORY</span></div><div class="seg" role="group" aria-label="分类">';
+      h += '<button type="button" class="seg-btn' + (state.category === 'all' ? ' is-on' : '') + '" data-action="set-cat" data-val="all" aria-pressed="' + (state.category === 'all') + '">全部</button>';
+      state.categories.forEach(function (c) {
+        var on = state.category === c;
+        h += '<button type="button" class="seg-btn' + (on ? ' is-on' : '') + '" data-action="set-cat" data-val="' + esc(c) + '" aria-pressed="' + on + '">' + esc(c) + '</button>';
+      });
+      h += '</div></div>';
+      // status
+      h += '<div class="fsec fsec-status"><div class="fsec-head"><span class="fsec-k">状态</span><span class="fsec-en mono">STATUS</span></div><div class="seg" role="group" aria-label="开播状态">';
+      h += '<button type="button" class="seg-btn' + (state.status === 'all' ? ' is-on' : '') + '" data-action="set-status" data-val="all" aria-pressed="' + (state.status === 'all') + '">全部</button>';
+      h += '<button type="button" class="seg-btn' + (state.status === 'ON' ? ' is-on' : '') + '" data-action="set-status" data-val="ON" aria-pressed="' + (state.status === 'ON') + '">直播中</button>';
+      h += '</div></div>';
+      // search
+      h += '<div class="fsec fsec-search"><div class="fsec-head"><span class="fsec-k">搜索</span><span class="fsec-en mono">SEARCH</span></div>';
+      h += '<div class="fsearch">' + IC.search +
+        '<input id="filterQ" type="search" autocomplete="off" spellcheck="false" placeholder="主播 / 房间号 / 分类" aria-label="筛选主播" value="' + esc(state.q) + '">' +
+        '<button type="button" class="fclear" data-action="clear-q" aria-label="清除搜索"' + (state.q ? '' : ' hidden') + '>' + IC.x + '</button>' +
+        '</div></div>';
+    } else {
+      h += '<div class="fsec fsec-scope"><div class="fsec-head"><span class="fsec-k">范围</span><span class="fsec-en mono">SCOPE</span></div>' +
+        '<div class="scope-chip">' + IC.user + '<span class="scope-txt">' + esc(state.data && state.data.room ? state.data.room.nick : '当前主播') + '</span><span class="scope-tag mono">SINGLE ROOM</span></div></div>';
+    }
+    h += '</div>';
+    h += '<div class="rail-sum" id="railSum"' + (isOverview && activeFilterCount() > 0 ? '' : ' hidden') + '>' + (isOverview ? filterSummaryInnerHTML() : '') + '</div>';
+    h += '</section>';
+    return h;
+  }
+
+  /* custom range popover */
+  function hideRangeErr() {
+    var errEl = document.getElementById('rangeErr');
+    if (errEl) { errEl.hidden = true; errEl.textContent = ''; }
+    var fi = document.getElementById('customFrom'), ti = document.getElementById('customTo');
+    if (fi) { fi.classList.remove('is-invalid'); fi.removeAttribute('aria-invalid'); }
+    if (ti) { ti.classList.remove('is-invalid'); ti.removeAttribute('aria-invalid'); }
+  }
+  function openPopover() {
+    var pop = document.getElementById('rangePop');
+    if (!pop) return;
+    state.popover = true;
+    var today = new Date();
+    var todayStr = fmtYMD(today);
+    var fromV = (state.range === 'custom' && state.from) ? state.from : fmtYMD(new Date(today.getFullYear(), today.getMonth(), today.getDate() - 6));
+    var toV = (state.range === 'custom' && state.to) ? state.to : todayStr;
+    var fi = document.getElementById('customFrom'), ti = document.getElementById('customTo');
+    if (fi) { fi.value = fromV; fi.max = todayStr; }
+    if (ti) { ti.value = toV; ti.max = todayStr; }
+    hideRangeErr();
+    pop.hidden = false;
+    var mb = document.querySelector('.seg-more');
+    if (mb) mb.setAttribute('aria-expanded', 'true');
+    setTimeout(function () { var f = document.getElementById('customFrom'); if (f && !pop.hidden) { try { f.focus(); } catch (e) {} } }, 0);
+  }
+  function closePopover(restoreFocus) {
+    if (!state.popover) return;
+    state.popover = false;
+    var pop = document.getElementById('rangePop');
+    if (pop) pop.hidden = true;
+    var mb = document.querySelector('.seg-more');
+    if (mb) {
+      mb.setAttribute('aria-expanded', 'false');
+      if (restoreFocus) { try { mb.focus({ preventScroll: true }); } catch (e) {} }
+    }
+  }
+  function applyCustom() {
+    var fi = document.getElementById('customFrom'), ti = document.getElementById('customTo');
+    var from = fi ? fi.value : '', to = ti ? ti.value : '';
+    var err = validateCustom(from, to);
+    if (err) {
+      var errEl = document.getElementById('rangeErr');
+      if (errEl) { errEl.textContent = err; errEl.hidden = false; }
+      if (fi) { fi.classList.add('is-invalid'); fi.setAttribute('aria-invalid', 'true'); }
+      if (ti) { ti.classList.add('is-invalid'); ti.setAttribute('aria-invalid', 'true'); }
+      return;
+    }
+    state.popover = false;
+    var pop = document.getElementById('rangePop');
+    if (pop) pop.hidden = true;
+    state.range = 'custom';
+    state.from = from;
+    state.to = to;
+    syncFilterRail();
+    var mb = document.querySelector('.seg-more');
+    if (mb) { try { mb.focus({ preventScroll: true }); } catch (e) {} }
+    if (state.route.name === 'highlights') {
+      loadHighlights(true);
+      return;
+    }
+    if (state.route.name === 'arena') {
+      loadArenaPk(true);
+      return;
+    }
+    if (state.route.name === 'gifters') {
+      state.consumers.page = 1;
+      loadConsumers(true);
+      return;
+    }
+    if (state.route.name === 'gifter') {
+      loadConsumerDetail(state.route.uid, true);
+      return;
+    }
+    loadData({ force: true, reason: 'custom' });
+  }
+
+  /* ============================================================
+     shell & content rendering
+     ============================================================ */
+  function footerHTML() {
+    var days = state.retentionDays || 60;
+    return '<footer class="foot"><span>数据来自虎牙直播间实时弹幕与礼物推送 · 明细滚动保留近 <span id="retainDays">' + days + '</span> 天</span><span class="mono">采集起始 <span id="collectStart">—</span></span></footer>';
+  }
+  function pageHeadMeta() {
+    var days = state.retentionDays || 60;
+    if (state.roomsIndex) {
+      var startTxt = state.startedAt ? (' · 采集自 ' + fmtDTShort(state.startedAt) + ' 起') : '';
+      return state.roomsIndex.length + ' 位主播' + startTxt + ' · 滚动保留近 ' + days + ' 天';
+    }
+    return '正在加载数据…';
+  }
+  function renderShell() {
+    if (state.route.name === 'overview') {
+      viewEl.innerHTML =
+        '<div id="errHost"></div>' +
+        '<div class="page-head"><div class="ph-left">' +
+          '<div class="ph-eyebrow mono"><i class="rail-sq" aria-hidden="true"></i>OVERVIEW</div>' +
+          '<h1 class="ph-title">总览</h1>' +
+        '</div><div class="ph-meta mono" id="phMeta">' + esc(pageHeadMeta()) + '</div></div>' +
+        '<div id="railHost">' + filterRailHTML('overview') + '</div>' +
+        '<div id="covHost"></div>' +
+        '<div id="content"></div>' +
+        footerHTML();
+    } else if (state.route.name === 'room') {
+      viewEl.innerHTML =
+        '<div id="errHost"></div>' +
+        '<div class="crumb-row">' +
+          '<a class="back" href="#/">' + IC.arrowLeft + '总览</a>' +
+          '<span class="crumb-cur mono">/ ROOM <span class="crumb-id">' + esc(state.route.id) + '</span></span>' +
+          '<span class="crumb-time mono">刷新于 <span id="crumbTime">--:--:--</span></span>' +
+        '</div>' +
+        '<div id="railHost">' + filterRailHTML('room') + '</div>' +
+        '<div id="covHost"></div>' +
+        '<div id="content"></div>' +
+        footerHTML();
+    } else if (state.route.name === 'highlights') {
+      document.title = '高光名场面雷达 · 牛牛宇宙';
+      viewEl.innerHTML =
+        '<div id="errHost"></div>' +
+        '<div class="page-head"><div class="ph-left">' +
+          '<div class="ph-eyebrow mono"><i class="rail-sq" aria-hidden="true"></i>HIGHLIGHTS</div>' +
+          '<h1 class="ph-title">高光名场面雷达</h1>' +
+        '</div><div class="ph-meta mono">自动捕获 10 房弹幕密度尖峰 · Top 3 热词 · 一键回放前后 1 分钟</div></div>' +
+        '<div id="railHost">' + highlightsRailHTML() + '</div>' +
+        '<div id="content"></div>' +
+        footerHTML();
+    } else if (state.route.name === 'arena') {
+      document.title = '对决与作息 · 牛牛宇宙';
+      viewEl.innerHTML =
+        '<div id="errHost"></div>' +
+        '<div class="page-head"><div class="ph-left">' +
+          '<div class="ph-eyebrow mono"><i class="rail-sq" aria-hidden="true"></i>ARENA & SCHEDULE</div>' +
+          '<h1 class="ph-title">对决与作息</h1>' +
+        '</div><div class="ph-meta mono">双主播同周期 PK · 共同水友重合度 · 10×24 昼夜作息矩阵</div></div>' +
+        '<div id="railHost">' + arenaRailHTML() + '</div>' +
+        '<div id="content"></div>' +
+        footerHTML();
+    } else if (state.route.name === 'gifters') {
+      document.title = '牛牛欧非榜 · 牛牛宇宙';
+      viewEl.innerHTML =
+        '<div id="errHost"></div>' +
+        '<div class="page-head"><div class="ph-left">' +
+          '<div class="ph-eyebrow mono"><i class="rail-sq" aria-hidden="true"></i>LUCK & PATRONS</div>' +
+          '<h1 class="ph-title">牛牛欧非榜</h1>' +
+        '</div><div class="ph-meta mono">总投入 · 总开出 · 欧非差额 · 盲盒爆率</div></div>' +
+        giftersSearchHeroHTML() +
+        '<div id="railHost">' + giftersRailHTML() + '</div>' +
+        '<div id="content"></div>' +
+        footerHTML();
+      if (state.consumers.autoFocus) {
+        state.consumers.autoFocus = false;
+        var af = document.getElementById('csSearchQ');
+        if (af) { af.focus(); }
+      }
+    } else if (state.route.name === 'gifter') {
+      document.title = '欧非账本 · 牛牛宇宙';
+      viewEl.innerHTML =
+        '<div id="errHost"></div>' +
+        '<div class="crumb-row">' +
+          '<a class="back" href="#/gifters">' + IC.arrowLeft + '返回牛牛欧非榜</a>' +
+          '<span class="crumb-cur mono">/ PATRON <span class="crumb-id">' + esc(state.route.uid) + '</span></span>' +
+          '<button type="button" class="btn btn-ghost btn-xs cs-switch-btn" data-action="cs-focus-search">' + IC.search + '<span>换人查</span></button>' +
+          '<span class="crumb-time mono">刷新于 <span id="crumbTime">--:--:--</span></span>' +
+        '</div>' +
+        '<div id="railHost">' + gifterDetailRailHTML() + '</div>' +
+        '<div id="content"></div>' +
+        footerHTML();
+    } else {
+      document.title = '牛牛每日晚报 · 牛牛宇宙';
+      viewEl.innerHTML =
+        '<div id="errHost"></div>' +
+        '<div class="page-head"><div class="ph-left">' +
+          '<div class="ph-eyebrow mono"><i class="rail-sq" aria-hidden="true"></i>DAILY DIGEST</div>' +
+          '<h1 class="ph-title">牛牛每日晚报</h1>' +
+        '</div><div class="ph-meta mono">10 人小宇宙日结头版 · 永久留存历史期号 · 一键导出高清 PNG 战报图</div></div>' +
+        '<div id="content"></div>' +
+        footerHTML();
+    }
+    syncTopNav();
+    if (state.startedAt || (state.data && state.data.collection_started_at)) {
+      var cs = document.getElementById('collectStart');
+      if (cs) cs.textContent = fmtDTShort(state.startedAt || state.data.collection_started_at);
+    }
+    renderCovBar();
+  }
+  function swapContent(content, html) {
+    if (content.__lastHtml === html) return;
+    var ae = document.activeElement, sel = null;
+    if (ae && content.contains(ae)) {
+      if (ae.classList && ae.classList.contains('tab')) sel = '.tab[data-tab="' + ae.dataset.tab + '"]';
+      else if (ae.dataset && ae.dataset.uid) sel = '[data-action="view-user"][data-uid="' + String(ae.dataset.uid).replace(/"/g, '\\"') + '"]';
+      else if (ae.dataset && ae.dataset.action === 'set-ov-tab' && ae.dataset.mode) sel = '[data-action="set-ov-tab"][data-mode="' + ae.dataset.mode + '"]';
+      else if (ae.dataset && ae.dataset.action) sel = '[data-action="' + ae.dataset.action + '"]';
+      else if (ae.id) sel = '#' + ae.id;
+    }
+    content.__lastHtml = html;
+    content.innerHTML = html;
+    if (sel) { try { var ne = content.querySelector(sel); if (ne) ne.focus({ preventScroll: true }); } catch (e) {} }
+  }
+  function renderContent() {
+    var content = document.getElementById('content');
+    if (!content) return;
+    var key = dataKey();
+    var hasMatching = !!(state.data && state.dataKey === key);
+    if (hasMatching) {
+      content.classList.remove('is-stale');
+      content.removeAttribute('aria-busy');
+      state.hasReal = true;
+      swapContent(content, state.route.name === 'overview' ? overviewMainHTML(state.data) : detailMainHTML(state.data));
+      afterContentRender();
+      return;
+    }
+    if (state.error && !state.loading) {
+      content.classList.remove('is-stale');
+      content.removeAttribute('aria-busy');
+      state.hasReal = false;
+      swapContent(content, errorStateHTML(state.route.name, state.error));
+      afterContentRender();
+      return;
+    }
+    if (!state.hasReal) {
+      content.__lastHtml = '';
+      content.innerHTML = skeletonHTML(state.route.name);
+      content.setAttribute('aria-busy', 'true');
+    } else {
+      content.classList.toggle('is-stale', !!state.loading);
+    }
+  }
+  function afterContentRender() {
+    positionTabThumb();
+  }
+  function errorStateHTML(route, err) {
+    var title = err === 'notfound' ? '未找到该主播' : '数据加载失败';
+    var sub = err === 'notfound' ? '房间不存在或已下线，请返回总览' : '请检查网络连接后重试';
+    return '<div class="card err-state">' +
+      '<span class="empty-ic">' + IC.alert + '</span>' +
+      '<div class="err-t">' + esc(title) + '</div>' +
+      '<div class="err-s">' + esc(sub) + (err && err !== 'notfound' ? '（' + esc(err) + '）' : '') + '</div>' +
+      '<div class="err-actions"><button type="button" class="btn btn-ink btn-sm" data-action="retry-all">重试</button>' +
+      (route === 'room' ? '<a class="btn btn-ghost btn-sm" href="#/">返回总览</a>' : '') + '</div>' +
+    '</div>';
+  }
+
+  /* ============================================================
+     skeleton
+     ============================================================ */
+  function skeletonHTML(route) {
+    if (route === 'overview') {
+      var tiles = '';
+      for (var i = 0; i < 3; i++) tiles += '<div class="card sk sk-tile"><span class="sk sk-line" style="width:38%"></span><span class="sk sk-num sk-num-sm"></span><span class="sk sk-line" style="width:60%"></span><span class="sk sk-line" style="width:44%"></span></div>';
+      var rows = '';
+      for (var j = 0; j < 5; j++) rows += '<div class="sk-row"><span class="sk sk-dot"></span><span class="sk sk-line" style="flex:1;max-width:46%"></span><span class="sk sk-line" style="width:76px"></span></div>';
+      return '<div class="bento" aria-hidden="true">' +
+        '<div class="card sk sk-hero"><span class="sk sk-line" style="width:30%"></span><span class="sk sk-num"></span><span class="sk sk-line" style="width:44%"></span><span class="sk sk-line" style="width:66%"></span><span class="sk sk-strip"></span></div>' +
+        '<div class="card sk sk-side"><span class="sk sk-line" style="width:42%"></span><span class="sk sk-line" style="width:100%;height:34px"></span><span class="sk sk-line" style="width:100%;height:34px"></span><span class="sk sk-line" style="width:100%;height:34px"></span></div>' +
+        tiles + '</div>' +
+        '<div class="sk-sec"><span class="sk sk-line" style="width:150px;height:15px"></span></div>' +
+        '<div class="card sk-rows">' + rows + '</div>' +
+        '<div class="sr-only" role="status">正在加载数据…</div>';
+    }
+    var ms = '';
+    for (var k = 0; k < 8; k++) ms += '<div class="card sk sk-m"><span class="sk sk-line" style="width:46%"></span><span class="sk sk-num sk-num-sm"></span><span class="sk sk-line" style="width:64%"></span></div>';
+    return '<div class="card sk sk-room" aria-hidden="true"><span class="sk sk-av64"></span><div class="sk-room-t"><span class="sk sk-line" style="width:180px;height:22px"></span><span class="sk sk-line" style="width:260px;max-width:80%"></span></div><span class="sk sk-num" style="width:140px;margin-top:0"></span></div>' +
+      '<div class="sk-metrics" style="margin-top:12px" aria-hidden="true">' + ms + '</div>' +
+      '<div class="sk-sec"><span class="sk sk-line" style="width:150px;height:15px"></span></div>' +
+      '<div class="card sk-chart" aria-hidden="true"><span class="sk sk-line" style="width:38%"></span><span class="sk" style="height:180px;width:100%;border-radius:8px"></span></div>' +
+      '<div class="sr-only" role="status">正在加载数据…</div>';
+  }
+
+  /* ============================================================
+     overview
+     ============================================================ */
+  function overviewMainHTML(d) {
+    var f = buildFilteredView(d);
+    return '<div class="bento">' + heroHTML(d, f) + statusCardHTML(d, f) + statsHTML(d, f) + '</div>' +
+      duelCardHTML(d) +
+      rankingSectionHTML(d, f);
+  }
+  function roleBadgeHTML(r) {
+    if (!r || !r.role) return '';
+    var cls = r.group === 'boss_behind' ? ' is-behind' : (r.group === 'boss_niuniu' ? ' is-boss' : '');
+    return '<span class="role-tag' + cls + '" title="' + esc(r.tagline || r.group_label || r.role) + '">' + esc(r.role) + '</span>';
+  }
+  function duelCardHTML(d) {
+    var rooms = (d && Array.isArray(d.rooms)) ? d.rooms : [];
+    if (!rooms.length) return '';
+    var behind = { rev: 0, chats: 0, live: 0, n: 0, nick: '黑心大老板' };
+    var boss = { rev: 0, chats: 0, live: 0, n: 0, nick: '牛牛老板' };
+    var staff = { rev: 0, chats: 0, live: 0, n: 0 };
+    rooms.forEach(function (r) {
+      var rev = num(r.revenue), ch = num(r.chats), on = r.live_status === 'ON' ? 1 : 0;
+      if (r.group === 'boss_behind') { behind.rev += rev; behind.chats += ch; behind.live += on; behind.n++; behind.nick = r.nick || behind.nick; }
+      else if (r.group === 'boss_niuniu') { boss.rev += rev; boss.chats += ch; boss.live += on; boss.n++; boss.nick = r.nick || boss.nick; }
+      else { staff.rev += rev; staff.chats += ch; staff.live += on; staff.n++; }
+    });
+    var total = behind.rev + boss.rev + staff.rev;
+    var pBehind = total > 0 ? (behind.rev / total * 100) : 0;
+    var pBoss = total > 0 ? (boss.rev / total * 100) : 0;
+    var pStaff = total > 0 ? (staff.rev / total * 100) : 0;
+    var quote = '全员蓄力中，等待开播整活';
+    if (total > 0) {
+      if (behind.rev > boss.rev + staff.rev) quote = '黑心大老板降维打击，全员瑟瑟发抖';
+      else if (staff.rev > boss.rev && staff.rev >= behind.rev) quote = '牛牛员工倒反天罡，正在反向养老板！';
+      else if (boss.live === 0 && behind.live === 0 && staff.live > 0) quote = '两位老板带薪摸鱼中，全靠员工苦苦支撑';
+      else if (boss.rev >= staff.rev && boss.rev > 0) quote = '苏老板亲自下场扛 KPI，带头冲锋';
+      else quote = '幕后资方与牛牛传媒势均力敌，全员发力中';
+    } else if (staff.live > 0 && boss.live === 0 && behind.live === 0) {
+      quote = '老板未开播摸鱼中，牛牛员工正在加班';
+    }
+    return '<section class="card duel-card" aria-label="老板与员工实时贡献对决">' +
+      '<div class="duel-top">' +
+        '<div class="eyebrow"><span class="eyebrow-idx">[PK]</span><span class="eyebrow-zh">今天谁在养公司？</span><span class="eyebrow-en">BOSS VS STAFF</span></div>' +
+        '<span class="duel-quote">' + esc(quote) + '</span>' +
+      '</div>' +
+      '<div class="duel-bar" aria-hidden="true">' +
+        (pBehind > 0 ? '<span class="duel-seg is-behind" style="width:' + Math.max(2, pBehind).toFixed(1) + '%"></span>' : '') +
+        (pBoss > 0 ? '<span class="duel-seg is-boss" style="width:' + Math.max(2, pBoss).toFixed(1) + '%"></span>' : '') +
+        (pStaff > 0 ? '<span class="duel-seg is-staff" style="width:' + Math.max(2, pStaff).toFixed(1) + '%"></span>' : '') +
+      '</div>' +
+      '<div class="duel-cols">' +
+        '<div class="duel-item"><div class="duel-head"><span><i class="duel-dot is-behind"></i>黑心大老板 · ' + esc(behind.nick) + '</span><span class="mono">' + pBehind.toFixed(1) + '%</span></div><div class="duel-val">¥' + money(behind.rev) + '</div><div class="duel-sub">弹幕 ' + fmtInt(behind.chats) + ' · ' + (behind.live ? '直播中' : '未开播') + '</div></div>' +
+        '<div class="duel-item"><div class="duel-head"><span><i class="duel-dot is-boss"></i>牛牛老板 · ' + esc(boss.nick) + '</span><span class="mono">' + pBoss.toFixed(1) + '%</span></div><div class="duel-val">¥' + money(boss.rev) + '</div><div class="duel-sub">弹幕 ' + fmtInt(boss.chats) + ' · ' + (boss.live ? '直播中' : '未开播') + '</div></div>' +
+        '<div class="duel-item"><div class="duel-head"><span><i class="duel-dot is-staff"></i>牛牛传媒（' + staff.n + ' 位主播）</span><span class="mono">' + pStaff.toFixed(1) + '%</span></div><div class="duel-val">¥' + money(staff.rev) + '</div><div class="duel-sub">弹幕 ' + fmtInt(staff.chats) + ' · 直播中 ' + staff.live + '/' + staff.n + '</div></div>' +
+      '</div>' +
+    '</section>';
+  }
+  function loadUniverseGifters(force) {
+    var G = state.gifters;
+    var key = state.group + '|' + currentRangeQuery();
+    if (!force && G.key === key && (G.data || G.loading)) return;
+    var seq = ++G.seq;
+    G.key = key;
+    G.loading = true;
+    G.error = '';
+    if (state.overviewTab === 'gifters') renderContent();
+    var url = 'api/group/gifters?' + currentRangeQuery() + '&group=' + encodeURIComponent(state.group) + '&limit=30';
+    fetch(url, { cache: 'no-store', headers: { Accept: 'application/json' } })
+      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function (payload) {
+        if (seq !== G.seq) return;
+        G.loading = false; G.error = ''; G.data = payload;
+        if (state.route.name === 'overview' && state.overviewTab === 'gifters') renderContent();
+      })
+      .catch(function (err) {
+        if (seq !== G.seq) return;
+        G.loading = false; G.error = (err && err.message) ? err.message : '网络错误';
+        if (state.route.name === 'overview' && state.overviewTab === 'gifters') renderContent();
+      });
+  }
+  function roomRowHTML(r, idx, total, awards) {
+    var share = total > 0 ? num(r.revenue) / total : 0;
+    var pct = pctText(share);
+    var lit = share > 0 ? Math.min(8, Math.max(1, Math.round(share * 8))) : 0;
+    var rankCls = idx === 0 ? ' is-p1' : (idx === 1 || idx === 2 ? ' is-p2' : '');
+    var extra = '';
+    if (r.badge_name) extra += ' · 粉丝牌 ' + esc(r.badge_name);
+    if (num(r.fans) > 0) extra += ' · 粉丝 ' + esc(fmtCompact(r.fans));
+    var metaLine = '房间号：' + esc(r.room_id) + ' · ' + esc(r.category || '未分类');
+    var aw = '';
+    if (awards && awards.champId === String(r.room_id)) aw += '<span class="award-tag is-champ">今日销冠</span>';
+    if (awards && awards.grindId === String(r.room_id)) aw += '<span class="award-tag is-grind">卷王</span>';
+      var rkRevTip = (r.revenue_source === 'exp' || r.revenue_source === 'hybrid') && r.gift_revenue != null
+        ? (' title="虎牙官方经验营收 ¥' + money(r.revenue) + ' · 礼物实采产出 ¥' + money(r.gift_revenue) + '"')
+        : '';
+      return '<a class="rk-row" href="#/room/' + encodeURIComponent(r.room_id) + '" aria-label="' + esc((r.nick || r.room_id) + '，' + statusMeta(r.live_status).label + '，流水 ¥' + money(r.revenue) + '，弹幕 ' + fmtInt(r.chats) + '，占比 ' + pct) + '">' +
+      '<span class="rk-idx mono' + rankCls + '">' + pad2(idx + 1) + '</span>' +
+      avatarHTML(r.avatar_proxy || r.avatar, r.nick, 'av-44') +
+      '<span class="rk-info">' +
+        '<span class="rk-name-line"><span class="rk-nick" title="' + esc(r.nick || '') + '">' + esc(r.nick || r.room_id) + '</span>' + roleBadgeHTML(r) + aw + statusPill(r.live_status) + '</span>' +
+        '<span class="rk-meta">' + metaLine + '<span class="rk-extra">' + extra + '</span></span>' +
+      '</span>' +
+      '<span class="rk-nums"><span class="rk-rev mono"' + rkRevTip + '>¥' + money(r.revenue) + '</span><span class="rk-chat mono">弹幕 ' + fmtInt(r.chats) + '</span></span>' +
+      '<span class="rk-share" aria-hidden="true">' + meterHTML(lit) + '<span class="rk-pct mono">' + pct + '</span></span>' +
+      '<span class="rk-chev" aria-hidden="true">' + IC.chevRight + '</span>' +
+    '</a>';
+  }
+  function universeGiftersHTML() {
+    var G = state.gifters;
+    var key = state.group + '|' + currentRangeQuery();
+    if (G.loading || G.key !== key) {
+      return '<div class="pal-note" style="padding:32px 12px"><i class="spin" aria-hidden="true"></i>正在汇总全宇宙大哥榜…</div>';
+    }
+    if (G.error) {
+      return '<div class="empty"><span class="empty-ic">' + IC.alert + '</span><div class="empty-t">加载失败</div><div class="empty-s">' + esc(G.error) + '</div><button type="button" class="btn btn-ink btn-sm" data-action="reload-gifters">重试</button></div>';
+    }
+    var arr = (G.data && Array.isArray(G.data.gifters)) ? G.data.gifters : [];
+    if (!arr.length) {
+      return '<div class="empty"><span class="empty-ic">' + IC.gift + '</span><div class="empty-t">暂无送礼记录</div><div class="empty-s">当前时间范围与阵营下暂无大哥消费记录</div></div>';
+    }
+    var rows = arr.map(function (u, i) {
+      var rankCls = i === 0 ? ' is-p1' : (i === 1 || i === 2 ? ' is-p2' : '');
+      var amt = num(u.amount) > 0 ? '<span class="amt mono">¥' + money(u.amount) + '</span>' : '<span class="free">免费</span>';
+      var rChips = (u.rooms || []).slice(0, 3).map(function (rm) {
+        return '<span class="uf-rm">' + esc(rm.nick) + (num(rm.amount) > 0 ? (' ¥' + money(rm.amount)) : '') + '</span>';
+      }).join('');
+      return '<tr>' +
+        '<td class="c-idx"><span class="t-idx' + rankCls + '">' + pad2(i + 1) + '</span></td>' +
+        '<td>' + userCellHTML(u.uid, u.nick, u.avatar, '') + (rChips ? '<div class="uf-rooms">' + rChips + '</div>' : '') + '</td>' +
+        '<td class="ta-r">' + amt + '</td>' +
+        '<td class="ta-r"><span class="cnt">' + fmtInt(u.count) + ' 次</span></td>' +
+        '<td class="ta-r c-act"><button type="button" class="btn-xs" data-action="view-user" data-uid="' + esc(u.uid) + '" data-nick="' + esc(u.nick || '') + '" data-avatar="' + esc(safeAvatar(u.avatar)) + '" data-room="">查看</button></td>' +
+      '</tr>';
+    }).join('');
+    return '<div class="table-scroll"><table class="tbl tbl-rank">' +
+      '<colgroup><col class="cw-idx"><col><col class="cw-amt"><col class="cw-cnt"><col class="cw-act"></colgroup>' +
+      '<thead><tr><th class="c-idx">#</th><th>大哥 / 投喂主播</th><th class="ta-r">总金额</th><th class="ta-r">次数</th><th class="ta-r c-act">操作</th></tr></thead>' +
+      '<tbody>' + rows + '</tbody></table></div>';
+  }
+  function heroHTML(d, f) {
+    var t = f.totals, filtered = f.filtered, n = f.rooms.length, totalRooms = f.totalRooms;
+    var ms = money(t.revenue);
+    var numCls = ms.length >= 13 ? ' is-xlong' : (ms.length >= 9 ? ' is-long' : '');
+    var dg = d.growth || {};
+    var eyebrowZh = filtered ? (d.range.label + ' · 筛选后 ' + n + ' 位主播流水') : (d.range.label + ' · 所有主播流水');
+    var growthLine;
+    if (filtered) {
+      growthLine = '<span>筛选视图</span><span class="hero-prev">合计按筛选后的 ' + n + ' 位主播重算，环比不适用</span>';
+    } else if (dg.revenue === null || dg.revenue === undefined) {
+      growthLine = '<span>较上期</span>' + growthHTML(null, false);
+    } else {
+      growthLine = '<span>较上期</span>' + growthHTML(dg.revenue, false) + '<span class="hero-prev">上期 ¥' + money(d.prev ? d.prev.revenue : 0) + '</span>';
+    }
+    var meta = '';
+    if (!filtered) {
+      meta = '<span>弹幕<b>' + fmtInt(t.chats) + '</b></span><i aria-hidden="true">·</i>' +
+        '<span>活跃人数<b>' + fmtInt(t.active_users) + '</b></span><i aria-hidden="true">·</i>' +
+        '<span>送礼人数<b>' + fmtInt(t.gift_users) + '</b></span><i aria-hidden="true">·</i>' +
+        '<span>直播中<b>' + fmtInt(t.live_rooms) + '</b><span class="mono" style="font-size:11.5px;color:var(--muted)">/' + totalRooms + '</span></span>';
+    } else {
+      meta = '<span>弹幕<b>' + fmtInt(t.chats) + '</b></span><i aria-hidden="true">·</i>' +
+        '<span>弹幕人数<b>' + fmtInt(t.chat_users) + '</b></span><i aria-hidden="true">·</i>' +
+        '<span>送礼人数<b>' + fmtInt(t.gift_users) + '</b></span><i aria-hidden="true">·</i>' +
+        '<span>直播中<b>' + fmtInt(t.live_rooms) + '</b><span class="mono" style="font-size:11.5px;color:var(--muted)">/' + n + '</span></span>';
+    }
+    var allZero = t.revenue === 0 && t.chats === 0 && t.gift_users === 0 && t.live_rooms === 0;
+    var note = '';
+    if (filtered && n === 0) note = '当前筛选条件下没有匹配的主播，清除筛选后可查看全部数据';
+    else if (allZero) {
+      if (num(d.collection_started_at) && num(d.range.to) <= num(d.collection_started_at)) note = '采集开始于 ' + fmtDTShort(d.collection_started_at) + '，该区间早于采集起始时间';
+      else note = '主播暂未开播，开播后数据会实时进来';
+    }
+    // telemetry strip
+    var rooms = f.rooms;
+    var maxRev = 0;
+    rooms.forEach(function (r) { maxRev = Math.max(maxRev, num(r.revenue)); });
+    var strip = '';
+    if (rooms.length && t.revenue > 0 && maxRev > 0) {
+      rooms.forEach(function (r, i) {
+        var rev = num(r.revenue);
+        var share = t.revenue > 0 ? rev / t.revenue : 0;
+        var pct = pctText(share);
+        var tip = (r.nick || r.room_id) + ' · ¥' + money(rev) + ' · 占 ' + pct;
+        var h = rev > 0 ? Math.max(6, Math.round(rev / maxRev * 100)) : 0;
+        strip += '<a class="ts-cell' + (i === 0 && rev > 0 ? ' is-top' : '') + '" href="#/room/' + encodeURIComponent(r.room_id) + '" data-tip="' + esc(tip) + '" aria-label="' + esc((r.nick || r.room_id) + '，流水 ¥' + money(rev) + '，占比 ' + pct) + '"><span class="ts-fill" style="height:' + h + '%"></span></a>';
+      });
+    } else {
+      for (var k = 0; k < 10; k++) strip += '<span class="ts-cell is-empty" aria-hidden="true"></span>';
+    }
+    var topRoom = rooms.length && num(rooms[0].revenue) > 0 ? rooms[0] : null;
+    var defaultTip = topRoom
+      ? ('TOP 1 · ' + topRoom.nick + ' · ¥' + money(topRoom.revenue) + ' · 占 ' + pctText(num(topRoom.revenue) / t.revenue))
+      : '— 暂无流水';
+    var telSub = filtered ? ('筛选后 ' + n + ' 位 · 按流水降序') : (totalRooms + ' 位 · 按流水降序');
+    var srcSub = '';
+    if ((t.revenue_source === 'exp' || t.revenue_source === 'hybrid') && t.gift_revenue != null) {
+      var srcTag = t.revenue_source === 'exp' ? '虎牙官方经验口径' : '经验+历史实采拼接';
+      srcSub = '<div class="rev-basis mono" title="主数字按虎牙官方主播经验增量（10经验=¥1）折算，与主流数据站一致且不受断连/网页续费守护影响；右侧为实采付费礼物有效产出"><span>' + srcTag + '</span><i>·</i><span>实采礼物产出 ¥' + money(t.gift_revenue) + '</span></div>';
+    }
+    return '<article class="card hero">' +
+      '<div class="card-top">' +
+        '<div class="eyebrow"><span class="eyebrow-idx">[01]</span><span class="eyebrow-zh">' + esc(eyebrowZh) + '</span></div>' +
+        '<div class="hero-tags">' +
+          (filtered ? '<span class="tag-filter">' + IC_SM.filter + '已筛选</span>' : '') +
+          '<span class="eyebrow-en">GROSS REVENUE</span>' +
+        '</div>' +
+      '</div>' +
+      '<div class="hero-num mono' + numCls + '"><span class="cur">¥</span><span>' + esc(ms) + '</span></div>' +
+      '<div class="hero-growth">' + growthLine + '</div>' +
+      srcSub +
+      '<div class="hero-meta">' + meta + '</div>' +
+      (note ? '<div class="hero-note">' + esc(note) + '</div>' : '') +
+      '<div class="telemetry">' +
+        '<div class="tel-head"><span class="tel-k mono">ROOM SHARE · 主播流水占比</span><span class="tel-sub mono">' + esc(telSub) + '</span></div>' +
+        '<div class="tel-strip" role="group" aria-label="主播流水占比，点击进入主播详情">' + strip + '</div>' +
+        '<div class="tel-readout mono" id="telReadout" data-default="' + esc(defaultTip) + '">' + esc(defaultTip) + '</div>' +
+      '</div>' +
+    '</article>';
+  }
+  function statusCardHTML(d, f) {
+    var on = 0, replay = 0, off = 0;
+    f.rooms.forEach(function (r) { if (r.live_status === 'ON') on++; else if (r.live_status === 'REPLAY') replay++; else off++; });
+    var online = 0, peak = f.filtered ? 0 : num((d.totals || {}).peak_online);
+    f.rooms.forEach(function (r) { online += num(r.online_now); if (f.filtered) peak += num(r.peak_online); });
+    return '<article class="card side">' +
+      '<div class="card-top"><div class="eyebrow"><span class="eyebrow-idx">[02]</span><span class="eyebrow-zh">直播状态</span></div><span class="eyebrow-en">LIVE STATUS</span></div>' +
+      '<ul class="st-list">' +
+        '<li><span class="pill st-on"><i class="dot' + (on > 0 ? ' dot-live' : '') + '" aria-hidden="true"></i>直播中</span><span class="st-num">' + fmtInt(on) + '</span></li>' +
+        '<li><span class="pill st-replay"><i class="dot" aria-hidden="true"></i>回放</span><span class="st-num">' + fmtInt(replay) + '</span></li>' +
+        '<li><span class="pill st-off"><i class="dot" aria-hidden="true"></i>未开播</span><span class="st-num">' + fmtInt(off) + '</span></li>' +
+      '</ul>' +
+      '<div class="st-foot">' +
+        '<div class="st-kv"><span class="st-k">当前人气合计</span><span class="st-v">' + fmtInt(online) + '</span></div>' +
+        '<div class="st-kv"><span class="st-k">峰值人气</span><span class="st-v">' + fmtInt(peak) + '</span></div>' +
+      '</div>' +
+    '</article>';
+  }
+  function statsHTML(d, f) {
+    var t = f.totals, g = d.growth || {};
+    var cards;
+    if (!f.filtered) {
+      cards = [
+        { cls: 'stat-a', idx: '[03]', zh: '弹幕数量', en: 'CHATS', num: fmtInt(t.chats), growth: g.chats, filtered: false, cap: '弹幕人数 ' + fmtInt(t.chat_users) + (t.chat_users > 0 ? ' · 人均 ' + (t.chats / t.chat_users).toFixed(1) + ' 条' : '') },
+        { cls: 'stat-b', idx: '[04]', zh: '活跃人数', en: 'ACTIVE', num: fmtInt(t.active_users), growth: g.active_users, filtered: false, cap: '弹幕 ∪ 送礼 · 去重用户' },
+        { cls: 'stat-c', idx: '[05]', zh: '送礼人数', en: 'GIFTERS', num: fmtInt(t.gift_users), growth: g.gift_users, filtered: false, cap: '共 ' + fmtInt(t.gift_count) + ' 次送礼' }
+      ];
+    } else {
+      cards = [
+        { cls: 'stat-a', idx: '[03]', zh: '弹幕数量', en: 'CHATS', num: fmtInt(t.chats), growth: null, filtered: true, cap: t.chat_users > 0 ? '人均 ' + (t.chats / t.chat_users).toFixed(1) + ' 条 / 人' : '筛选后暂无弹幕' },
+        { cls: 'stat-b', idx: '[04]', zh: '弹幕人数', en: 'CHATTERS', num: fmtInt(t.chat_users), growth: null, filtered: true, cap: '按筛选房间求和' },
+        { cls: 'stat-c', idx: '[05]', zh: '送礼人数', en: 'GIFTERS', num: fmtInt(t.gift_users), growth: null, filtered: true, cap: '共 ' + fmtInt(t.gift_count) + ' 次送礼' }
+      ];
+    }
+    return cards.map(function (c) {
+      var row;
+      if (c.filtered) row = '<span class="stat-cap">筛选视图不计算环比</span>';
+      else row = '<span class="stat-cap">较上期</span>' + growthHTML(c.growth, false);
+      return '<article class="card stat ' + c.cls + '">' +
+        '<div class="card-top"><div class="eyebrow"><span class="eyebrow-idx">' + c.idx + '</span><span class="eyebrow-zh">' + c.zh + '</span></div><span class="eyebrow-en">' + c.en + '</span></div>' +
+        '<div class="stat-num">' + c.num + '</div>' +
+        '<div class="stat-row">' + row + '</div>' +
+        '<div class="stat-cap stat-note">' + esc(c.cap) + '</div>' +
+      '</article>';
+    }).join('');
+  }
+  function rankingSectionHTML(d, f) {
+    var total = f.totals.revenue;
+    var mode = state.overviewTab || 'rank';
+    var meta = mode === 'gifters'
+      ? (groupLabelText(state.group) + ' · 大哥消费总榜')
+      : (f.filtered ? ('筛选后 ' + f.rooms.length + ' / ' + f.totalRooms + ' 位 · 按流水排序') : ('共 ' + f.totalRooms + ' 位 · 按流水排序'));
+    var allRooms = (d && Array.isArray(d.rooms)) ? d.rooms : [];
+    var staffRooms = allRooms.filter(function (r) { return r.group === 'niuniu'; });
+    var champ = null, grind = null;
+    staffRooms.forEach(function (r) {
+      if (num(r.revenue) > 0 && (!champ || num(r.revenue) > num(champ.revenue))) champ = r;
+      if (num(r.live_seconds) > 0 && (!grind || num(r.live_seconds) > num(grind.live_seconds))) grind = r;
+    });
+    var awards = { champId: champ ? String(champ.room_id) : '', grindId: grind ? String(grind.room_id) : '' };
+
+    var cardBody = '';
+    if (mode === 'gifters') {
+      cardBody = universeGiftersHTML();
+    } else if (!f.rooms.length) {
+      var rawQ = state.q.trim();
+      var bridgeBtns = rawQ
+        ? '<div class="empty-bridge-acts">' +
+            '<button type="button" class="btn btn-ink btn-sm" data-action="bridge-palette-q">' + IC.search + '<span>搜水友「' + esc(rawQ) + '」的弹幕与送礼</span></button>' +
+            '<button type="button" class="btn btn-ghost btn-sm" data-action="bridge-oufei-q">去欧非榜查「' + esc(rawQ) + '」投入/开出<svg class="ni-ico ni-ico-r" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8h9"/><path d="M8.5 4l4 4-4 4"/></svg></button>' +
+            '<button type="button" class="btn btn-ghost btn-sm" data-action="bridge-chat-q">全站弹幕搜「' + esc(rawQ) + '」</button>' +
+            '<button type="button" class="btn btn-ghost btn-sm" data-action="clear-filters">清除筛选</button>' +
+          '</div>'
+        : '<button type="button" class="btn btn-ink btn-sm" data-action="clear-filters">清除筛选</button>';
+      cardBody = '<div class="empty">' +
+        '<span class="empty-ic">' + IC.filter + '</span>' +
+        '<div class="empty-t">' + (rawQ ? ('未找到名为「' + esc(rawQ) + '」的主播') : '没有符合筛选条件的主播') + '</div>' +
+        '<div class="empty-s">' + (rawQ ? '这里只筛选 10 位主播，要查水友发言、送礼或个人欧非战绩请直接点下方入口：' : '试试调整阵营、分类、状态或搜索关键词') + '</div>' +
+        bridgeBtns +
+      '</div>';
+    } else if (mode === 'group') {
+      var groups = [
+        { key: 'niuniu', label: '牛牛传媒核心主播', sub: 'CS2 事业部 & 无畏契约分部' },
+        { key: 'boss_niuniu', label: '牛牛传媒老板', sub: '话事人' },
+        { key: 'boss_behind', label: '幕后资方', sub: '影子董事长' }
+      ];
+      var htmlParts = '';
+      groups.forEach(function (gDef) {
+        var list = f.rooms.filter(function (r) { return r.group === gDef.key; });
+        if (!list.length) return;
+        var gRev = 0, gLive = 0;
+        list.forEach(function (r) { gRev += num(r.revenue); if (r.live_status === 'ON') gLive++; });
+        htmlParts += '<div class="grp-head"><span class="grp-title">' + esc(gDef.label) + ' <span class="mono" style="color:var(--muted);font-weight:500">(' + list.length + '位)</span></span>' +
+          '<span class="grp-sub">合计 ¥' + money(gRev) + ' · 直播中 ' + gLive + '/' + list.length + '</span></div>';
+        list.forEach(function (r, idx) { htmlParts += roomRowHTML(r, idx, total, awards); });
+      });
+      cardBody = htmlParts;
+    } else {
+      var rows = '';
+      f.rooms.forEach(function (r, i) { rows += roomRowHTML(r, i, total, awards); });
+      cardBody = '<div class="rk-cols" aria-hidden="true"><span>#</span><span></span><span>主播 / 房间</span><span class="ta-r">流水 · 弹幕</span><span class="ta-r">占比</span><span></span></div>' + rows;
+    }
+    var modeBtns = [['rank', '排行'], ['group', '阵营分组'], ['gifters', '全宇宙大哥榜']].map(function (m) {
+      return '<button type="button" class="rk-mode' + (mode === m[0] ? ' is-on' : '') + '" data-action="set-ov-tab" data-mode="' + m[0] + '">' + m[1] + '</button>';
+    }).join('');
+    return '<section class="section" aria-labelledby="rkTitle">' +
+      '<div class="sec-head">' +
+        '<div class="sec-left"><span class="sec-idx mono">[06]</span><h2 id="rkTitle">' + (mode === 'gifters' ? '全宇宙大哥榜' : '主播排行') + '</h2><span class="sec-en mono">' + (mode === 'gifters' ? 'UNIVERSE GIFTERS' : 'ROOM RANKING') + '</span></div>' +
+        '<div class="rk-head-right"><div class="rk-modes" role="group" aria-label="视图切换">' + modeBtns + '</div><div class="sec-meta mono">' + esc(meta) + '</div></div>' +
+      '</div>' +
+      '<div class="card rk-card">' + cardBody + '</div>' +
+    '</section>';
+  }
+
+  /* ============================================================
+     detail
+     ============================================================ */
+  function isSingleDayRange(d) {
+    var k = d.range && d.range.key;
+    if (k === 'today' || k === 'yesterday') return true;
+    if (k === 'custom' && num(d.range.from) && num(d.range.to)) {
+      var a = new Date(num(d.range.from)), b = new Date(num(d.range.to) - 1);
+      return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+    }
+    return false;
+  }
+  function detailMainHTML(d) {
+    var room = d.room || {};
+    var s = d.stats || {};
+    var prev = d.prev || null;
+    var g = d.growth || {};
+    var label = d.range ? d.range.label : '';
+    // room meta
+    var metaBits = ['房间号 ' + esc(room.room_id)];
+    if (room.category) metaBits.push('分类 ' + esc(room.category));
+    if (room.badge_name) metaBits.push('粉丝牌 ' + esc(room.badge_name));
+    if (num(room.fans) > 0) metaBits.push('粉丝 ' + esc(fmtCompact(room.fans)));
+    if (room.live_status === 'ON' && room.live_since) metaBits.push('开播于 ' + esc(fmtClock(room.live_since)));
+    var metaHTML = metaBits.map(function (m) { return '<span>' + m + '</span>'; }).join('<i aria-hidden="true">·</i>');
+    // revenue number
+    var ms = money(s.revenue);
+    var numCls = ms.length >= 13 ? ' is-xlong' : (ms.length >= 9 ? ' is-long' : '');
+    var cuGrowth = (prev && num(prev.chat_users) > 0) ? Math.round(((num(s.chat_users) - num(prev.chat_users)) / num(prev.chat_users)) * 1000) / 10 : null;
+    var metrics = [
+      { idx: '01', label: '营收', val: '<span class="cur">¥</span>' + esc(ms), long: ms.length > 10, growth: g.revenue, cap: prev ? ('上期 ¥' + money(prev.revenue)) : '—' },
+      { idx: '02', label: '弹幕数量', val: fmtInt(s.chats), growth: g.chats, cap: prev ? ('上期 ' + fmtInt(prev.chats) + ' 条') : '—' },
+      { idx: '03', label: '活跃人数', val: fmtInt(s.active_users), growth: g.active_users, cap: '弹幕 ∪ 送礼去重' },
+      { idx: '04', label: '送礼人数', val: fmtInt(s.gift_users), growth: g.gift_users, cap: '共 ' + fmtInt(s.gift_count) + ' 次送礼' },
+      { idx: '05', label: '弹幕人数', val: fmtInt(s.chat_users), growth: cuGrowth, cap: prev ? ('上期 ' + fmtInt(prev.chat_users) + ' 人') : '—' },
+      { idx: '06', label: '峰值人气', val: fmtInt(s.peak_online), growth: null, noG: true, cap: '区间最高人气' },
+      { idx: '07', label: '当前人气', val: fmtInt(s.online_now), growth: null, noG: true, cap: '实时人气快照' },
+      { idx: '08', label: '直播时长', val: esc(fmtDur(s.live_seconds)), noG: true, isText: true, cap: '区间累计' }
+    ];
+    var rhPrev = (g.revenue === null || g.revenue === undefined) ? '' : ('<span class="rh-prev">上期 ¥' + money(prev ? prev.revenue : 0) + '</span>');
+    var metricsHTML = metrics.map(function (m) {
+      var gHtml = '';
+      if (!m.noG) {
+        gHtml = (m.growth === null || m.growth === undefined)
+          ? '<span class="g g-null" title="上期无数据" aria-label="上期无数据">—</span>'
+          : growthHTML(m.growth, true);
+      }
+      var valCls = 'm-val mono' + (m.long ? ' is-long' : '') + (m.isText ? ' is-text' : '');
+      return '<article class="card metric">' +
+        '<div class="m-top"><span class="m-label"><span class="m-idx mono">' + m.idx + '</span>' + m.label + '</span><span class="m-g">' + gHtml + '</span></div>' +
+        '<div class="' + valCls + '">' + m.val + '</div>' +
+        '<div class="m-cap">' + esc(m.cap) + '</div>' +
+      '</article>';
+    }).join('');
+
+        var rhBasis = '';
+        if ((s.revenue_source === 'exp' || s.revenue_source === 'hybrid') && s.gift_revenue != null) {
+          var rhSrc = s.revenue_source === 'exp' ? '官方经验口径' : '经验+历史实采';
+          rhBasis = '<div class="rh-basis mono" title="主数字按虎牙官方主播经验增量（10经验=¥1）折算，与主流数据站一致；右侧为实采付费礼物有效产出">' + rhSrc + ' · 实采产出 ¥' + money(s.gift_revenue) + '</div>';
+        }
+        return '<section class="room-head" aria-labelledby="roomTitle">' +
+        '<div class="rh-main">' +
+          avatarHTML(room.avatar_proxy || room.avatar, room.nick, 'av-64') +
+          '<div class="rh-text">' +
+            '<div class="rh-titleline"><h1 class="rh-name" id="roomTitle">' + esc(room.nick || room.room_id) + '</h1>' + roleBadgeHTML(room) + statusPill(room.live_status) + '</div>' +
+            '<div class="rh-meta mono">' + metaHTML + '</div>' +
+            '<div class="rh-quick-row"><button type="button" class="rh-quick-btn" data-action="room-jump-search">' + IC.search + '<span>搜本房弹幕 / 查我发言</span></button></div>' +
+          '</div>' +
+        '</div>' +
+        '<div class="rh-rev">' +
+          '<div class="rh-rev-k mono"><span class="zh">' + esc(label) + ' · 营收</span><span>REVENUE</span></div>' +
+          '<div class="rh-rev-num mono' + numCls + '"><span class="cur">¥</span><span>' + esc(ms) + '</span></div>' +
+          '<div class="rh-growth"><span>较上期</span>' + growthHTML(g.revenue, false) + rhPrev + '</div>' +
+          rhBasis +
+        '</div>' +
+      '</section>' +
+      '<div class="metrics">' + metricsHTML + '</div>' +
+      trendSectionHTML(d) +
+      rankingsSectionHTML(d);
+  }
+  function trendSectionHTML(d) {
+    var trend = Array.isArray(d.trend) ? d.trend : [];
+    var isHour = d.range && (d.range.key === 'today' || d.range.key === 'yesterday');
+    var n = trend.length;
+    var maxRev = 0, maxChat = 0, any = false;
+    trend.forEach(function (b) { maxRev = Math.max(maxRev, num(b.revenue)); maxChat = Math.max(maxChat, num(b.chats)); if (num(b.revenue) > 0 || num(b.chats) > 0) any = true; });
+    var meta = isHour ? '24 小时桶 · 按小时' : (n + ' 天 · 按天');
+    var body;
+    if (!n || !any) {
+      body = '<div class="chart-empty">' + IC.inbox + '<div class="ce-t">暂无数据</div><div class="ce-s">该时间范围内没有流水与弹幕记录</div></div>';
+    } else {
+      var dense = n > 60;
+      var buckets = '', labels = '';
+      var step = isHour ? 3 : (n <= 7 ? 1 : Math.ceil(n / 6));
+      var peakRevBucket = null, peakChatBucket = null;
+      trend.forEach(function (b, i) {
+        var rev = num(b.revenue), ch = num(b.chats);
+        if (!peakRevBucket || rev > num(peakRevBucket.revenue)) peakRevBucket = b;
+        if (!peakChatBucket || ch > num(peakChatBucket.chats)) peakChatBucket = b;
+        var hr = (maxRev > 0 && rev > 0) ? Math.max(3, rev / maxRev * 100) : 0;
+        var hc = (maxChat > 0 && ch > 0) ? Math.max(3, ch / maxChat * 100) : 0;
+        buckets += '<div class="bucket" data-i="' + i + '"><span class="bar bar-rev" style="height:' + hr.toFixed(1) + '%"></span><span class="bar bar-chat" style="height:' + hc.toFixed(1) + '%"></span></div>';
+        if (i % step === 0) {
+          var dt = new Date(num(b.t));
+          var txt = isHour ? pad2(dt.getHours()) : (pad2(dt.getMonth() + 1) + '-' + pad2(dt.getDate()));
+          labels += '<span class="x-cell"><span>' + txt + '</span></span>';
+        } else {
+          labels += '<span class="x-cell"></span>';
+        }
+      });
+      function fb(b) { var x = new Date(num(b.t)); return isHour ? (pad2(x.getHours()) + ':00') : (pad2(x.getMonth() + 1) + '-' + pad2(x.getDate())); }
+      var aria = '分时趋势：' + (d.range ? d.range.label : '') + '，' + (isHour ? '按小时共 ' : '按天共 ') + n + ' 个时段。流水峰值 ¥' + money(maxRev) + '（' + fb(peakRevBucket) + '），弹幕峰值 ' + fmtInt(maxChat) + ' 条（' + fb(peakChatBucket) + '）。';
+      body = '<div class="chart" data-chart role="img" aria-label="' + esc(aria) + '">' +
+        '<div class="chart-plot">' +
+          '<div class="chart-grid" aria-hidden="true"><i></i><i></i><i></i><i></i></div>' +
+          '<div class="chart-buckets' + (dense ? ' is-dense' : '') + '">' + buckets + '</div>' +
+          '<div class="chart-tip" hidden></div>' +
+        '</div>' +
+        '<div class="chart-x" aria-hidden="true">' + labels + '</div>' +
+      '</div>';
+    }
+    return '<section class="section" aria-labelledby="trendTitle">' +
+      '<div class="sec-head">' +
+        '<div class="sec-left"><span class="sec-idx mono">[01]</span><h2 id="trendTitle">分时趋势</h2><span class="sec-en mono">TREND</span></div>' +
+        '<div class="sec-meta mono">' + esc(meta) + '</div>' +
+      '</div>' +
+      '<div class="card trend-card">' +
+        '<div class="trend-head">' +
+          '<div class="legend">' +
+            '<span class="lg"><i class="sw sw-rev" aria-hidden="true"></i>流水<span class="lg-max mono">峰值 ¥' + money(maxRev) + '</span></span>' +
+            '<span class="lg"><i class="sw sw-chat" aria-hidden="true"></i>弹幕<span class="lg-max mono">峰值 ' + fmtInt(maxChat) + '</span></span>' +
+          '</div>' +
+          '<span class="trend-note mono">DUAL AXIS · 各自按峰值归一</span>' +
+        '</div>' +
+        body +
+      '</div>' +
+    '</section>';
+  }
+  function rankingsSectionHTML(d) {
+    var tab = state.tab;
+    if (!TABS.some(function (t) { return t.key === tab; })) tab = 'gifters';
+    var btns = TABS.map(function (t) {
+      var on = t.key === tab;
+      return '<button type="button" class="tab" role="tab" id="tab-' + t.key + '" data-action="set-tab" data-tab="' + t.key + '" aria-selected="' + on + '" aria-controls="rankPanel" tabindex="' + (on ? '0' : '-1') + '">' + t.label + '</button>';
+    }).join('');
+    return '<section class="section" aria-labelledby="rankTitle">' +
+      '<div class="sec-head">' +
+        '<div class="sec-left"><span class="sec-idx mono">[02]</span><h2 id="rankTitle">榜单与动态</h2><span class="sec-en mono">RANKINGS</span></div>' +
+        '<div class="sec-meta mono">' + esc(d.range ? d.range.label : '') + ' · 区间统计</div>' +
+      '</div>' +
+      '<div class="card rank-card">' +
+        '<div class="rank-bar">' +
+          '<div class="tabs" role="tablist" aria-label="榜单与动态">' + btns + '<span class="tab-thumb" aria-hidden="true"></span></div>' +
+          '<div class="rank-meta mono" id="rankMeta">' + esc(rankMetaText(d, tab)) + '</div>' +
+        '</div>' +
+        '<div id="rankPanel" role="tabpanel" aria-labelledby="tab-' + tab + '" tabindex="0">' + rankPanelHTML(d, tab) + '</div>' +
+      '</div>' +
+    '</section>';
+  }
+  function rankMetaText(d, tab) {
+    if (tab === 'gifters') return 'TOP GIFTERS · 共 ' + ((d.top_gifters || []).length) + ' 位 · 按金额排序';
+    if (tab === 'chatters') return 'TOP CHATTERS · 共 ' + ((d.top_chatters || []).length) + ' 位 · 按条数排序';
+    if (tab === 'gifts') return 'RECENT GIFTS · 最近 ' + ((d.recent_gifts || []).length) + ' 条 · 点用户查明细';
+    if (tab === 'chats') return 'RECENT CHATS · 最近 ' + ((d.recent_chats || []).length) + ' 条 · 点用户查明细';
+    if (tab === 'attendance') return 'ATTENDANCE · 近 60 天出勤热力日历与作息';
+    return 'ROOM SEARCH · 搜弹幕内容或水友';
+  }
+  function panelEmpty(icon, title, sub) {
+    return '<div class="empty"><span class="empty-ic">' + icon + '</span><div class="empty-t">' + esc(title) + '</div><div class="empty-s">' + esc(sub) + '</div></div>';
+  }
+  function roomSearchRangeQuery() {
+    if (state.roomSearch.rangeOverride) return 'range=' + encodeURIComponent(state.roomSearch.rangeOverride);
+    return currentRangeQuery();
+  }
+  function roomSearchHTML(d) {
+    var S = state.roomSearch;
+    var roomId = (d && d.room && d.room.room_id) || state.route.id || '';
+    var ph = S.mode === 'chats' ? '输入弹幕关键词（支持中文全文检索）…' : '输入水友昵称或 UID 搜本房用户…';
+    var q = S.q || '';
+    var body = '';
+    if (!q.trim()) {
+      body = panelEmpty(IC.search, S.mode === 'chats' ? '搜索本房间弹幕内容' : '搜索本房间水友', S.mode === 'chats' ? '输入关键词查谁发过相关弹幕，点击结果用户可看历史明细' : '输入昵称或 UID 查本房水友的弹幕和送礼记录');
+    } else if (S.loading) {
+      body = '<div class="pal-note" style="padding:26px 12px"><i class="spin" aria-hidden="true"></i>正在检索…</div>';
+    } else if (S.error) {
+      body = panelEmpty(IC.alert, '检索失败', S.error);
+    } else if (S.mode === 'chats') {
+      if (!S.items.length) {
+        body = panelEmpty(IC.inbox, '没有匹配的弹幕', '当前时间范围内未找到包含「' + q.trim() + '」的弹幕');
+      } else {
+        var engLabel = S.engine === 'fts5' ? 'FTS5 全文索引' : '区间快速扫描';
+        var rows = S.items.map(function (c) {
+          return '<tr>' +
+            '<td><span class="t-time">' + esc(fmtMDHM(c.ts)) + '</span></td>' +
+            '<td>' + userCellHTML(c.uid, c.nick, c.avatar, roomId) + '</td>' +
+            '<td><span class="chat-content">' + highlightHTML(c.content || '', q.trim()) + '</span></td>' +
+          '</tr>';
+        }).join('');
+        body = '<div class="rs-meta"><span>已显示 <b class="mono">' + S.items.length + '</b> 条弹幕' + (S.hasMore ? '（还有更多）' : '') + '</span><span class="rs-badge">' + engLabel + '</span></div>' +
+          '<div class="table-scroll"><table class="tbl tbl-chats">' +
+            '<colgroup><col class="cw-time"><col class="cw-usr"><col></colgroup>' +
+            '<thead><tr><th>时间</th><th>用户</th><th>内容</th></tr></thead>' +
+            '<tbody>' + rows + '</tbody></table></div>' +
+          (S.hasMore ? '<div class="rs-more"><button type="button" class="btn btn-sm" data-action="rs-more"' + (S.loadingMore ? ' disabled' : '') + '>' + (S.loadingMore ? '加载中…' : '加载更多弹幕') + '</button></div>' : '');
+      }
+    } else {
+      if (!S.users.length) {
+        var expandBtn = S.hasHistoryMatches
+          ? '<div style="margin-top:10px"><button type="button" class="btn btn-ink btn-sm" data-action="rs-expand-all">扩大到全部历史查找（' + fmtInt(S.historyCount || 0) + ' 位匹配）</button></div>'
+          : '';
+        body = '<div class="empty"><span class="empty-ic">' + IC.inbox + '</span><div class="empty-t">未找到匹配水友</div><div class="empty-s">当前时间范围内没有匹配「' + esc(q.trim()) + '」的本房水友</div>' + expandBtn + '</div>';
+      } else {
+        var urows = S.users.map(function (u, i) {
+          var amt = num(u.amount) > 0 ? '<span class="amt mono">¥' + money(u.amount) + '</span>' : '<span class="free">免费</span>';
+          return '<tr>' +
+            '<td class="c-idx"><span class="t-idx">' + pad2(i + 1) + '</span></td>' +
+            '<td>' + userCellHTML(u.uid, u.nick, u.avatar, roomId) + '</td>' +
+            '<td class="ta-r">' + amt + '</td>' +
+            '<td class="ta-r"><span class="cnt">' + fmtInt(u.chat_count) + ' 条</span></td>' +
+            '<td class="ta-r c-act"><button type="button" class="btn-xs" data-action="view-user" data-uid="' + esc(u.uid) + '" data-nick="' + esc(u.nick || '') + '" data-avatar="' + esc(safeAvatar(u.avatar)) + '" data-room="' + esc(roomId) + '">查看</button></td>' +
+          '</tr>';
+        }).join('');
+        body = '<div class="rs-meta"><span>共匹配 <b class="mono">' + S.users.length + '</b> 位本房水友' + (S.rangeOverride === 'all' ? '（全部历史）' : '') + '</span></div>' +
+          '<div class="table-scroll"><table class="tbl tbl-rank">' +
+            '<colgroup><col class="cw-idx"><col><col class="cw-amt"><col class="cw-cnt"><col class="cw-act"></colgroup>' +
+            '<thead><tr><th class="c-idx">#</th><th>用户</th><th class="ta-r">送礼</th><th class="ta-r">弹幕</th><th class="ta-r c-act">操作</th></tr></thead>' +
+            '<tbody>' + urows + '</tbody></table></div>';
+      }
+    }
+    return '<div class="rs-wrap">' +
+      '<div class="rs-bar">' +
+        '<div class="rs-modes" role="group" aria-label="检索类型">' +
+          '<button type="button" class="rs-mode' + (S.mode === 'chats' ? ' is-on' : '') + '" data-action="rs-mode" data-mode="chats">搜弹幕内容</button>' +
+          '<button type="button" class="rs-mode' + (S.mode === 'users' ? ' is-on' : '') + '" data-action="rs-mode" data-mode="users">搜本房水友</button>' +
+        '</div>' +
+        '<div class="rs-inp-box">' + IC.search +
+          '<input id="roomSearchQ" class="rs-inp" type="text" placeholder="' + esc(ph) + '" value="' + esc(q) + '" autocomplete="off" spellcheck="false">' +
+          (q ? '<button type="button" class="rs-clear" data-action="rs-clear" aria-label="清空">' + IC_SM.x + '</button>' : '') +
+        '</div>' +
+      '</div>' +
+      '<div id="roomSearchBody">' + body + '</div>' +
+    '</div>';
+  }
+  function renderRoomSearchBody() {
+    var el = document.getElementById('roomSearchBody');
+    if (!el || state.tab !== 'search') return;
+    var wrap = document.getElementById('rankPanel');
+    if (!wrap) return;
+    var inp = document.getElementById('roomSearchQ');
+    var hadFocus = inp && document.activeElement === inp;
+    var s0 = hadFocus ? inp.selectionStart : null, s1 = hadFocus ? inp.selectionEnd : null;
+    wrap.innerHTML = roomSearchHTML(state.data);
+    if (hadFocus) {
+      var ni = document.getElementById('roomSearchQ');
+      if (ni) { ni.focus({ preventScroll: true }); try { ni.setSelectionRange(s0, s1); } catch (e) {} }
+    }
+  }
+  function runRoomSearch(append) {
+    var S = state.roomSearch;
+    var roomId = state.route.name === 'room' ? state.route.id : '';
+    S.roomId = roomId;
+    var q = (S.q || '').trim();
+    if (!q || !roomId) {
+      S.loading = false; S.loadingMore = false; S.error = ''; S.items = []; S.users = []; S.hasMore = false; S.nextBeforeId = null; S.hasHistoryMatches = false;
+      renderRoomSearchBody();
+      return;
+    }
+    var seq = ++S.seq;
+    if (append) S.loadingMore = true;
+    else { S.loading = true; S.error = ''; S.hasMore = false; S.nextBeforeId = null; S.hasHistoryMatches = false; }
+    renderRoomSearchBody();
+    var url;
+    if (S.mode === 'chats') {
+      url = 'api/chats/search?q=' + encodeURIComponent(q) + '&room=' + encodeURIComponent(roomId) + '&' + roomSearchRangeQuery() + '&limit=50' + (append && S.nextBeforeId ? '&before_id=' + encodeURIComponent(S.nextBeforeId) : '');
+    } else {
+      url = 'api/users?q=' + encodeURIComponent(q) + '&room=' + encodeURIComponent(roomId) + '&' + roomSearchRangeQuery();
+    }
+    fetch(url, { cache: 'no-store', headers: { Accept: 'application/json' } })
+      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function (res) {
+        if (seq !== S.seq) return;
+        S.loading = false; S.loadingMore = false; S.error = '';
+        if (S.mode === 'chats') {
+          var list = (res && Array.isArray(res.items)) ? res.items : [];
+          S.items = append ? S.items.concat(list) : list;
+          S.hasMore = !!(res && res.has_more);
+          S.nextBeforeId = (res && res.next_before_id) || null;
+          S.engine = (res && res.engine) || '';
+        } else {
+          S.users = (res && Array.isArray(res.users)) ? res.users : [];
+          S.hasHistoryMatches = !!(res && res.has_history_matches);
+          S.historyCount = num(res && res.history_match_count);
+        }
+        renderRoomSearchBody();
+      })
+      .catch(function (err) {
+        if (seq !== S.seq) return;
+        S.loading = false; S.loadingMore = false;
+        S.error = (err && err.message) ? err.message : '网络错误';
+        renderRoomSearchBody();
+      });
+  }
+  function scheduleRoomSearch() {
+    if (roomSearchTimer) { clearTimeout(roomSearchTimer); roomSearchTimer = null; }
+    state.roomSearch.rangeOverride = '';
+    roomSearchTimer = setTimeout(function () {
+      roomSearchTimer = null;
+      runRoomSearch(false);
+    }, 260);
+  }
+  function rankPanelHTML(d, tab) {
+    var single = isSingleDayRange(d);
+    var curRoom = (d && d.room && d.room.room_id) || (state.route.name === 'room' ? state.route.id : '');
+    if (tab === 'search') return roomSearchHTML(d);
+    if (tab === 'attendance') return roomAttendanceHTML(curRoom);
+    if (tab === 'gifters') {
+      var arr = d.top_gifters || [];
+      if (!arr.length) return panelEmpty(IC.gift, '暂无数据', '该时间范围内还没有礼物记录');
+      var rows = arr.map(function (u, i) {
+        var rankCls = i === 0 ? ' is-p1' : (i === 1 || i === 2 ? ' is-p2' : '');
+        var amt = num(u.amount) > 0 ? '<span class="amt mono">¥' + money(u.amount) + '</span>' : '<span class="free">免费</span>';
+        return '<tr>' +
+          '<td class="c-idx"><span class="t-idx' + rankCls + '">' + pad2(i + 1) + '</span></td>' +
+          '<td>' + userCellHTML(u.uid, u.nick, u.avatar, curRoom) + '</td>' +
+          '<td class="ta-r">' + amt + '</td>' +
+          '<td class="ta-r"><span class="cnt">' + fmtInt(u.count) + ' 次</span></td>' +
+          '<td class="ta-r c-act"><button type="button" class="btn-xs" data-action="view-user" data-uid="' + esc(u.uid) + '" data-nick="' + esc(u.nick || '') + '" data-avatar="' + esc(safeAvatar(u.avatar)) + '" data-room="' + esc(curRoom) + '" aria-label="查看 ' + esc(u.nick || '用户') + ' 的明细">查看</button></td>' +
+        '</tr>';
+      }).join('');
+      return '<div class="table-scroll"><table class="tbl tbl-rank">' +
+        '<colgroup><col class="cw-idx"><col><col class="cw-amt"><col class="cw-cnt"><col class="cw-act"></colgroup>' +
+        '<thead><tr><th class="c-idx">#</th><th>用户</th><th class="ta-r">金额</th><th class="ta-r">次数</th><th class="ta-r c-act">操作</th></tr></thead>' +
+        '<tbody>' + rows + '</tbody></table></div>';
+    }
+    if (tab === 'chatters') {
+      var arr2 = d.top_chatters || [];
+      if (!arr2.length) return panelEmpty(IC.message, '暂无数据', '该时间范围内还没有弹幕记录');
+      var rows2 = arr2.map(function (u, i) {
+        var rankCls = i === 0 ? ' is-p1' : (i === 1 || i === 2 ? ' is-p2' : '');
+        return '<tr>' +
+          '<td class="c-idx"><span class="t-idx' + rankCls + '">' + pad2(i + 1) + '</span></td>' +
+          '<td>' + userCellHTML(u.uid, u.nick, u.avatar, curRoom) + '</td>' +
+          '<td class="ta-r"><span class="cnt">' + fmtInt(u.count) + ' 条</span></td>' +
+          '<td class="ta-r c-act"><button type="button" class="btn-xs" data-action="view-user" data-uid="' + esc(u.uid) + '" data-nick="' + esc(u.nick || '') + '" data-avatar="' + esc(safeAvatar(u.avatar)) + '" data-room="' + esc(curRoom) + '" aria-label="查看 ' + esc(u.nick || '用户') + ' 的明细">查看</button></td>' +
+        '</tr>';
+      }).join('');
+      return '<div class="table-scroll"><table class="tbl tbl-rank">' +
+        '<colgroup><col class="cw-idx"><col><col class="cw-cnt2"><col class="cw-act"></colgroup>' +
+        '<thead><tr><th class="c-idx">#</th><th>用户</th><th class="ta-r">弹幕条数</th><th class="ta-r c-act">操作</th></tr></thead>' +
+        '<tbody>' + rows2 + '</tbody></table></div>';
+    }
+    if (tab === 'gifts') {
+      var arr3 = d.recent_gifts || [];
+      if (!arr3.length) return panelEmpty(IC.gift, '暂无数据', '该时间范围内还没有礼物动态');
+      var rows3 = arr3.map(function (gft) {
+        var tTxt = single ? fmtClock(gft.ts) : fmtMDHM(gft.ts);
+        var isTicket = gft.kind === 'ticket';
+        var kindTag = isTicket
+          ? '<span class="kind-tag kind-ticket" title="活动盲盒门票：不重复计入主播流水">门票</span>'
+          : (gft.kind === 'prize' ? '<span class="kind-tag kind-prize" title="活动盲盒开奖产出">开奖</span>' : '');
+        var amt = num(gft.amount) > 0
+          ? '<span class="amt mono is-plain' + (isTicket ? ' is-ticket' : '') + '"' + (isTicket ? ' title="盲盒门票投入（不重复计入主播流水）"' : '') + '>¥' + money(gft.amount) + '</span>'
+          : '<span class="free">免费</span>';
+        return '<tr>' +
+          '<td><span class="t-time">' + esc(tTxt) + '</span></td>' +
+          '<td>' + userCellHTML(gft.uid, gft.nick, gft.avatar, curRoom) + '</td>' +
+          '<td><span class="gift-cell" title="' + esc((gft.item_name || '礼物') + ' ×' + fmtInt(gft.count)) + '">' + esc(gft.item_name || '礼物') + '<span class="x">×' + fmtInt(gft.count) + '</span>' + kindTag + '</span></td>' +
+          '<td class="ta-r">' + amt + '</td>' +
+        '</tr>';
+      }).join('');
+      return '<div class="table-scroll"><table class="tbl tbl-gifts">' +
+        '<colgroup><col class="cw-time"><col class="cw-usr"><col><col class="cw-amt"></colgroup>' +
+        '<thead><tr><th>时间</th><th>用户</th><th>礼物</th><th class="ta-r">金额</th></tr></thead>' +
+        '<tbody>' + rows3 + '</tbody></table></div>';
+    }
+    var arr4 = d.recent_chats || [];
+    if (!arr4.length) return panelEmpty(IC.message, '暂无数据', '该时间范围内还没有弹幕动态');
+    var rows4 = arr4.map(function (c) {
+      var tTxt = single ? fmtClock(c.ts) : fmtMDHM(c.ts);
+      return '<tr>' +
+        '<td><span class="t-time">' + esc(tTxt) + '</span></td>' +
+        '<td>' + userCellHTML(c.uid, c.nick, c.avatar, curRoom) + '</td>' +
+        '<td><span class="chat-content">' + esc(c.content || '') + '</span></td>' +
+      '</tr>';
+    }).join('');
+    return '<div class="table-scroll"><table class="tbl tbl-chats">' +
+      '<colgroup><col class="cw-time"><col class="cw-usr"><col></colgroup>' +
+      '<thead><tr><th>时间</th><th>用户</th><th>内容</th></tr></thead>' +
+      '<tbody>' + rows4 + '</tbody></table></div>';
+  }
+  function positionTabThumb() {
+    var bar = document.querySelector('.tabs');
+    if (!bar) return;
+    var btn = bar.querySelector('.tab[aria-selected="true"]');
+    var thumb = bar.querySelector('.tab-thumb');
+    if (!btn || !thumb) return;
+    thumb.style.width = btn.offsetWidth + 'px';
+    thumb.style.transform = 'translateX(' + btn.offsetLeft + 'px)';
+  }
+  function setTab(key, focus) {
+    if (!TABS.some(function (t) { return t.key === key; })) return;
+    state.tab = key;
+    var bar = document.querySelector('.tabs');
+    if (!bar) return;
+    $$('.tab', bar).forEach(function (b) {
+      var on = b.dataset.tab === key;
+      b.setAttribute('aria-selected', on ? 'true' : 'false');
+      b.tabIndex = on ? 0 : -1;
+      if (on && focus) { try { b.focus(); } catch (e) {} }
+    });
+    var panel = document.getElementById('rankPanel');
+    if (panel && state.data) {
+      panel.innerHTML = rankPanelHTML(state.data, key);
+      panel.setAttribute('aria-labelledby', 'tab-' + key);
+    }
+    var meta = document.getElementById('rankMeta');
+    if (meta && state.data) meta.textContent = rankMetaText(state.data, key);
+    positionTabThumb();
+    if (key === 'search') {
+      var inp = document.getElementById('roomSearchQ');
+      if (inp) { try { inp.focus({ preventScroll: true }); } catch (e) {} }
+    } else if (key === 'attendance' && state.route.name === 'room') {
+      loadRoomAttendance(state.route.id, false);
+    }
+  }
+
+  /* ============================================================
+     chart tooltip & telemetry readout
+     ============================================================ */
+  function hideChartTip() {
+    $$('.chart-tip').forEach(function (t) { t.hidden = true; });
+    $$('.bucket.is-active').forEach(function (b) { b.classList.remove('is-active'); });
+  }
+  function showChartTip(bucket) {
+    var chart = bucket.closest('[data-chart]');
+    if (!chart) return;
+    var d = state.data;
+    if (!d || !Array.isArray(d.trend)) return;
+    var i = Number(bucket.dataset.i);
+    var b = d.trend[i];
+    if (!b) return;
+    var tip = chart.querySelector('.chart-tip');
+    if (!tip) return;
+    var isHour = d.range.key === 'today' || d.range.key === 'yesterday';
+    var x = new Date(num(b.t));
+    var title = isHour
+      ? (pad2(x.getHours()) + ':00 – ' + pad2((x.getHours() + 1) % 24) + ':00')
+      : (pad2(x.getMonth() + 1) + '-' + pad2(x.getDate()) + ' 周' + '日一二三四五六'.charAt(x.getDay()));
+    tip.innerHTML = '<div class="tip-time">' + title + '</div>' +
+      '<div class="tip-row"><i class="sw sw-rev"></i><span>流水</span><b>¥' + money(b.revenue) + '</b></div>' +
+      '<div class="tip-row"><i class="sw sw-chat"></i><span>弹幕</span><b>' + fmtInt(b.chats) + ' 条</b></div>';
+    tip.hidden = false;
+    var plot = chart.querySelector('.chart-plot');
+    var pr = plot.getBoundingClientRect();
+    var br = bucket.getBoundingClientRect();
+    var tw = tip.offsetWidth;
+    var cx = br.left + br.width / 2 - pr.left;
+    var maxLeft = Math.max(4, pr.width - tw - 4);
+    var left = Math.round(Math.min(Math.max(4, cx - tw / 2), maxLeft));
+    tip.style.left = left + 'px';
+    tip.style.top = '4px';
+    var prev = chart.querySelector('.bucket.is-active');
+    if (prev && prev !== bucket) prev.classList.remove('is-active');
+    bucket.classList.add('is-active');
+  }
+  function setTelReadout(txt) {
+    var el = document.getElementById('telReadout');
+    if (el) el.textContent = txt;
+  }
+  function resetTelReadout() {
+    var el = document.getElementById('telReadout');
+    if (el) el.textContent = el.dataset.default || '';
+  }
+
+  /* ============================================================
+     command palette
+     ============================================================ */
+  function ensureRoomsIndex() {
+    if (state.route.name === 'overview' && state.data && Array.isArray(state.data.rooms)) {
+      state.roomsIndex = state.data.rooms;
+      state.roomsIndexAt = Date.now();
+      return;
+    }
+    if (state.roomsIndex && state.roomsIndexAt && (Date.now() - state.roomsIndexAt) < 60000) return;
+    if (state.roomsIndexLoading) return;
+    state.roomsIndexLoading = true;
+    state.roomsIndexError = false;
+    if (state.palette.open) renderPaletteList();
+    fetch('api/overview?range=today', { cache: 'no-store', headers: { Accept: 'application/json' } })
+      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function (d) {
+        state.roomsIndex = Array.isArray(d.rooms) ? d.rooms : [];
+        state.roomsIndexAt = Date.now();
+        state.roomsIndexError = false;
+        if (state.route.name === 'highlights') {
+          var rh = document.getElementById('railHost');
+          if (rh) rh.innerHTML = highlightsRailHTML();
+        } else if (state.route.name === 'arena') {
+          renderArenaContent();
+        }
+      })
+      .catch(function () { state.roomsIndexError = true; })
+      .then(function () {
+        state.roomsIndexLoading = false;
+        if (state.palette.open) renderPaletteList();
+      });
+  }
+  function paletteCommands() {
+    var cmds = RANGES.map(function (r) {
+      var cur = state.range === r[0];
+      return { id: 'range-' + r[0], kind: 'range', key: r[0], label: '切换范围：' + r[1], sub: '时间范围', hint: cur ? '当前' : '', ic: 'clock', kw: 'range 时间 范围 切换 ' + r[0] + ' ' + r[1] };
+    });
+    cmds.push({ id: 'refresh', kind: 'refresh', label: '刷新数据', sub: '重新请求当前视图', hint: '', ic: 'refresh', kw: 'refresh 刷新 更新 重新加载 重试' });
+    if (state.route.name === 'room') cmds.push({ id: 'back', kind: 'back', label: '返回总览', sub: '回到数据总览', hint: '', ic: 'arrowLeft', kw: 'back overview home 返回 总览 首页' });
+    return cmds;
+  }
+  function paletteModel() {
+    var P = state.palette;
+    var q = P.q.trim();
+    var ql = q.toLowerCase();
+    var sig = q + '|' + currentRangeQuery();
+    var rows = [], sel = [];
+    function selRow(row) { row.opt = sel.length; sel.push(row); rows.push(row); }
+    function group(label, meta) { rows.push({ kind: 'group', label: label, meta: meta || '' }); }
+
+    // rooms
+    var rooms = state.roomsIndex || [];
+    if (!rooms.length && state.roomsIndexLoading) {
+      group('主播', '加载中');
+      rows.push({ kind: 'note', label: '正在加载主播列表…', spin: true });
+    } else if (!rooms.length && state.roomsIndexError) {
+      group('主播', '');
+      rows.push({ kind: 'note', label: '主播列表加载失败，可直接搜索水友', spin: false });
+    } else {
+      var rm = rooms.filter(function (r) {
+        if (!ql) return true;
+        return (((r.nick || '') + ' ' + (r.room_id || '') + ' ' + (r.category || '')).toLowerCase()).indexOf(ql) !== -1;
+      });
+      var shown = ql ? rm : rm.slice(0, 5);
+      if (shown.length) {
+        group('主播', ql ? (rm.length + ' 位匹配') : ('共 ' + rooms.length + ' 位 · 输入可筛选'));
+        shown.forEach(function (r) { selRow({ kind: 'room', room: r }); });
+      }
+    }
+
+    // users (debounced server search)
+    var userPending = false;
+    var uRangeQ = P.userRange === 'all' ? 'range=all' : currentRangeQuery();
+    var uSig = q + '|' + uRangeQ;
+    if (ql) {
+      userPending = P.userLoading || P.userSig !== uSig;
+      if (userPending) {
+        group('水友', '搜索中');
+        rows.push({ kind: 'note', label: '正在搜索水友…', spin: true });
+      } else if (P.userErr) {
+        group('水友', '');
+        rows.push({ kind: 'note', label: '水友搜索失败，请稍后重试', spin: false });
+      } else {
+        group('水友', (P.users.length) + ' 位' + (P.userRange === 'all' ? ' · 全部历史' : ''));
+        if (P.users.length) {
+          P.users.forEach(function (u) { selRow({ kind: 'user', user: u, fromAll: P.userRange === 'all' }); });
+        } else if (P.hasHistoryMatches) {
+          selRow({ kind: 'cmd', cmd: { kind: 'user-expand', label: '扩大到「近 ' + (state.retentionDays || 60) + ' 天历史」搜水友「' + q + '」', sub: '当前时间范围内无记录，历史共找到 ' + fmtInt(P.historyCount) + ' 位匹配', hint: '全部', ic: 'clock' } });
+        } else {
+          rows.push({ kind: 'note', label: '没有匹配的水友', spin: false });
+        }
+      }
+      group('弹幕全文检索', '全公会');
+      selRow({ kind: 'cmd', cmd: { kind: 'chat-search', q: q, label: '搜索含「' + q + '」的全站弹幕', sub: '支持 FTS5 中文全文检索 · 可按时间筛选与翻页', hint: '弹幕', ic: 'message' } });
+    }
+
+    // commands
+    var cmds = paletteCommands().filter(function (c) {
+      if (!ql) return true;
+      return (c.label + ' ' + c.kw).toLowerCase().indexOf(ql) !== -1;
+    });
+    if (cmds.length) {
+      group('快捷操作', '');
+      cmds.forEach(function (c) { selRow({ kind: 'cmd', cmd: c }); });
+    }
+
+    var pending = (!rooms.length && state.roomsIndexLoading) || userPending;
+    if (!sel.length && !pending) rows = [{ kind: 'empty' }];
+    return { rows: rows, sel: sel };
+  }
+  function paletteListHTML(model) {
+    var h = '';
+    model.rows.forEach(function (row) {
+      if (row.kind === 'group') {
+        h += '<div class="pal-group" role="presentation"><span class="pal-gk">' + esc(row.label) + '</span><span class="pal-gm mono">' + esc(row.meta) + '</span></div>';
+      } else if (row.kind === 'note') {
+        h += '<div class="pal-note">' + (row.spin ? '<i class="spin" aria-hidden="true"></i>' : '') + esc(row.label) + '</div>';
+      } else if (row.kind === 'empty') {
+        h += '<div class="pal-empty">' + IC.search + '<div class="pal-empty-t">没有找到结果</div><div class="pal-empty-s">试试搜索主播昵称、房间号、分类或水友昵称</div></div>';
+      } else if (row.kind === 'room') {
+        var r = row.room;
+        h += '<div class="pal-opt" role="option" id="pal-opt-' + row.opt + '" data-action="pal-opt" data-opt="' + row.opt + '" aria-selected="false">' +
+          avatarHTML(r.avatar_proxy || r.avatar, r.nick, 'av-28') +
+          '<div class="po-main"><div class="po-t">' + esc(r.nick || r.room_id) + '</div><div class="po-s">' + esc(r.room_id) + ' · ' + esc(r.category || '未分类') + '</div></div>' +
+          statusPill(r.live_status, true) +
+          '<span class="po-enter mono" aria-hidden="true">↵</span></div>';
+      } else if (row.kind === 'user') {
+        var u = row.user;
+        h += '<div class="pal-opt" role="option" id="pal-opt-' + row.opt + '" data-action="pal-opt" data-opt="' + row.opt + '" aria-selected="false">' +
+          avatarHTML(u.avatar, u.nick, 'av-28') +
+          '<div class="po-main"><div class="po-t">' + esc(u.nick || '未知用户') + '</div><div class="po-s">弹幕 ' + fmtInt(u.chat_count) + ' · 送礼 ' + fmtInt(u.gift_count) + ' 次 · ¥' + money(u.amount) + '</div></div>' +
+          '<span class="po-tag mono">明细</span><span class="po-enter mono" aria-hidden="true">↵</span></div>';
+      } else if (row.kind === 'cmd') {
+        var c = row.cmd;
+        h += '<div class="pal-opt" role="option" id="pal-opt-' + row.opt + '" data-action="pal-opt" data-opt="' + row.opt + '" aria-selected="false">' +
+          '<span class="po-ic">' + (IC[c.ic] || '') + '</span>' +
+          '<div class="po-main"><div class="po-t">' + esc(c.label) + '</div>' + (c.sub ? '<div class="po-s po-s-sans">' + esc(c.sub) + '</div>' : '') + '</div>' +
+          (c.hint ? '<span class="po-hint mono">' + esc(c.hint) + '</span>' : '') +
+          '<span class="po-enter mono" aria-hidden="true">↵</span></div>';
+      }
+    });
+    return h;
+  }
+  function updatePaletteActive(scroll) {
+    var P = state.palette;
+    var list = document.getElementById('palList');
+    if (!list) return;
+    var opts = $$('.pal-opt', list);
+    for (var i = 0; i < opts.length; i++) {
+      var on = Number(opts[i].dataset.opt) === P.active;
+      opts[i].classList.toggle('is-active', on);
+      opts[i].setAttribute('aria-selected', on ? 'true' : 'false');
+      if (on && scroll && opts[i].scrollIntoView) {
+        try { opts[i].scrollIntoView({ block: 'nearest' }); } catch (e) { opts[i].scrollIntoView(false); }
+      }
+    }
+    var inp = document.getElementById('paletteInput');
+    if (inp) {
+      var cur = list.querySelector('.pal-opt.is-active');
+      if (cur) inp.setAttribute('aria-activedescendant', cur.id); else inp.removeAttribute('aria-activedescendant');
+    }
+  }
+  function renderPaletteList() {
+    var P = state.palette;
+    if (!P.open) return;
+    var list = document.getElementById('palList');
+    if (!list) return;
+    var model = paletteModel();
+    P.model = model;
+    if (P.active >= model.sel.length) P.active = 0;
+    if (P.active < 0) P.active = 0;
+    list.innerHTML = paletteListHTML(model);
+    updatePaletteActive(false);
+  }
+  function paletteHTML() {
+    return '<div class="overlay pal-overlay" data-overlay="palette">' +
+      '<div class="pal" role="dialog" aria-modal="true" aria-label="命令面板">' +
+        '<div class="pal-in">' + IC.search +
+          '<input id="paletteInput" class="pal-input" type="text" role="combobox" aria-expanded="true" aria-controls="palList" aria-autocomplete="list" aria-label="搜索主播、水友或快捷操作" placeholder="搜索主播、水友或快捷操作…" autocomplete="off" spellcheck="false" value="' + esc(state.palette.q) + '">' +
+          '<kbd class="kbd pal-esc">ESC</kbd>' +
+        '</div>' +
+        '<div class="pal-list" id="palList" role="listbox" aria-label="搜索结果"></div>' +
+        '<div class="pal-foot">' +
+          '<span><kbd class="kbd"><svg class="ni-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 12.5v-9"/><path d="M4.5 7L8 3.5 11.5 7"/></svg></kbd><kbd class="kbd"><svg class="ni-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3.5v9"/><path d="M4.5 9L8 12.5 11.5 9"/></svg></kbd> 选择</span>' +
+          '<span><kbd class="kbd">↵</kbd> 确认</span>' +
+          '<span><kbd class="kbd">esc</kbd> 关闭</span>' +
+          '<span class="pal-foot-r">NIUNIU DATA INDEX</span>' +
+        '</div>' +
+      '</div>' +
+    '</div>';
+  }
+  function openPalette(initialQ) {
+    var P = state.palette;
+    if (P.open) return;
+    if (state.popover) closePopover(false);
+    P.open = true; P.q = ''; P.active = 0; P.model = null; P.users = []; P.userQ = ''; P.userSig = ''; P.userRange = ''; P.hasHistoryMatches = false; P.historyCount = 0; P.userLoading = false; P.userErr = false; P.userSeq++;
+    if (paletteTimer) { clearTimeout(paletteTimer); paletteTimer = null; }
+    P.prevFocus = document.activeElement;
+    paletteRoot.innerHTML = paletteHTML();
+    updateScrollLock();
+    ensureRoomsIndex();
+    renderPaletteList();
+    var inp = document.getElementById('paletteInput');
+    if (inp) {
+      try { inp.focus(); } catch (e) {}
+      if (initialQ && String(initialQ).trim()) {
+        inp.value = String(initialQ).trim();
+        onPaletteInput(inp.value);
+      }
+    }
+  }
+  function closePalette(silent) {
+    var P = state.palette;
+    P.userSeq++;
+    if (paletteTimer) { clearTimeout(paletteTimer); paletteTimer = null; }
+    if (!P.open) { paletteRoot.innerHTML = ''; return; }
+    P.open = false;
+    var pf = P.prevFocus;
+    P.prevFocus = null;
+    paletteRoot.innerHTML = '';
+    updateScrollLock();
+    if (!silent && pf && pf.focus && document.contains(pf)) { try { pf.focus({ preventScroll: true }); } catch (e) {} }
+  }
+  function onPaletteInput(v) {
+    var P = state.palette;
+    P.q = v; P.active = 0; P.userRange = ''; P.hasHistoryMatches = false; P.historyCount = 0;
+    renderPaletteList();
+    scheduleUserSearch();
+  }
+  function scheduleUserSearch(forceRange) {
+    var P = state.palette;
+    if (paletteTimer) { clearTimeout(paletteTimer); paletteTimer = null; }
+    var q = P.q.trim();
+    var seq = ++P.userSeq;
+    if (forceRange !== undefined) P.userRange = forceRange;
+    if (!q) {
+      P.userLoading = false; P.userErr = false; P.users = []; P.userSig = ''; P.userQ = ''; P.hasHistoryMatches = false; P.historyCount = 0;
+      return;
+    }
+    P.userLoading = true; P.userErr = false;
+    var rangeQ = P.userRange === 'all' ? 'range=all' : currentRangeQuery();
+    var sig = q + '|' + rangeQ;
+    if (forceRange) {
+      renderPaletteList();
+      fetchPaletteUsers(q, rangeQ, sig, seq);
+      return;
+    }
+    paletteTimer = setTimeout(function () {
+      paletteTimer = null;
+      fetchPaletteUsers(q, rangeQ, sig, seq);
+    }, 220);
+  }
+  function fetchPaletteUsers(q, rangeQ, sig, seq) {
+    var P = state.palette;
+    var url = 'api/users?q=' + encodeURIComponent(q) + '&' + rangeQ;
+    fetch(url, { cache: 'no-store', headers: { Accept: 'application/json' } })
+      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function (d) {
+        if (seq !== P.userSeq) return;
+        P.userLoading = false; P.userErr = false; P.userSig = sig; P.userQ = q;
+        P.users = (d && Array.isArray(d.users)) ? d.users : [];
+        P.hasHistoryMatches = !!(d && d.has_history_matches);
+        P.historyCount = num(d && d.history_match_count);
+        if (P.open) renderPaletteList();
+      })
+      .catch(function () {
+        if (seq !== P.userSeq) return;
+        P.userLoading = false; P.userErr = true; P.userSig = sig; P.userQ = q; P.users = []; P.hasHistoryMatches = false;
+        if (P.open) renderPaletteList();
+      });
+  }
+  function movePaletteActive(delta) {
+    var P = state.palette;
+    var model = P.model;
+    if (!model || !model.sel.length) return;
+    var n = model.sel.length;
+    P.active = (P.active + delta + n) % n;
+    updatePaletteActive(true);
+  }
+  function activatePalette() {
+    var P = state.palette;
+    var model = P.model;
+    if (!model || !model.sel.length) return;
+    var item = model.sel[P.active];
+    if (item) executePaletteItem(item);
+  }
+  function activatePaletteOption(opt) {
+    var P = state.palette;
+    var model = P.model;
+    if (!model) return;
+    var item = model.sel[opt];
+    if (!item) return;
+    P.active = opt;
+    executePaletteItem(item);
+  }
+  function go(hash) {
+    if (location.hash === hash || (hash === '#/' && (location.hash === '' || location.hash === '#'))) {
+      if (/^#\/room\//.test(hash)) loadData({ force: true, reason: 'goto' });
+      window.scrollTo(0, 0);
+      return;
+    }
+    location.hash = hash;
+  }
+  function executePaletteItem(item) {
+    if (!item) return;
+    if (item.kind === 'room') {
+      closePalette(true);
+      go('#/room/' + encodeURIComponent(item.room.room_id));
+    } else if (item.kind === 'user') {
+      closePalette(true);
+      openUserModal(item.user.uid, { nick: item.user.nick, avatar: item.user.avatar }, null, item.fromAll ? 'all' : null);
+    } else if (item.kind === 'cmd') {
+      var c = item.cmd;
+      if (c.kind === 'user-expand') {
+        scheduleUserSearch('all');
+        return;
+      }
+      closePalette(true);
+      if (c.kind === 'chat-search') openChatModal(c.q || '');
+      else if (c.kind === 'range') setRange(c.key);
+      else if (c.kind === 'refresh') loadData({ force: true, reason: 'manual' });
+      else if (c.kind === 'back') go('#/');
+    }
+  }
+
+  /* ============================================================
+     M2: highlights radar & replay modal
+     ============================================================ */
+  function highlightsRailHTML() {
+    var H = state.highlights;
+    var rooms = state.roomsIndex || [];
+    var opts = '<option value="all"' + (H.room === 'all' ? ' selected' : '') + '>全部 10 位主播</option>';
+    rooms.forEach(function (r) {
+      var rid = String(r.room_id || '');
+      opts += '<option value="' + esc(rid) + '"' + (H.room === rid ? ' selected' : '') + '>' + esc(r.nick || rid) + (r.role ? (' · ' + esc(r.role)) : '') + '</option>';
+    });
+    return '<section class="rail" aria-label="高光筛选"><div class="rail-in">' +
+      '<div class="rail-lead"><span class="rail-lead-en mono"><i class="rail-sq" aria-hidden="true"></i>RADAR</span><span class="rail-lead-zh">雷达</span></div>' +
+      '<div class="fsec fsec-time">' +
+        '<div class="fsec-head"><span class="fsec-k">时间范围</span><span class="fsec-en mono">RANGE</span></div>' +
+        '<div class="seg" role="group" aria-label="时间范围">' + timeSegInnerHTML() + '</div>' +
+        rangePopHTML() +
+      '</div>' +
+      '<div class="fsec fsec-hl-room">' +
+        '<div class="fsec-head"><span class="fsec-k">直播间</span><span class="fsec-en mono">ROOM</span></div>' +
+        '<select id="hlRoomSelect" class="hl-select" aria-label="筛选直播间">' + opts + '</select>' +
+      '</div>' +
+      '<div class="fsec fsec-status fsec-span">' +
+        '<div class="fsec-head"><span class="fsec-k">排序</span><span class="fsec-en mono">SORT</span></div>' +
+        '<div class="seg" role="group" aria-label="排序方式">' +
+          '<button type="button" class="seg-btn' + (H.sort === 'time' ? ' is-on' : '') + '" data-action="hl-sort" data-val="time" aria-pressed="' + (H.sort === 'time') + '">最新</button>' +
+          '<button type="button" class="seg-btn' + (H.sort === 'peak' ? ' is-on' : '') + '" data-action="hl-sort" data-val="peak" aria-pressed="' + (H.sort === 'peak') + '">最燃</button>' +
+        '</div>' +
+      '</div>' +
+    '</div></section>';
+  }
+  function loadHighlights(force) {
+    var H = state.highlights;
+    var key = currentRangeQuery() + '|room=' + H.room + '|sort=' + H.sort;
+    if (!force && H.key === key && (H.data || H.loading)) {
+      renderHighlightsContent();
+      return;
+    }
+    var seq = ++H.seq;
+    H.key = key;
+    H.loading = true;
+    H.error = '';
+    setProgress(true);
+    renderHighlightsContent();
+    var url = 'api/highlights?' + currentRangeQuery() +
+      (H.room && H.room !== 'all' ? '&room=' + encodeURIComponent(H.room) : '') +
+      '&sort=' + encodeURIComponent(H.sort) + '&limit=30';
+    fetch(url, { cache: 'no-store', headers: { Accept: 'application/json' } })
+      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function (payload) {
+        if (seq !== H.seq) return;
+        H.loading = false; H.error = ''; H.data = payload;
+        state.lastUpdated = Date.now();
+        setProgress(false);
+        updateClock();
+        if (state.route.name === 'highlights') renderHighlightsContent();
+      })
+      .catch(function (err) {
+        if (seq !== H.seq) return;
+        H.loading = false; H.error = (err && err.message) ? err.message : '网络错误';
+        setProgress(false);
+        if (state.route.name === 'highlights') renderHighlightsContent();
+      });
+  }
+  function cleanKw(s) {
+    return String(s || '').replace(/[\uA980-\uA9DF\u200B-\u200F\uFE0E\uFE0F]/g, '').trim() || String(s || '');
+  }
+  function renderHighlightsContent() {
+    var content = document.getElementById('content');
+    if (!content || state.route.name !== 'highlights') return;
+    var H = state.highlights;
+    if (H.loading && !H.data) {
+      content.innerHTML = '<div class="card" style="padding:34px 16px;margin-top:14px"><div class="pal-note" style="justify-content:center"><i class="spin" aria-hidden="true"></i>正在扫描 10 个直播间的弹幕密度尖峰…</div></div>';
+      return;
+    }
+    if (H.error) {
+      content.innerHTML = '<div class="card err-state" style="margin-top:14px"><span class="empty-ic">' + IC.alert + '</span><div class="err-t">高光雷达加载失败</div><div class="err-s">' + esc(H.error) + '</div><div class="err-actions"><button type="button" class="btn btn-ink btn-sm" data-action="reload-hl">重试</button></div></div>';
+      return;
+    }
+    var d = H.data || {};
+    var items = Array.isArray(d.items) ? d.items : [];
+    var bucketMin = Math.max(1, Math.round(num(d.bucket_sec || 60) / 60));
+    if (!items.length) {
+      content.innerHTML = '<div class="card empty" style="margin-top:14px;padding:42px 18px">' +
+        '<span class="empty-ic">' + IC.message + '</span>' +
+        '<div class="empty-t">当前区间暂未触发高光尖峰</div>' +
+        '<div class="empty-s">当任意直播间在 ' + bucketMin + ' 分钟内弹幕量达到基线 3.5 倍且不少于 30 条时，雷达会自动捕获名场面。试试切换到「近7天」或全部主播。</div>' +
+        (state.range !== '7d' ? '<button type="button" class="btn btn-ink btn-sm" data-action="range" data-range="7d">查看近 7 天高光</button>' : '') +
+      '</div>';
+      return;
+    }
+    var single = d.range && (d.range.key === 'today' || d.range.key === 'yesterday');
+    var cards = items.map(function (ev) {
+      var mult = num(ev.multiplier);
+      var mega = mult >= 8;
+      var tStr = single ? fmtClock(ev.ts) : fmtMDHM(ev.ts);
+      var kws = (ev.keywords || []).map(function (k) {
+        return '<span class="hl-kw">#' + esc(cleanKw(k.text)) + '<i>×' + fmtInt(k.count) + '</i></span>';
+      }).join('');
+      return '<article class="card hl-card">' +
+        '<div class="hl-top">' +
+          avatarHTML(ev.avatar_proxy, ev.nick, 'av-36') +
+          '<div class="hl-who">' +
+            '<div class="hl-name-row"><a class="hl-nick" href="#/room/' + encodeURIComponent(ev.room_id) + '">' + esc(ev.nick || ev.room_id) + '</a>' + roleBadgeHTML(ev) + '</div>' +
+            '<div class="hl-time">' + esc(tStr) + ' · 持续 ' + esc(fmtDur(ev.duration_sec)) + '</div>' +
+          '</div>' +
+          '<span class="hl-mult' + (mega ? ' is-mega' : '') + '" title="相对该房间平时弹幕密度的爆发倍率">' + mult.toFixed(1) + '× 爆发</span>' +
+        '</div>' +
+        '<div class="hl-metrics">' +
+          '<span>峰值 <b>' + fmtInt(ev.count) + '</b> 条/' + bucketMin + '分</span>' +
+          '<span>·</span><span>基线 <b>' + esc(String(ev.baseline)) + '</b></span>' +
+          '<span>·</span><span>波段累计 <b>' + fmtInt(ev.total_count) + '</b> 条</span>' +
+        '</div>' +
+        (kws ? '<div class="hl-kws">' + kws + '</div>' : '') +
+        (ev.sample ? '<div class="hl-sample">“' + esc(ev.sample) + '”</div>' : '') +
+        '<div class="hl-foot">' +
+          '<a class="hl-link" href="#/room/' + encodeURIComponent(ev.room_id) + '">查看房间看板<svg class="ni-ico ni-ico-r" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8h9"/><path d="M8.5 4l4 4-4 4"/></svg></a>' +
+          '<button type="button" class="btn btn-ink btn-sm" data-action="open-replay" data-room="' + esc(ev.room_id) + '" data-ts="' + esc(String(ev.ts)) + '">回放弹幕 (±60s)</button>' +
+        '</div>' +
+      '</article>';
+    }).join('');
+    content.innerHTML =
+      '<div class="hl-summary">' +
+        '<span>共捕获 <b class="mono">' + fmtInt(d.total || items.length) + '</b> 个高光名场面（当前显示 ' + items.length + ' 条）</span>' +
+        '<span class="mono">统计精度：' + bucketMin + ' 分钟桶 · 尖峰 ≥ max(30, 3.5× 基线)</span>' +
+      '</div>' +
+      '<div class="hl-grid">' + cards + '</div>';
+  }
+  function openReplayModal(roomId, tsMs) {
+    if (!roomId || !tsMs) return;
+    if (state.modal.open) closeUserModal(true);
+    if (state.chatModal.open) closeChatModal(true);
+    var R = state.replayModal;
+    R.seq++;
+    R.open = true; R.room = String(roomId); R.ts = num(tsMs); R.windowSec = 60;
+    R.loading = true; R.error = ''; R.data = null;
+    R.prevFocus = document.activeElement;
+    updateScrollLock();
+    renderReplayModal(true);
+    loadReplayModal(R.seq);
+  }
+  function closeReplayModal(silent) {
+    var R = state.replayModal;
+    if (!R.open) return;
+    R.open = false; R.seq++;
+    var pf = R.prevFocus; R.prevFocus = null;
+    modalRoot.innerHTML = '';
+    updateScrollLock();
+    if (!silent && pf && pf.focus && document.contains(pf)) { try { pf.focus({ preventScroll: true }); } catch (e) {} }
+  }
+  function loadReplayModal(seq) {
+    var R = state.replayModal;
+    var url = 'api/highlights/replay?room=' + encodeURIComponent(R.room) + '&ts=' + encodeURIComponent(R.ts) + '&window_sec=' + encodeURIComponent(R.windowSec);
+    fetch(url, { cache: 'no-store', headers: { Accept: 'application/json' } })
+      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function (data) {
+        if (seq !== R.seq || !R.open) return;
+        R.loading = false; R.error = ''; R.data = data;
+        renderReplayModal(false);
+      })
+      .catch(function (err) {
+        if (seq !== R.seq || !R.open) return;
+        R.loading = false; R.error = (err && err.message) ? err.message : '网络错误';
+        renderReplayModal(false);
+      });
+  }
+  function renderReplayModal(focusClose) {
+    var R = state.replayModal;
+    if (!R.open) return;
+    var d = R.data;
+    var room = (d && d.room) || { room_id: R.room, nick: R.room, avatar_proxy: '' };
+    var winPills = [30, 60, 120].map(function (sec) {
+      return '<button type="button" class="um-pill' + (R.windowSec === sec ? ' is-on' : '') + '" data-action="replay-win" data-sec="' + sec + '">±' + sec + '秒</button>';
+    }).join('');
+    var sub = d
+      ? (fmtClock(d.from) + ' ~ ' + fmtClock(d.to) + ' · 窗口共 ' + fmtInt(d.total_in_window) + ' 条弹幕' + (d.truncated ? '（展示前 200 条）' : ''))
+      : ('高光时刻 ' + fmtMDHM(R.ts) + ' · 正在加载弹幕回放…');
+    var body = '';
+    if (R.loading && !d) {
+      body = '<div class="um-body"><div class="pal-note" style="padding:32px 12px;justify-content:center"><i class="spin" aria-hidden="true"></i>正在拉取时间片弹幕流…</div></div>';
+    } else if (R.error) {
+      body = '<div class="um-body"><div class="um-state"><span class="empty-ic">' + IC.alert + '</span><div class="um-state-t">回放加载失败</div><div class="um-state-s">' + esc(R.error) + '</div></div></div>';
+    } else if (d && Array.isArray(d.chats) && d.chats.length) {
+      var kws = (d.keywords || []).map(function (k) {
+        return '<span class="hl-kw">#' + esc(cleanKw(k.text)) + '<i>×' + fmtInt(k.count) + '</i></span>';
+      }).join('');
+      var list = '<ul class="um-list">' + d.chats.map(function (c) {
+        var uBtn = c.uid
+          ? '<button type="button" class="link-btn" style="font-size:12px;margin-right:6px" data-action="view-user" data-uid="' + esc(c.uid) + '" data-nick="' + esc(c.nick) + '" data-avatar="' + esc(safeAvatar(c.avatar)) + '" data-room="' + esc(R.room) + '">' + esc(c.nick || '匿名') + '</button>'
+          : '<span style="color:var(--muted);margin-right:6px">' + esc(c.nick || '匿名') + '</span>';
+        return '<li><span class="um-time">' + esc(fmtClock(c.ts)) + '</span><span class="um-detail">' + uBtn + esc(c.content || '') + '</span></li>';
+      }).join('') + '</ul>';
+      body = '<div class="um-body">' + (kws ? '<div class="rp-kw-row">' + kws + '</div>' : '') + list + '</div>';
+    } else {
+      body = '<div class="um-body"><div class="um-empty">该时间片内暂无弹幕</div></div>';
+    }
+    modalRoot.innerHTML = '<div class="overlay" data-overlay="replay-modal"><div class="um" role="dialog" aria-modal="true" aria-labelledby="rpTitle">' +
+      '<div class="um-head">' +
+        avatarHTML(room.avatar_proxy || room.avatar, room.nick, 'av-44') +
+        '<div class="um-id"><h2 class="um-nick" id="rpTitle">' + esc(room.nick || R.room) + ' · 高光回放</h2><div class="um-sub">' + esc(sub) + '</div></div>' +
+        '<button type="button" class="icon-btn um-close" data-action="close-replay" aria-label="关闭">' + IC.x + '</button>' +
+      '</div>' +
+      '<div class="um-toolbar">' +
+        '<div class="um-pills" role="group" aria-label="回放时间片">' + winPills + '</div>' +
+        '<span class="um-count mono">点用户名可看 TA 的成分卡</span>' +
+      '</div>' + body + '</div></div>';
+    if (focusClose) {
+      var c = modalRoot.querySelector('.um-close');
+      if (c) { try { c.focus({ preventScroll: true }); } catch (e) {} }
+    }
+  }
+
+  /* ============================================================
+     M3: room attendance calendar & arena (PK + 10x24 matrix)
+     ============================================================ */
+  function attLevelCls(sec) {
+    var h = num(sec) / 3600;
+    if (h <= 0) return 'att-l0';
+    if (h < 2) return 'att-l1';
+    if (h < 4) return 'att-l2';
+    if (h < 7) return 'att-l3';
+    return 'att-l4';
+  }
+  function loadRoomAttendance(roomId, force) {
+    var A = state.roomAttendance;
+    if (!roomId) return;
+    if (!force && A.roomId === roomId && (A.data || A.loading)) return;
+    var seq = ++A.seq;
+    A.roomId = roomId; A.loading = true; A.error = '';
+    if (state.route.name === 'room' && state.tab === 'attendance') {
+      var p = document.getElementById('rankPanel');
+      if (p) p.innerHTML = roomAttendanceHTML(roomId);
+    }
+    fetch('api/attendance?room=' + encodeURIComponent(roomId) + '&days=60', { cache: 'no-store', headers: { Accept: 'application/json' } })
+      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function (data) {
+        if (seq !== A.seq) return;
+        A.loading = false; A.error = ''; A.data = data;
+        if (state.route.name === 'room' && state.tab === 'attendance') {
+          var p = document.getElementById('rankPanel');
+          if (p) p.innerHTML = roomAttendanceHTML(roomId);
+        }
+      })
+      .catch(function (err) {
+        if (seq !== A.seq) return;
+        A.loading = false; A.error = (err && err.message) ? err.message : '网络错误';
+        if (state.route.name === 'room' && state.tab === 'attendance') {
+          var p = document.getElementById('rankPanel');
+          if (p) p.innerHTML = roomAttendanceHTML(roomId);
+        }
+      });
+  }
+  function roomAttendanceHTML(roomId) {
+    var A = state.roomAttendance;
+    if (A.loading || A.roomId !== roomId) {
+      return '<div class="pal-note" style="padding:32px 12px;justify-content:center"><i class="spin" aria-hidden="true"></i>正在统计近 60 天出勤日历…</div>';
+    }
+    if (A.error) {
+      return '<div class="empty"><span class="empty-ic">' + IC.alert + '</span><div class="empty-t">出勤数据加载失败</div><div class="empty-s">' + esc(A.error) + '</div><button type="button" class="btn btn-ink btn-sm" data-action="reload-room-att">重试</button></div>';
+    }
+    var rm = A.data && A.data.room;
+    if (!rm) return panelEmpty(IC.calendar, '暂无出勤记录', '开播后会自动记录每日直播时长');
+    var absentTxt = rm.live_status === 'ON' ? '正在直播' : (rm.absent_days === 0 ? '今日已播' : (rm.absent_days == null ? '未开播' : (rm.absent_days + ' 天')));
+    var peakTxt = rm.peak_hour != null ? (pad2(rm.peak_hour) + ':00 档') : '—';
+    var kpis = '<div class="att-kpis">' +
+      '<div class="att-kpi"><span class="att-kpi-k">近 60 天累计时长</span><span class="att-kpi-v">' + esc(rm.total_hours.toFixed(1)) + 'h</span><span class="att-kpi-s">出勤 ' + fmtInt(rm.live_days) + ' 天</span></div>' +
+      '<div class="att-kpi"><span class="att-kpi-k">连续全勤</span><span class="att-kpi-v">' + fmtInt(rm.streak_days) + ' 天</span><span class="att-kpi-s">按北京时间自然日统计</span></div>' +
+      '<div class="att-kpi"><span class="att-kpi-k">距上次开播</span><span class="att-kpi-v">' + esc(absentTxt) + '</span><span class="att-kpi-s">' + (rm.live_status === 'ON' ? '当前在线' : '上次下播至今') + '</span></div>' +
+      '<div class="att-kpi"><span class="att-kpi-k">作息画像</span><span class="att-kpi-v" style="font-size:16px">' + esc(rm.chronotype || '—') + '</span><span class="att-kpi-s">高频时段 ' + esc(peakTxt) + '</span></div>' +
+    '</div>';
+    var cells = (rm.daily || []).map(function (d) {
+      var cls = attLevelCls(d.seconds);
+      var tip = d.day + ' · ' + (d.seconds > 0 ? (d.hours.toFixed(2) + ' 小时（' + fmtDur(d.seconds) + '）') : '未开播');
+      return '<div class="att-cell ' + cls + '" title="' + esc(tip) + '">' + esc(d.day.slice(8)) + '</div>';
+    }).join('');
+    var hm = rm.hourly_minutes || [];
+    var maxM = 0;
+    hm.forEach(function (v) { if (v > maxM) maxM = v; });
+    var bars24 = '';
+    for (var h = 0; h < 24; h++) {
+      var m = num(hm[h]);
+      var pct = maxM > 0 && m > 0 ? Math.max(8, Math.round((m / maxM) * 100)) : 0;
+      bars24 += '<div class="att-24-col" title="' + pad2(h) + ':00–' + pad2((h + 1) % 24) + ':00 · 累计 ' + fmtInt(m) + ' 分钟">' +
+        '<span class="att-24-bar' + (m <= 0 ? ' is-zero' : (rm.peak_hour === h ? ' is-peak' : '')) + '" style="height:' + (m <= 0 ? 3 : pct) + '%"></span>' +
+        '<span class="att-24-hr">' + (h % 3 === 0 ? pad2(h) : '') + '</span>' +
+      '</div>';
+    }
+    var startHint = (A.data && A.data.collection_started_at) ? ('自 ' + fmtYMD(new Date(A.data.collection_started_at)) + ' 起累计') : '';
+    return '<div class="att-wrap">' + kpis +
+      '<div class="att-head"><span class="att-title">近 60 天出勤热力日历' + (startHint ? (' <span class="mono" style="font-size:11px;color:var(--muted);font-weight:400">· ' + esc(startHint) + '</span>') : '') + '</span>' +
+        '<span class="att-leg"><span>0h</span><i class="att-sw att-l0"></i><i class="att-sw att-l1"></i><i class="att-sw att-l2"></i><i class="att-sw att-l3"></i><i class="att-sw att-l4"></i><span>7h+</span></span></div>' +
+      '<div class="att-cal">' + cells + '</div>' +
+      '<div class="att-head"><span class="att-title">24 小时开播时段分布（北京时间）</span><span class="att-leg">峰值 ' + esc(peakTxt) + '</span></div>' +
+      '<div class="att-24">' + bars24 + '</div>' +
+    '</div>';
+  }
+
+  function arenaRailHTML() {
+    var days = state.arena.days || 60;
+    return '<section class="rail" aria-label="对决与作息筛选"><div class="rail-in">' +
+      '<div class="rail-lead"><span class="rail-lead-en mono"><i class="rail-sq" aria-hidden="true"></i>ARENA</span><span class="rail-lead-zh">配置</span></div>' +
+      '<div class="fsec fsec-time">' +
+        '<div class="fsec-head"><span class="fsec-k">PK 统计周期</span><span class="fsec-en mono">PK RANGE</span></div>' +
+        '<div class="seg" role="group" aria-label="PK 时间范围">' + timeSegInnerHTML() + '</div>' +
+        rangePopHTML() +
+      '</div>' +
+      '<div class="fsec fsec-span">' +
+        '<div class="fsec-head"><span class="fsec-k">作息回看天数</span><span class="fsec-en mono">SCHEDULE</span></div>' +
+        '<div class="seg" role="group" aria-label="作息回看天数">' +
+          [7, 30, 60].map(function (d) {
+            return '<button type="button" class="seg-btn' + (days === d ? ' is-on' : '') + '" data-action="arena-days" data-days="' + d + '" aria-pressed="' + (days === d) + '">近' + d + '天</button>';
+          }).join('') +
+        '</div>' +
+      '</div>' +
+    '</div></section>';
+  }
+  function loadArenaPk(force) {
+    var AR = state.arena;
+    var P = AR.pk;
+    var key = AR.a + '|' + AR.b + '|' + currentRangeQuery();
+    if (!force && P.key === key && (P.data || P.loading)) { renderArenaContent(); return; }
+    var seq = ++P.seq;
+    P.key = key; P.loading = true; P.error = '';
+    setProgress(true);
+    renderArenaContent();
+    fetch('api/pk?a=' + encodeURIComponent(AR.a) + '&b=' + encodeURIComponent(AR.b) + '&' + currentRangeQuery(), { cache: 'no-store', headers: { Accept: 'application/json' } })
+      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function (data) {
+        if (seq !== P.seq) return;
+        P.loading = false; P.error = ''; P.data = data;
+        state.lastUpdated = Date.now();
+        setProgress(false); updateClock();
+        if (state.route.name === 'arena') renderArenaContent();
+      })
+      .catch(function (err) {
+        if (seq !== P.seq) return;
+        P.loading = false; P.error = (err && err.message) ? err.message : '网络错误';
+        setProgress(false);
+        if (state.route.name === 'arena') renderArenaContent();
+      });
+  }
+  function loadArenaAttendance(force) {
+    var AR = state.arena;
+    var AT = AR.att;
+    var key = String(AR.days);
+    if (!force && AT.key === key && (AT.data || AT.loading)) { renderArenaContent(); return; }
+    var seq = ++AT.seq;
+    AT.key = key; AT.loading = true; AT.error = '';
+    renderArenaContent();
+    fetch('api/attendance?days=' + encodeURIComponent(AR.days), { cache: 'no-store', headers: { Accept: 'application/json' } })
+      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function (data) {
+        if (seq !== AT.seq) return;
+        AT.loading = false; AT.error = ''; AT.data = data;
+        if (state.route.name === 'arena') renderArenaContent();
+      })
+      .catch(function (err) {
+        if (seq !== AT.seq) return;
+        AT.loading = false; AT.error = (err && err.message) ? err.message : '网络错误';
+        if (state.route.name === 'arena') renderArenaContent();
+      });
+  }
+  function pkDualSvgHTML(trend, metric, nameA, nameB, rangeKey) {
+    if (!Array.isArray(trend) || !trend.length) return '<div class="um-empty">暂无分时趋势数据</div>';
+    var isHour = rangeKey === 'today' || rangeKey === 'yesterday';
+    var ka = metric === 'chats' ? 'a_chats' : 'a_revenue';
+    var kb = metric === 'chats' ? 'b_chats' : 'b_revenue';
+    var maxV = 0;
+    trend.forEach(function (pt) { maxV = Math.max(maxV, num(pt[ka]), num(pt[kb])); });
+    if (maxV <= 0) return '<div class="um-empty">当前周期两位主播均暂无' + (metric === 'chats' ? '弹幕' : '流水') + '趋势</div>';
+    var W = 680, H = 160, padL = 22, padR = 22, padT = 14, padB = 26;
+    var pw = W - padL - padR, ph = H - padT - padB;
+    var n = trend.length;
+    var xOf = function (i) { return padL + (n === 1 ? pw / 2 : (i / (n - 1)) * pw); };
+    var yOf = function (v) { return padT + ph - (num(v) / maxV) * ph; };
+    var ptsA = trend.map(function (pt, i) { return xOf(i).toFixed(1) + ',' + yOf(pt[ka]).toFixed(1); }).join(' ');
+    var ptsB = trend.map(function (pt, i) { return xOf(i).toFixed(1) + ',' + yOf(pt[kb]).toFixed(1); }).join(' ');
+    var grid = '';
+    for (var g = 0; g <= 3; g++) {
+      var gy = (padT + (ph * g) / 3).toFixed(1);
+      grid += '<line x1="' + padL + '" y1="' + gy + '" x2="' + (W - padR) + '" y2="' + gy + '" stroke="#E4E4E7" stroke-dasharray="3 3" stroke-width="1"/>';
+    }
+    var xLabs = '';
+    var step = Math.max(1, Math.ceil(n / 6));
+    for (var i = 0; i < n; i += step) {
+      var d = new Date(num(trend[i].t));
+      var txt = isHour ? (pad2(d.getHours()) + ':00') : (pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()));
+      xLabs += '<text x="' + xOf(i).toFixed(1) + '" y="' + (H - 6) + '" text-anchor="middle" fill="#71717A" font-size="10" font-family="monospace">' + txt + '</text>';
+    }
+    return '<svg class="pk-svg" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" role="img" aria-label="' + esc(nameA + ' 与 ' + nameB + ' 分时趋势对比') + '">' +
+      grid +
+      '<polyline fill="none" stroke="#09090B" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" points="' + ptsA + '"/>' +
+      '<polyline fill="none" stroke="#FF6A1A" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" points="' + ptsB + '"/>' +
+      xLabs +
+    '</svg>';
+  }
+  function arenaPkHTML() {
+    var AR = state.arena;
+    var P = AR.pk;
+    var rooms = state.roomsIndex || (AR.att.data && AR.att.data.rooms) || [];
+    var mkOpts = function (selected, disabledId) {
+      return rooms.map(function (r) {
+        var rid = String(r.room_id);
+        return '<option value="' + esc(rid) + '"' + (rid === selected ? ' selected' : '') + (rid === disabledId ? ' disabled' : '') + '>' + esc(r.nick || rid) + (r.role ? (' · ' + esc(r.role)) : '') + '</option>';
+      }).join('');
+    };
+    var d = P.data;
+    var rmA = d && d.a && d.a.room;
+    var rmB = d && d.b && d.b.room;
+    var headerControls =
+      '<div class="pk-controls">' +
+        '<div class="pk-presets">' +
+          '<button type="button" class="btn btn-sm' + (AR.a === '10188' && AR.b === '116864' ? ' btn-ink' : ' btn-ghost') + '" data-action="pk-preset" data-preset="boss">DANK1NG vs 苏弟</button>' +
+          '<button type="button" class="btn btn-sm btn-ghost" data-action="pk-preset" data-preset="top2">当期流水前二</button>' +
+          '<button type="button" class="btn btn-sm btn-ghost" data-action="pk-swap">互换左右</button>' +
+        '</div>' +
+        '<span class="mono" style="font-size:11px;color:var(--muted)">' + esc(d && d.range ? d.range.label : state.range) + ' · 同周期横评</span>' +
+      '</div>' +
+      '<div class="pk-selectors">' +
+        '<div class="pk-slot is-a">' +
+          avatarHTML(rmA ? (rmA.avatar_proxy || rmA.avatar) : '', rmA ? rmA.nick : AR.a, 'av-44') +
+          '<div class="pk-slot-body">' +
+            '<select id="pkSelectA" class="hl-select" aria-label="选择左侧主播">' + mkOpts(AR.a, AR.b) + '</select>' +
+            (rmA ? '<div class="hl-name-row">' + roleBadgeHTML(rmA) + statusPill(rmA.live_status, true) + '</div>' : '') +
+          '</div>' +
+        '</div>' +
+        '<div class="pk-vs">VS</div>' +
+        '<div class="pk-slot is-b">' +
+          avatarHTML(rmB ? (rmB.avatar_proxy || rmB.avatar) : '', rmB ? rmB.nick : AR.b, 'av-44') +
+          '<div class="pk-slot-body">' +
+            '<select id="pkSelectB" class="hl-select" aria-label="选择右侧主播">' + mkOpts(AR.b, AR.a) + '</select>' +
+            (rmB ? '<div class="hl-name-row" style="justify-content:flex-end">' + roleBadgeHTML(rmB) + statusPill(rmB.live_status, true) + '</div>' : '') +
+          '</div>' +
+        '</div>' +
+      '</div>';
+
+    var body = '';
+    if (P.loading && !d) {
+      body = '<div class="pal-note" style="padding:26px 12px;justify-content:center"><i class="spin" aria-hidden="true"></i>正在计算双主播 PK 指标与共同水友重合度…</div>';
+    } else if (P.error) {
+      body = '<div class="empty"><span class="empty-ic">' + IC.alert + '</span><div class="empty-t">PK 数据加载失败</div><div class="empty-s">' + esc(P.error) + '</div><button type="button" class="btn btn-ink btn-sm" data-action="reload-pk">重试</button></div>';
+    } else if (d) {
+      var sa = d.a.stats || {}, sb = d.b.stats || {}, ov = d.overlap || {};
+      var overlapHTML = '<div class="pk-overlap">' +
+        '<span>共同活跃水友（双房串门）<b>' + fmtInt(ov.shared_users) + '</b> 人</span>' +
+        '<span class="mono" style="font-size:11.5px;color:var(--text-2)">占 ' + esc(rmA.nick) + ' ' + num(ov.pct_of_a).toFixed(1) + '% · 占 ' + esc(rmB.nick) + ' ' + num(ov.pct_of_b).toFixed(1) + '% · 重合度 ' + num(ov.jaccard_pct).toFixed(1) + '%</span>' +
+      '</div>';
+      var rowsDef = [
+        { lab: '区间流水', va: sa.revenue, vb: sb.revenue, fa: '¥' + money(sa.revenue), fb: '¥' + money(sb.revenue) },
+        { lab: '弹幕条数', va: sa.chats, vb: sb.chats, fa: fmtInt(sa.chats), fb: fmtInt(sb.chats) },
+        { lab: '活跃人数', va: sa.active_users, vb: sb.active_users, fa: fmtInt(sa.active_users), fb: fmtInt(sb.active_users) },
+        { lab: '直播时长', va: sa.live_seconds, vb: sb.live_seconds, fa: fmtDur(sa.live_seconds), fb: fmtDur(sb.live_seconds) },
+        { lab: '小时流水效率', va: sa.revenue_per_hour, vb: sb.revenue_per_hour, fa: '¥' + money(sa.revenue_per_hour) + '/h', fb: '¥' + money(sb.revenue_per_hour) + '/h' },
+        { lab: '小时弹幕密度', va: sa.chats_per_hour, vb: sb.chats_per_hour, fa: fmtInt(sa.chats_per_hour) + '/h', fb: fmtInt(sb.chats_per_hour) + '/h' },
+        { lab: '峰值人气', va: sa.peak_online, vb: sb.peak_online, fa: fmtInt(sa.peak_online), fb: fmtInt(sb.peak_online) }
+      ];
+      var rowsHTML = '<div class="pk-rows">' + rowsDef.map(function (r) {
+        var va = num(r.va), vb = num(r.vb), sum = va + vb;
+        var pa = sum > 0 ? (va / sum) * 100 : 50;
+        var pb = sum > 0 ? (vb / sum) * 100 : 50;
+        return '<div class="pk-row">' +
+          '<div class="pk-row-top">' +
+            '<span class="pk-val' + (va > vb ? ' is-win' : '') + '">' + esc(r.fa) + '</span>' +
+            '<span class="pk-lab">' + esc(r.lab) + '</span>' +
+            '<span class="pk-val is-b' + (vb > va ? ' is-win' : '') + '">' + esc(r.fb) + '</span>' +
+          '</div>' +
+          '<div class="pk-bar" aria-hidden="true">' +
+            '<span class="pk-bar-a" style="width:' + pa.toFixed(1) + '%"></span>' +
+            '<span class="pk-bar-b" style="width:' + pb.toFixed(1) + '%"></span>' +
+          '</div>' +
+        '</div>';
+      }).join('') + '</div>';
+      var chartHTML = '<div class="pk-chart-box">' +
+        '<div class="pk-chart-head">' +
+          '<div class="legend">' +
+            '<span class="lg"><i class="sw" style="background:#09090B"></i>' + esc(rmA.nick) + '</span>' +
+            '<span class="lg"><i class="sw sw-rev"></i>' + esc(rmB.nick) + '</span>' +
+          '</div>' +
+          '<div class="rk-modes">' +
+            '<button type="button" class="rk-mode' + (AR.pkMetric === 'revenue' ? ' is-on' : '') + '" data-action="pk-metric" data-metric="revenue">流水曲线</button>' +
+            '<button type="button" class="rk-mode' + (AR.pkMetric === 'chats' ? ' is-on' : '') + '" data-action="pk-metric" data-metric="chats">弹幕曲线</button>' +
+          '</div>' +
+        '</div>' +
+        pkDualSvgHTML(d.trend, AR.pkMetric, rmA.nick, rmB.nick, d.range && d.range.key) +
+      '</div>';
+      body = overlapHTML + rowsHTML + chartHTML;
+    }
+    return '<section class="section" aria-labelledby="pkTitle" style="margin-top:16px">' +
+      '<div class="sec-head"><div class="sec-left"><span class="sec-idx mono">[01]</span><h2 id="pkTitle">双主播同周期 PK</h2><span class="sec-en mono">HEAD-TO-HEAD PK</span></div></div>' +
+      '<div class="card pk-card">' + headerControls + body + '</div>' +
+    '</section>';
+  }
+  function arenaMatrixHTML() {
+    var AT = state.arena.att;
+    var body = '';
+    if (AT.loading && !AT.data) {
+      body = '<div class="pal-note" style="padding:26px 12px;justify-content:center"><i class="spin" aria-hidden="true"></i>正在生成 10×24 小时昼夜作息矩阵…</div>';
+    } else if (AT.error) {
+      body = '<div class="empty"><span class="empty-ic">' + IC.alert + '</span><div class="empty-t">作息矩阵加载失败</div><div class="empty-s">' + esc(AT.error) + '</div><button type="button" class="btn btn-ink btn-sm" data-action="reload-att">重试</button></div>';
+    } else if (AT.data && Array.isArray(AT.data.rooms)) {
+      var rooms = AT.data.rooms;
+      var maxMin = 1;
+      rooms.forEach(function (r) { (r.hourly_minutes || []).forEach(function (m) { if (m > maxMin) maxMin = m; }); });
+      var ths = '<th class="mtx-who-th">主播（按总时长勤奋榜排序）</th>';
+      for (var h = 0; h < 24; h++) ths += '<th>' + pad2(h) + '</th>';
+      ths += '<th class="mtx-sum-th">时长 / 连勤</th>';
+      var trs = rooms.map(function (r, idx) {
+        var tds = '<td><div class="mtx-who"><span class="mono" style="font-size:10.5px;color:var(--muted);width:16px">' + pad2(idx + 1) + '</span>' +
+          avatarHTML(r.avatar_proxy || r.avatar, r.nick, 'av-28') +
+          '<a class="mtx-nick" href="#/room/' + encodeURIComponent(r.room_id) + '">' + esc(r.nick || r.room_id) + '</a>' +
+          '<span class="mtx-chrono">' + esc(r.chronotype || '') + '</span></div></td>';
+        for (var hh = 0; hh < 24; hh++) {
+          var mins = num((r.hourly_minutes || [])[hh]);
+          var ratio = mins / maxMin;
+          var lv = mins <= 0 ? 'att-l0' : (ratio < 0.25 ? 'att-l1' : (ratio < 0.55 ? 'att-l2' : (ratio < 0.8 ? 'att-l3' : 'att-l4')));
+          tds += '<td><div class="mtx-cell ' + lv + '" title="' + esc((r.nick || r.room_id) + ' · ' + pad2(hh) + ':00–' + pad2((hh + 1) % 24) + ':00 · 累计 ' + fmtInt(mins) + ' 分钟') + '"></div></td>';
+        }
+        tds += '<td class="mtx-sum">' + esc(num(r.total_hours).toFixed(1)) + 'h<span class="mtx-sub">连勤 ' + fmtInt(r.streak_days) + '天</span></td>';
+        return '<tr>' + tds + '</tr>';
+      }).join('');
+      body = '<div class="mtx-scroll-hint"><svg class="ni-ico ni-ico-l" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.5 8H3.5"/><path d="M7.5 4L3.5 8l4 4"/></svg>左右滑动查看完整 24 小时时段<svg class="ni-ico ni-ico-r" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8h9"/><path d="M8.5 4l4 4-4 4"/></svg></div><div class="mtx-scroll"><table class="mtx-table"><thead><tr>' + ths + '</tr></thead><tbody>' + trs + '</tbody></table></div>';
+    }
+    var startHint = (AT.data && AT.data.collection_started_at) ? ('自 ' + fmtYMD(new Date(AT.data.collection_started_at)) + ' 起 · 北京时间 00–23 时') : '北京时间 00–23 时';
+    return '<section class="section" aria-labelledby="mtxTitle">' +
+      '<div class="sec-head">' +
+        '<div class="sec-left"><span class="sec-idx mono">[02]</span><h2 id="mtxTitle">10 人 24 小时昼夜作息矩阵 & 勤奋榜</h2><span class="sec-en mono">CIRCADIAN MATRIX</span></div>' +
+        '<div class="sec-meta mono">' + esc(startHint) + '</div>' +
+      '</div>' +
+      '<div class="card mtx-card">' + body + '</div>' +
+    '</section>';
+  }
+  function renderArenaContent() {
+    var content = document.getElementById('content');
+    if (!content || state.route.name !== 'arena') return;
+    content.innerHTML = arenaPkHTML() + arenaMatrixHTML();
+  }
+
+  /* ============================================================
+     M4: Swiss newspaper daily digest & native Canvas 2D PNG export
+     ============================================================ */
+  function shiftYmd(ymd, deltaDays) {
+    var dt = parseYMD(ymd) || new Date();
+    dt.setDate(dt.getDate() + deltaDays);
+    return fmtYMD(dt);
+  }
+  function weekdayZh(ymd) {
+    var dt = parseYMD(ymd);
+    if (!dt) return '';
+    return '星期' + '日一二三四五六'.charAt(dt.getDay());
+  }
+  function loadDigest(dateStr, force) {
+    var D = state.digest;
+    var today = fmtYMD(new Date());
+    var target = dateStr || D.date || today;
+    if (!force && D.date === target && (D.data || D.loading)) { renderDigestContent(); return; }
+    var seq = ++D.seq;
+    D.date = target; D.loading = true; D.error = ''; D.exportMsg = '';
+    setProgress(true);
+    renderDigestContent();
+    fetch('api/digest?date=' + encodeURIComponent(target), { cache: 'no-store', headers: { Accept: 'application/json' } })
+      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function (data) {
+        if (seq !== D.seq) return;
+        D.loading = false; D.error = ''; D.data = data;
+        state.lastUpdated = Date.now();
+        setProgress(false); updateClock();
+        if (state.route.name === 'digest') renderDigestContent();
+      })
+      .catch(function (err) {
+        if (seq !== D.seq) return;
+        D.loading = false; D.error = (err && err.message) ? err.message : '网络错误';
+        setProgress(false);
+        if (state.route.name === 'digest') renderDigestContent();
+      });
+  }
+  function renderDigestContent() {
+    var content = document.getElementById('content');
+    if (!content || state.route.name !== 'digest') return;
+    var D = state.digest;
+    var today = fmtYMD(new Date());
+    var yest = shiftYmd(today, -1);
+    var curDate = D.date || today;
+    var d = D.data;
+    var canExport = !!(d && d.has_data && !D.loading);
+
+    var bar = '<div class="card dg-bar">' +
+      '<div class="dg-date-grp">' +
+        '<button type="button" class="btn btn-sm btn-ghost" data-action="digest-prev"><svg class="ni-ico ni-ico-l" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.5 8H3.5"/><path d="M7.5 4L3.5 8l4 4"/></svg>前一天</button>' +
+        '<input id="digestDate" class="dg-date-inp" type="date" value="' + esc(curDate) + '" max="' + esc(today) + '" aria-label="选择晚报日期">' +
+        '<button type="button" class="btn btn-sm btn-ghost" data-action="digest-next"' + (curDate >= today ? ' disabled' : '') + '>后一天<svg class="ni-ico ni-ico-r" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8h9"/><path d="M8.5 4l4 4-4 4"/></svg></button>' +
+        '<button type="button" class="btn btn-sm' + (curDate === today ? ' btn-ink' : ' btn-ghost') + '" data-action="digest-today">今天</button>' +
+        '<button type="button" class="btn btn-sm' + (curDate === yest ? ' btn-ink' : ' btn-ghost') + '" data-action="digest-yesterday">昨天</button>' +
+      '</div>' +
+      '<div class="dg-date-grp">' +
+        (D.exportMsg ? '<span class="mono" style="font-size:11.5px;color:var(--green)">' + esc(D.exportMsg) + '</span>' : '') +
+        '<button type="button" class="btn btn-ink btn-sm" data-action="export-digest-png"' + (canExport ? '' : ' disabled') + '>' + (D.exporting ? '正在生成 PNG…' : '保存战报长图 (PNG)') + '</button>' +
+      '</div>' +
+    '</div>';
+
+    var body = '';
+    if (D.loading && !d) {
+      body = '<div class="card" style="padding:36px 16px;margin-top:14px"><div class="pal-note" style="justify-content:center"><i class="spin" aria-hidden="true"></i>正在排版 ' + esc(curDate) + ' 牛牛每日晚报…</div></div>';
+    } else if (D.error) {
+      body = '<div class="card err-state" style="margin-top:14px"><span class="empty-ic">' + IC.alert + '</span><div class="err-t">晚报加载失败</div><div class="err-s">' + esc(D.error) + '</div><div class="err-actions"><button type="button" class="btn btn-ink btn-sm" data-action="reload-digest">重试</button></div></div>';
+    } else if (d && !d.has_data) {
+      var startTxt = d.collection_started_at ? fmtDTShort(d.collection_started_at) : '上线之日';
+      body = '<div class="card empty" style="margin-top:14px;padding:42px 18px">' +
+        '<span class="empty-ic">' + IC.calendar + '</span>' +
+        '<div class="empty-t">' + esc(curDate) + ' 暂无晚报数据</div>' +
+        '<div class="empty-s">' + (d.before_start ? ('本站自 ' + esc(startTxt) + ' 开始实时采集，所选日期早于采集起点。') : '该日期 10 位主播均未产生直播、弹幕或礼物记录。') + '</div>' +
+        '<button type="button" class="btn btn-ink btn-sm" data-action="digest-today">回到今天晚报</button>' +
+      '</div>';
+    } else if (d) {
+      var T = d.totals || {};
+      var B = d.boss_vs_staff || {};
+      var AW = d.awards || {};
+      var revTop = AW.top_revenue;
+      var liveTop = AW.longest_live;
+      var chatterTop = AW.top_chatter;
+      var giftTop = AW.top_single_gift;
+      var gifterTop = AW.top_gifter;
+      var kws = Array.isArray(AW.hot_keywords) ? AW.hot_keywords : [];
+      var hls = Array.isArray(d.highlights) ? d.highlights : [];
+      var rks = Array.isArray(d.ranking) ? d.ranking : [];
+
+      var pBehind = num(B.behind && B.behind.share_pct);
+      var pBoss = num(B.boss && B.boss.share_pct);
+      var pStaff = num(B.staff && B.staff.share_pct);
+
+      var bvsHTML = '<div class="dg-bvs">' +
+        '<div class="duel-top"><span class="dg-subsec-t">老板 vs 员工实时贡献战况</span><span class="duel-quote">' + esc(B.headline || '') + '</span></div>' +
+        '<div class="duel-bar" aria-hidden="true">' +
+          (pBehind > 0 ? '<span class="duel-seg is-behind" style="width:' + Math.max(2, pBehind).toFixed(1) + '%"></span>' : '') +
+          (pBoss > 0 ? '<span class="duel-seg is-boss" style="width:' + Math.max(2, pBoss).toFixed(1) + '%"></span>' : '') +
+          (pStaff > 0 ? '<span class="duel-seg is-staff" style="width:' + Math.max(2, pStaff).toFixed(1) + '%"></span>' : '') +
+        '</div>' +
+        '<div class="duel-cols">' +
+          '<div class="duel-item"><div class="duel-head"><span><i class="duel-dot is-behind"></i>黑心大老板 · ' + esc(B.behind ? B.behind.nick : 'DANK1NG') + '</span><span class="mono">' + pBehind.toFixed(1) + '%</span></div><div class="duel-val">¥' + money(B.behind && B.behind.revenue) + '</div></div>' +
+          '<div class="duel-item"><div class="duel-head"><span><i class="duel-dot is-boss"></i>牛牛老板 · ' + esc(B.boss ? B.boss.nick : 'Karsamzing苏弟') + '</span><span class="mono">' + pBoss.toFixed(1) + '%</span></div><div class="duel-val">¥' + money(B.boss && B.boss.revenue) + '</div></div>' +
+          '<div class="duel-item"><div class="duel-head"><span><i class="duel-dot is-staff"></i>牛牛传媒（' + fmtInt(B.staff && B.staff.count) + '人）</span><span class="mono">' + pStaff.toFixed(1) + '%</span></div><div class="duel-val">¥' + money(B.staff && B.staff.revenue) + '</div></div>' +
+        '</div>' +
+      '</div>';
+
+      var aw1 = '<div class="dg-aw"><div class="dg-aw-top"><span class="dg-aw-idx">01 · 今日销冠</span><span class="dg-aw-badge is-hot">TOP REVENUE</span></div>' +
+        (revTop ? ('<div class="dg-aw-who">' + avatarHTML(revTop.avatar_proxy, revTop.nick, 'av-36') + '<a class="dg-aw-name" href="#/room/' + encodeURIComponent(revTop.room_id) + '">' + esc(revTop.nick) + '</a></div><div class="dg-aw-val">¥' + money(revTop.revenue) + '</div><div class="dg-aw-sub">' + esc(revTop.role || '') + ' · 弹幕 ' + fmtInt(revTop.chats) + ' 条</div>') : '<div class="dg-aw-sub">暂无记录</div>') + '</div>';
+
+      var aw2 = '<div class="dg-aw"><div class="dg-aw-top"><span class="dg-aw-idx">02 · 头号卷王</span><span class="dg-aw-badge">LONGEST LIVE</span></div>' +
+        (liveTop ? ('<div class="dg-aw-who">' + avatarHTML(liveTop.avatar_proxy, liveTop.nick, 'av-36') + '<a class="dg-aw-name" href="#/room/' + encodeURIComponent(liveTop.room_id) + '">' + esc(liveTop.nick) + '</a></div><div class="dg-aw-val">' + esc(fmtDur(liveTop.live_seconds)) + '</div><div class="dg-aw-sub">' + esc(liveTop.role || '') + ' · 流水 ¥' + money(liveTop.revenue) + '</div>') : '<div class="dg-aw-sub">当日暂未开播</div>') + '</div>';
+
+      var aw3 = '<div class="dg-aw"><div class="dg-aw-top"><span class="dg-aw-idx">03 · 榜一大哥</span><span class="dg-aw-badge is-hot">TOP GIFTER</span></div>' +
+        (gifterTop ? ('<div class="dg-aw-who">' + avatarHTML(gifterTop.avatar, gifterTop.nick, 'av-36') + '<button type="button" class="link-btn dg-aw-name" data-action="view-user" data-uid="' + esc(gifterTop.uid) + '" data-nick="' + esc(gifterTop.nick) + '" data-avatar="' + esc(safeAvatar(gifterTop.avatar)) + '">' + esc(gifterTop.nick) + '</button></div><div class="dg-aw-val">¥' + money(gifterTop.amount) + '</div><div class="dg-aw-sub">' + (gifterTop.count ? ('全站共送礼 ' + fmtInt(gifterTop.count) + ' 次') : '历史汇总归档记录') + '</div>') : '<div class="dg-aw-sub">当日暂无打赏</div>') + '</div>';
+
+      var aw4 = '<div class="dg-aw"><div class="dg-aw-top"><span class="dg-aw-idx">04 · 全站话痨王</span><span class="dg-aw-badge">TOP CHATTER</span></div>' +
+        (chatterTop ? ('<div class="dg-aw-who">' + avatarHTML(chatterTop.avatar, chatterTop.nick, 'av-36') + '<button type="button" class="link-btn dg-aw-name" data-action="view-user" data-uid="' + esc(chatterTop.uid) + '" data-nick="' + esc(chatterTop.nick) + '" data-avatar="' + esc(safeAvatar(chatterTop.avatar)) + '">' + esc(chatterTop.nick) + '</button></div><div class="dg-aw-val">' + fmtInt(chatterTop.chats) + ' 条</div><div class="dg-aw-sub">主战场：' + esc(chatterTop.top_room_nick || '全宇宙') + '</div>') : '<div class="dg-aw-sub">' + (d.source === 'rollup' ? '归档摘要不含明细话痨榜' : '暂无弹幕记录') + '</div>') + '</div>';
+
+      var aw5 = '<div class="dg-aw"><div class="dg-aw-top"><span class="dg-aw-idx">05 · 最大单笔豪礼</span><span class="dg-aw-badge">BIGGEST DROP</span></div>' +
+        (giftTop ? ('<div class="dg-aw-val">¥' + money(giftTop.amount) + '</div><div class="dg-aw-name" style="font-size:13.5px">' + esc(giftTop.item_name) + ' ×' + fmtInt(giftTop.count) + '</div><div class="dg-aw-sub">' + esc(giftTop.nick) + ' 投喂给 ' + esc(giftTop.room_nick) + '（' + esc(fmtClock(giftTop.ts)) + '）</div>') : '<div class="dg-aw-sub">' + (d.source === 'rollup' ? '归档摘要不含单笔明细' : '当日暂无付费礼物') + '</div>') + '</div>';
+
+      var aw6 = '<div class="dg-aw"><div class="dg-aw-top"><span class="dg-aw-idx">06 · 全宇宙热词</span><span class="dg-aw-badge">HOT KEYWORDS</span></div>' +
+        (kws.length ? ('<div class="hl-kws" style="margin-top:4px">' + kws.map(function (k) { return '<span class="hl-kw">#' + esc(cleanKw(k.text)) + (k.count ? ('<i>×' + fmtInt(k.count) + '</i>') : '') + '</span>'; }).join('') + '</div><div class="dg-aw-sub" style="margin-top:auto">自动提炼自全站 10 房弹幕高频词</div>') : '<div class="dg-aw-sub">暂无高频热词</div>') + '</div>';
+
+      var hlSec = '';
+      if (hls.length) {
+        hlSec = '<div class="dg-subsec"><div class="dg-subsec-h"><span class="dg-subsec-t">当日高光名场面 Top ' + hls.length + '</span><a class="hl-link" href="#/highlights">去高光雷达看全部<svg class="ni-ico ni-ico-r" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8h9"/><path d="M8.5 4l4 4-4 4"/></svg></a></div>' +
+          '<div class="dg-hl-list">' + hls.map(function (ev) {
+            return '<div class="dg-hl-item">' +
+              '<div class="hl-name-row" style="justify-content:space-between"><b>' + esc(ev.nick) + '</b><span class="hl-mult" style="height:21px;font-size:11px">' + num(ev.multiplier).toFixed(1) + '×</span></div>' +
+              '<div class="mono" style="font-size:11px;color:var(--muted)">' + esc(fmtClock(ev.ts)) + ' · 峰值 ' + fmtInt(ev.count) + ' 条/分</div>' +
+              (ev.keywords && ev.keywords.length ? '<div class="hl-kws">' + ev.keywords.slice(0, 2).map(function (k) { return '<span class="hl-kw">#' + esc(cleanKw(k.text)) + '</span>'; }).join('') + '</div>' : '') +
+              '<button type="button" class="btn btn-sm btn-ghost" style="margin-top:auto" data-action="open-replay" data-room="' + esc(ev.room_id) + '" data-ts="' + esc(String(ev.ts)) + '">回放弹幕</button>' +
+            '</div>';
+          }).join('') + '</div></div>';
+      }
+
+      var boardSec = '<div class="dg-subsec"><div class="dg-subsec-h"><span class="dg-subsec-t">10 位主播当日成绩单</span><span class="mono" style="font-size:11px;color:var(--muted)">按流水降序</span></div>' +
+        '<div class="dg-board">' + rks.map(function (r, idx) {
+          return '<div class="dg-b-row"><span class="dg-b-l"><span class="mono" style="color:var(--muted);width:18px">' + pad2(idx + 1) + '</span><a class="mtx-nick" style="max-width:160px" href="#/room/' + encodeURIComponent(r.room_id) + '">' + esc(r.nick) + '</a></span>' +
+            '<span class="dg-b-r">¥' + money(r.revenue) + ' · ' + fmtInt(r.chats) + '条</span></div>';
+        }).join('') + '</div></div>';
+
+      body = '<article class="dg-paper" aria-label="牛牛每日晚报">' +
+        '<header class="dg-mast">' +
+          '<div><div class="dg-mast-k">NIUNIU UNIVERSE DAILY · 10 STREAMERS</div><div class="dg-mast-t">牛牛每日晚报</div></div>' +
+          '<div class="dg-mast-r"><span><b>' + esc(d.date) + '</b> · ' + esc(weekdayZh(d.date)) + '</span><span>' + (d.is_today ? '实时滚动版' : (d.source === 'rollup' ? '长期归档版' : '完整日结版')) + '</span></div>' +
+        '</header>' +
+        '<div class="dg-kpis">' +
+          '<div class="dg-kpi"><span class="dg-kpi-k">全宇宙总流水</span><span class="dg-kpi-v is-rev">¥' + money(T.revenue) + '</span><span class="dg-kpi-s">共 ' + fmtInt(T.gift_count) + ' 次送礼</span></div>' +
+          '<div class="dg-kpi"><span class="dg-kpi-k">全站总弹幕</span><span class="dg-kpi-v">' + fmtInt(T.chats) + '</span><span class="dg-kpi-s">10 房实时实采</span></div>' +
+          '<div class="dg-kpi"><span class="dg-kpi-k">活跃水友</span><span class="dg-kpi-v">' + fmtInt(T.active_users) + '</span><span class="dg-kpi-s">送礼 ' + fmtInt(T.gift_users) + ' 人</span></div>' +
+          '<div class="dg-kpi"><span class="dg-kpi-k">开播总时长</span><span class="dg-kpi-v">' + esc((num(T.live_seconds) / 3600).toFixed(1)) + 'h</span><span class="dg-kpi-s">' + fmtInt(T.live_rooms_count) + ' / 10 位开播</span></div>' +
+        '</div>' +
+        bvsHTML +
+        '<div class="dg-awards">' + aw1 + aw2 + aw3 + aw4 + aw5 + aw6 + '</div>' +
+        hlSec + boardSec +
+        '<footer class="dg-foot"><span>NNCM.TOP · 牛牛宇宙实时数据站</span><span>生成于 ' + esc(fmtDTShort(d.generated_at || Date.now())) + '</span></footer>' +
+      '</article>';
+    }
+
+    content.innerHTML = bar + body;
+  }
+
+  function canvasRoundRect(ctx, x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+  function truncText(ctx, text, maxW) {
+    var s = String(text || '');
+    if (ctx.measureText(s).width <= maxW) return s;
+    while (s.length > 1 && ctx.measureText(s + '…').width > maxW) s = s.slice(0, -1);
+    return s + '…';
+  }
+  function exportDigestPng() {
+    var D = state.digest;
+    var d = D.data;
+    if (!d || !d.has_data || D.exporting) return;
+    D.exporting = true; D.exportMsg = '';
+    renderDigestContent();
+    try {
+      var W = 750;
+      var hls = Array.isArray(d.highlights) ? d.highlights.slice(0, 3) : [];
+      var H = 1090 + (hls.length ? 160 : 0);
+      var dpr = 2;
+      var canvas = document.createElement('canvas');
+      canvas.width = W * dpr;
+      canvas.height = H * dpr;
+      var ctx = canvas.getContext('2d');
+      ctx.scale(dpr, dpr);
+
+      var sans = '"PingFang SC","Microsoft YaHei","Noto Sans SC",system-ui,-apple-system,sans-serif';
+      var mono = '"JetBrains Mono","SFMono-Regular",Consolas,monospace';
+
+      // Canvas background
+      ctx.fillStyle = '#F5F5F7';
+      ctx.fillRect(0, 0, W, H);
+
+      // Newspaper sheet
+      var pad = 28;
+      canvasRoundRect(ctx, pad, pad, W - pad * 2, H - pad * 2, 16);
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fill();
+      ctx.strokeStyle = '#E4E4E7';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+
+      var x0 = pad + 30;
+      var x1 = W - pad - 30;
+      var cw = x1 - x0;
+      var y = pad + 32;
+
+      // Top heavy Swiss rule
+      ctx.fillStyle = '#09090B';
+      ctx.fillRect(x0, y, cw, 4);
+      y += 22;
+
+      ctx.font = '700 12px ' + mono;
+      ctx.fillStyle = '#E05206';
+      ctx.fillText('NIUNIU UNIVERSE DAILY  ·  10 STREAMERS', x0, y);
+
+      ctx.textAlign = 'right';
+      ctx.fillStyle = '#52525B';
+      ctx.font = '600 13px ' + mono;
+      ctx.fillText(d.date + '  ' + weekdayZh(d.date), x1, y);
+      ctx.textAlign = 'left';
+
+      y += 40;
+      ctx.font = '800 34px ' + sans;
+      ctx.fillStyle = '#09090B';
+      ctx.fillText('牛牛每日晚报', x0, y);
+
+      ctx.textAlign = 'right';
+      ctx.font = '500 13px ' + sans;
+      ctx.fillStyle = '#71717A';
+      ctx.fillText(d.is_today ? '实时滚动版 · nncm.top' : '历史归档版 · nncm.top', x1, y - 4);
+      ctx.textAlign = 'left';
+
+      y += 18;
+      ctx.fillStyle = '#09090B';
+      ctx.fillRect(x0, y, cw, 1.5);
+      y += 24;
+
+      // 4 KPIs
+      var T = d.totals || {};
+      var kpis = [
+        { k: '全宇宙总流水', v: '¥' + money(T.revenue), s: fmtInt(T.gift_count) + ' 次送礼', hot: true },
+        { k: '全站总弹幕', v: fmtInt(T.chats), s: '10 房实时实采' },
+        { k: '活跃水友', v: fmtInt(T.active_users), s: '送礼 ' + fmtInt(T.gift_users) + ' 人' },
+        { k: '开播总时长', v: (num(T.live_seconds) / 3600).toFixed(1) + 'h', s: fmtInt(T.live_rooms_count) + '/10 位开播' }
+      ];
+      var kw = cw / 4;
+      kpis.forEach(function (item, idx) {
+        var kx = x0 + idx * kw;
+        ctx.font = '500 12px ' + sans;
+        ctx.fillStyle = '#71717A';
+        ctx.fillText(item.k, kx, y);
+        ctx.font = '700 23px ' + mono;
+        ctx.fillStyle = item.hot ? '#E05206' : '#09090B';
+        ctx.fillText(truncText(ctx, item.v, kw - 10), kx, y + 30);
+        ctx.font = '400 11.5px ' + sans;
+        ctx.fillStyle = '#71717A';
+        ctx.fillText(item.s, kx, y + 50);
+      });
+      y += 68;
+      ctx.fillStyle = '#E4E4E7';
+      ctx.fillRect(x0, y, cw, 1);
+      y += 22;
+
+      // Boss vs Staff bar
+      var B = d.boss_vs_staff || {};
+      var pBehind = num(B.behind && B.behind.share_pct);
+      var pBoss = num(B.boss && B.boss.share_pct);
+      var pStaff = num(B.staff && B.staff.share_pct);
+      ctx.font = '700 14px ' + sans;
+      ctx.fillStyle = '#09090B';
+      ctx.fillText('今天谁在养公司？ BOSS VS STAFF', x0, y);
+      ctx.textAlign = 'right';
+      ctx.font = '600 13px ' + sans;
+      ctx.fillStyle = '#E05206';
+      ctx.fillText(truncText(ctx, B.headline || '', 320), x1, y);
+      ctx.textAlign = 'left';
+      y += 14;
+      canvasRoundRect(ctx, x0, y, cw, 14, 7);
+      ctx.fillStyle = '#F4F4F5';
+      ctx.fill();
+      var bx = x0;
+      var segs = [
+        { p: pBehind, col: '#09090B' },
+        { p: pBoss, col: '#FF6A1A' },
+        { p: pStaff, col: '#12B76A' }
+      ];
+      segs.forEach(function (sg) {
+        if (sg.p <= 0) return;
+        var sw = Math.max(8, (sg.p / 100) * cw);
+        if (bx + sw > x1) sw = x1 - bx;
+        ctx.fillStyle = sg.col;
+        ctx.fillRect(bx, y, sw, 14);
+        bx += sw + 2;
+      });
+      y += 32;
+      ctx.font = '500 12px ' + mono;
+      ctx.fillStyle = '#3F3F46';
+      ctx.fillText('● DANK1NG ¥' + money(B.behind && B.behind.revenue) + ' (' + pBehind.toFixed(1) + '%)', x0, y);
+      ctx.fillText('● 苏弟 ¥' + money(B.boss && B.boss.revenue) + ' (' + pBoss.toFixed(1) + '%)', x0 + 225, y);
+      ctx.fillText('● 牛牛传媒 ¥' + money(B.staff && B.staff.revenue) + ' (' + pStaff.toFixed(1) + '%)', x0 + 430, y);
+      y += 22;
+
+      // 6 Awards (2 cols x 3 rows)
+      var AW = d.awards || {};
+      var cards = [
+        { idx: '01 · 今日销冠', name: AW.top_revenue ? AW.top_revenue.nick : '—', val: AW.top_revenue ? ('¥' + money(AW.top_revenue.revenue)) : '—', sub: AW.top_revenue ? ((AW.top_revenue.role || '') + ' · 弹幕 ' + fmtInt(AW.top_revenue.chats)) : '暂无数据', hot: true },
+        { idx: '02 · 头号卷王', name: AW.longest_live ? AW.longest_live.nick : '—', val: AW.longest_live ? fmtDur(AW.longest_live.live_seconds) : '—', sub: AW.longest_live ? ((AW.longest_live.role || '') + ' · 流水 ¥' + money(AW.longest_live.revenue)) : '暂未开播' },
+        { idx: '03 · 榜一大哥', name: AW.top_gifter ? AW.top_gifter.nick : '—', val: AW.top_gifter ? ('¥' + money(AW.top_gifter.amount)) : '—', sub: AW.top_gifter && AW.top_gifter.count ? ('全站送礼 ' + fmtInt(AW.top_gifter.count) + ' 次') : '当日全宇宙第一大哥', hot: true },
+        { idx: '04 · 全站话痨王', name: AW.top_chatter ? AW.top_chatter.nick : '—', val: AW.top_chatter ? (fmtInt(AW.top_chatter.chats) + ' 条') : '—', sub: AW.top_chatter ? ('主战场：' + (AW.top_chatter.top_room_nick || '全宇宙')) : '暂无统计' },
+        { idx: '05 · 最大单笔豪礼', name: AW.top_single_gift ? (AW.top_single_gift.item_name + ' ×' + fmtInt(AW.top_single_gift.count)) : '—', val: AW.top_single_gift ? ('¥' + money(AW.top_single_gift.amount)) : '—', sub: AW.top_single_gift ? (AW.top_single_gift.nick + ' 赠予 ' + AW.top_single_gift.room_nick) : '暂无记录' },
+        { idx: '06 · 全宇宙热词', name: (AW.hot_keywords && AW.hot_keywords.length) ? AW.hot_keywords.slice(0, 3).map(function (k) { return '#' + k.text; }).join(' ') : '—', val: (AW.hot_keywords && AW.hot_keywords.length) ? ('Top ' + AW.hot_keywords.length) : '—', sub: (AW.hot_keywords && AW.hot_keywords.length > 3) ? AW.hot_keywords.slice(3).map(function (k) { return '#' + k.text; }).join(' ') : '提炼自 10 房弹幕高频词' }
+      ];
+      var gap = 14;
+      var cardW = (cw - gap) / 2;
+      var cardH = 122;
+      cards.forEach(function (c, i) {
+        var col = i % 2;
+        var row = Math.floor(i / 2);
+        var cx = x0 + col * (cardW + gap);
+        var cy = y + row * (cardH + gap);
+        canvasRoundRect(ctx, cx, cy, cardW, cardH, 11);
+        ctx.fillStyle = '#FAFAFB';
+        ctx.fill();
+        ctx.strokeStyle = '#E4E4E7';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+
+        ctx.font = '700 12px ' + mono;
+        ctx.fillStyle = c.hot ? '#E05206' : '#71717A';
+        ctx.fillText(c.idx, cx + 16, cy + 26);
+
+        ctx.font = '700 17px ' + sans;
+        ctx.fillStyle = '#09090B';
+        ctx.fillText(truncText(ctx, c.name, cardW - 32), cx + 16, cy + 56);
+
+        ctx.font = '700 22px ' + mono;
+        ctx.fillStyle = c.hot ? '#E05206' : '#09090B';
+        ctx.fillText(truncText(ctx, c.val, cardW - 32), cx + 16, cy + 86);
+
+        ctx.font = '400 11.5px ' + sans;
+        ctx.fillStyle = '#71717A';
+        ctx.fillText(truncText(ctx, c.sub, cardW - 32), cx + 16, cy + 108);
+      });
+      y += 3 * (cardH + gap) + 12;
+
+      // Top 3 highlights if any
+      if (hls.length) {
+        ctx.font = '700 14px ' + sans;
+        ctx.fillStyle = '#09090B';
+        ctx.fillText('当日高光名场面 Top ' + hls.length, x0, y);
+        y += 14;
+        hls.forEach(function (ev) {
+          canvasRoundRect(ctx, x0, y, cw, 38, 8);
+          ctx.fillStyle = '#FAFAFB';
+          ctx.fill();
+          ctx.strokeStyle = '#E4E4E7';
+          ctx.stroke();
+          ctx.font = '700 13px ' + sans;
+          ctx.fillStyle = '#09090B';
+          ctx.fillText(truncText(ctx, ev.nick + '  ' + fmtClock(ev.ts), 220), x0 + 12, y + 24);
+          var kwTxt = (ev.keywords || []).slice(0, 2).map(function (k) { return '#' + k.text; }).join(' ');
+          ctx.font = '500 12px ' + sans;
+          ctx.fillStyle = '#52525B';
+          ctx.fillText(truncText(ctx, kwTxt, 260), x0 + 235, y + 24);
+          ctx.textAlign = 'right';
+          ctx.font = '700 13px ' + mono;
+          ctx.fillStyle = '#E05206';
+          ctx.fillText(num(ev.multiplier).toFixed(1) + '× (' + fmtInt(ev.count) + '条/分)', x1 - 12, y + 24);
+          ctx.textAlign = 'left';
+          y += 46;
+        });
+        y += 8;
+      }
+
+      // Compact Top 6 Scoreboard
+      var rks = (d.ranking || []).slice(0, 6);
+      ctx.font = '700 14px ' + sans;
+      ctx.fillStyle = '#09090B';
+      ctx.fillText('当日流水 Top ' + rks.length, x0, y);
+      y += 18;
+      rks.forEach(function (r, idx) {
+        var col = idx % 2;
+        var row = Math.floor(idx / 2);
+        var rx = x0 + col * (cardW + gap);
+        var ry = y + row * 28;
+        ctx.font = '600 12px ' + mono;
+        ctx.fillStyle = idx === 0 ? '#E05206' : '#71717A';
+        ctx.fillText(pad2(idx + 1), rx, ry);
+        ctx.font = '600 12.5px ' + sans;
+        ctx.fillStyle = '#09090B';
+        ctx.fillText(truncText(ctx, r.nick, 140), rx + 24, ry);
+        ctx.textAlign = 'right';
+        ctx.font = '600 12px ' + mono;
+        ctx.fillStyle = '#3F3F46';
+        ctx.fillText('¥' + money(r.revenue), rx + cardW, ry);
+        ctx.textAlign = 'left';
+      });
+
+      // Footer
+      var fy = H - pad - 44;
+      ctx.fillStyle = '#09090B';
+      ctx.fillRect(x0, fy, cw, 2);
+      ctx.font = '600 11.5px ' + mono;
+      ctx.fillStyle = '#52525B';
+      ctx.fillText('NNCM.TOP  ·  牛牛宇宙实时数据晚报', x0, fy + 22);
+      ctx.textAlign = 'right';
+      ctx.fillText('GENERATED ' + fmtDTShort(Date.now()), x1, fy + 22);
+      ctx.textAlign = 'left';
+
+      var fname = 'nncm-digest-' + d.date + '.png';
+      var triggerDownload = function (href, revoke) {
+        var a = document.createElement('a');
+        a.href = href;
+        a.download = fname;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        if (revoke) setTimeout(function () { try { URL.revokeObjectURL(href); } catch (e) {} }, 2000);
+        D.exporting = false;
+        D.exportMsg = '已导出 ' + fname;
+        renderDigestContent();
+      };
+      if (canvas.toBlob) {
+        canvas.toBlob(function (blob) {
+          if (blob) triggerDownload(URL.createObjectURL(blob), true);
+          else triggerDownload(canvas.toDataURL('image/png'), false);
+        }, 'image/png');
+      } else {
+        triggerDownload(canvas.toDataURL('image/png'), false);
+      }
+    } catch (err) {
+      D.exporting = false;
+      D.exportMsg = '导出失败：' + (err && err.message ? err.message : 'Canvas 异常');
+      renderDigestContent();
+    }
+  }
+
+  /* ============================================================
+     Consumer Spending (#/gifters & #/gifter/<uid>)
+     ============================================================ */
+  function fmtPnlHTML(val) {
+    var v = num(val);
+    if (v > 0.004) return '<span class="pnl-pos">+¥' + money(v) + '</span>';
+    if (v < -0.004) return '<span class="pnl-neg">-¥' + money(Math.abs(v)) + '</span>';
+    return '<span class="pnl-zero">¥0.00</span>';
+  }
+  function giftersSearchHeroHTML() {
+    var C = state.consumers;
+    return '<section class="card cs-hero-search" aria-label="查询个人欧非战绩">' +
+      '<div class="cs-hero-head">' +
+        '<div class="cs-hero-title"><i class="rail-sq" aria-hidden="true"></i><span>查一查自己或大哥的欧非战绩</span></div>' +
+        '<span class="cs-hero-hint mono">支持虎牙昵称模糊搜或精确 UID · 实时核算投入 / 开出 / 爆率</span>' +
+      '</div>' +
+      '<div class="cs-hero-bar">' +
+        '<span class="cs-hero-ic" aria-hidden="true">' + IC.search + '</span>' +
+        '<input id="csSearchQ" class="cs-hero-inp" type="search" autocomplete="off" spellcheck="false" placeholder="输入你的虎牙昵称或 UID，马上查投入了多少、开出了多少…" aria-label="搜索虎牙昵称或 UID" value="' + esc(C.q) + '">' +
+        '<button type="button" class="cs-hero-clear" data-action="cs-clear-q" aria-label="清除搜索"' + (C.q ? '' : ' hidden') + '>' + IC.x + '</button>' +
+        '<button type="button" class="cs-hero-btn" data-action="cs-submit-q">查欧非</button>' +
+      '</div>' +
+    '</section>';
+  }
+  function giftersRailHTML() {
+    var C = state.consumers;
+    return '<section class="rail" aria-label="牛牛欧非榜筛选"><div class="rail-in">' +
+      '<div class="rail-lead"><span class="rail-lead-en mono"><i class="rail-sq" aria-hidden="true"></i>LUCK</span><span class="rail-lead-zh">筛选</span></div>' +
+      '<div class="fsec fsec-time">' +
+        '<div class="fsec-head"><span class="fsec-k">统计范围</span><span class="fsec-en mono">RANGE</span></div>' +
+        '<div class="seg" role="group" aria-label="统计时间范围">' + timeSegInnerHTML() + '</div>' +
+        rangePopHTML() +
+      '</div>' +
+      '<div class="fsec fsec-grp fsec-span">' +
+        '<div class="fsec-head"><span class="fsec-k">阵营</span><span class="fsec-en mono">ROSTER</span></div>' +
+        '<div class="seg" role="group" aria-label="阵营">' +
+          [['all', '全部'], ['niuniu', '牛牛传媒'], ['bosses', '老板层']].map(function (g) {
+            var on = C.group === g[0];
+            return '<button type="button" class="seg-btn' + (on ? ' is-on' : '') + '" data-action="cs-group" data-val="' + g[0] + '" aria-pressed="' + on + '">' + g[1] + '</button>';
+          }).join('') +
+        '</div>' +
+      '</div>' +
+      '<div class="fsec fsec-hl-room">' +
+        '<div class="fsec-head"><span class="fsec-k">排序</span><span class="fsec-en mono">SORT</span></div>' +
+        '<select id="csSortSelect" class="hl-select" aria-label="排序方式">' +
+          '<option value="spend"' + (C.sort === 'spend' ? ' selected' : '') + '>按总投入</option>' +
+          '<option value="output"' + (C.sort === 'output' ? ' selected' : '') + '>按总开出</option>' +
+          '<option value="profit"' + (C.sort === 'profit' ? ' selected' : '') + '>欧皇榜（正差额最高）</option>' +
+          '<option value="loss"' + (C.sort === 'loss' ? ' selected' : '') + '>非酋榜（负差额最多）</option>' +
+        '</select>' +
+      '</div>' +
+    '</div></section>';
+  }
+  function loadConsumers(force) {
+    var C = state.consumers;
+    var key = currentRangeQuery() + '|g=' + C.group + '|s=' + C.sort + '|p=' + C.page + '|q=' + C.q.trim();
+    if (!force && C.key === key && (C.data || C.loading)) { renderConsumersContent(); return; }
+    var seq = ++C.seq;
+    C.key = key; C.loading = true; C.error = '';
+    setProgress(true);
+    renderConsumersContent();
+    var url = 'api/consumers?' + currentRangeQuery() +
+      '&group=' + encodeURIComponent(C.group) +
+      '&sort=' + encodeURIComponent(C.sort) +
+      '&page=' + encodeURIComponent(C.page) + '&page_size=50' +
+      (C.q.trim() ? '&q=' + encodeURIComponent(C.q.trim()) : '');
+    fetch(url, { cache: 'no-store', headers: { Accept: 'application/json' } })
+      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function (data) {
+        if (seq !== C.seq) return;
+        C.loading = false; C.error = ''; C.data = data;
+        state.lastUpdated = Date.now();
+        setProgress(false); updateClock();
+        if (state.route.name === 'gifters') renderConsumersContent();
+      })
+      .catch(function (err) {
+        if (seq !== C.seq) return;
+        C.loading = false; C.error = (err && err.message) ? err.message : '网络错误';
+        setProgress(false);
+        if (state.route.name === 'gifters') renderConsumersContent();
+      });
+  }
+  function renderConsumersContent() {
+    var content = document.getElementById('content');
+    if (!content || state.route.name !== 'gifters') return;
+    var C = state.consumers;
+    if (C.loading && !C.data) {
+      content.innerHTML = '<div class="card" style="padding:36px 16px;margin-top:14px"><div class="pal-note" style="justify-content:center"><i class="spin" aria-hidden="true"></i>正在核算牛牛欧非榜、盲盒爆率与总投入…</div></div>';
+      return;
+    }
+    if (C.error) {
+      content.innerHTML = '<div class="card err-state" style="margin-top:14px"><span class="empty-ic">' + IC.alert + '</span><div class="err-t">牛牛欧非榜加载失败</div><div class="err-s">' + esc(C.error) + '</div><div class="err-actions"><button type="button" class="btn btn-ink btn-sm" data-action="reload-cs">重试</button></div></div>';
+      return;
+    }
+    var d = C.data || {};
+    var S = d.summary || {};
+    var P = d.pagination || { page: 1, total_pages: 1, total: 0 };
+    var items = Array.isArray(d.items) ? d.items : [];
+    var acts = Array.isArray(d.catalog_activities) ? d.catalog_activities : [];
+
+    var tipSpend = '实付直刷礼物金额 + 盲盒活动门票（灵蛋/守护磁铁/情书/小紫本/浪漫邀约/星星碎片等）投入';
+    var tipOut = '直刷礼物金额 + 盲盒门票即时开出的奖品总价值（主播真实入账）';
+    var tipPnl = '总开出 − 总投入（直刷礼物差额为 ¥0.00，正数为欧皇盈利、负数为非酋亏损）';
+
+    var luckHTML = S.luckiest
+      ? '<a class="cs-luck-link is-pos" href="#/gifter/' + encodeURIComponent(S.luckiest.uid) + '" title="点击查看 ' + esc(S.luckiest.nick) + ' 的欧非账本">欧皇：' + esc(S.luckiest.nick) + ' (+¥' + money(S.luckiest.pnl) + ')<svg class="ni-ico ni-ico-r" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8h9"/><path d="M8.5 4l4 4-4 4"/></svg></a>'
+      : '<span class="cs-kpi-s" style="color:var(--green-text);font-weight:600;margin-top:2px">暂无欧皇记录</span>';
+    var unluckHTML = S.unluckiest
+      ? '<a class="cs-luck-link is-neg" href="#/gifter/' + encodeURIComponent(S.unluckiest.uid) + '" title="点击查看 ' + esc(S.unluckiest.nick) + ' 的欧非账本">非酋：' + esc(S.unluckiest.nick) + ' (-¥' + money(Math.abs(S.unluckiest.pnl)) + ')<svg class="ni-ico ni-ico-r" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8h9"/><path d="M8.5 4l4 4-4 4"/></svg></a>'
+      : '<span class="cs-kpi-s" style="color:var(--red-text);font-weight:600">暂无非酋记录</span>';
+    var summaryHTML = '<div class="cs-summary">' +
+      '<div class="card cs-kpi"><span class="cs-kpi-k">区间总投入<i class="cs-help" title="' + esc(tipSpend) + '">?</i></span><span class="cs-kpi-v">¥' + money(S.total_spend) + '</span><span class="cs-kpi-s">含盲盒门票 ¥' + money(S.ticket_spend) + ' · 共 ' + fmtInt(S.spender_count) + ' 位金主</span></div>' +
+      '<div class="card cs-kpi"><span class="cs-kpi-k">区间总开出<i class="cs-help" title="' + esc(tipOut) + '">?</i></span><span class="cs-kpi-v" style="color:var(--accent-text)">¥' + money(S.total_output) + '</span><span class="cs-kpi-s">含盲盒开出 ¥' + money(S.prize_output) + (S.overall_roi_pct != null ? (' · 综合爆率 ' + num(S.overall_roi_pct).toFixed(1) + '%') : '') + '</span></div>' +
+      '<div class="card cs-kpi"><span class="cs-kpi-k">全站欧非差额<i class="cs-help" title="' + esc(tipPnl) + '">?</i></span><span class="cs-kpi-v">' + fmtPnlHTML(S.total_pnl) + '</span><span class="cs-kpi-s">全站 10 房即时盲盒开奖净差额</span></div>' +
+      '<div class="card cs-kpi"><span class="cs-kpi-k">当期欧皇 & 非酋</span>' + luckHTML + unluckHTML + '</div>' +
+    '</div>';
+
+    var fb = d.fallback_range || null;
+    var fbBanner = fb
+      ? '<div class="cs-fallback-bar">' +
+          '<span><b>「' + esc(fb.requested_label) + '」暂无「' + esc(C.q.trim()) + '」的送礼记录</b>，已自动为你展示<b>「' + esc(fb.label) + '」</b>战绩（点击卡片将直接按「' + esc(fb.label) + '」打开账本）</span>' +
+          '<button type="button" class="btn btn-ink btn-xs" data-action="range" data-range="' + esc(fb.key) + '">切为全局「' + esc(fb.label) + '」</button>' +
+        '</div>'
+      : '';
+
+    var actNames = acts.map(function (a) { return a.name; }).join(' · ');
+    var noteBar = '<div class="cs-note-bar">' +
+      '<span>' + (C.q.trim() ? ('搜索「<b style="color:var(--text)">' + esc(C.q.trim()) + '</b>」' + (fb ? ('在' + esc(fb.label)) : '') + '找到 ') : '共 ') + '<b class="mono" style="color:var(--text)">' + fmtInt(P.total) + '</b> 位上榜金主（第 ' + P.page + ' / ' + P.total_pages + ' 页 · 点击卡片查看各房账单与盲盒爆率）</span>' +
+      '<span class="mono" style="font-size:11px">已覆盖活动：' + esc(actNames) + '</span>' +
+    '</div>';
+
+    var gridHTML = '';
+    if (!items.length) {
+      var hasQ = !!C.q.trim();
+      var quickRangeBtns = '';
+      if (state.range === 'today' || state.range === 'yesterday') {
+        quickRangeBtns =
+          '<button type="button" class="btn btn-ink btn-sm" data-action="range" data-range="7d">去「近7天」查</button>' +
+          '<button type="button" class="btn btn-ghost btn-sm" data-action="range" data-range="30d">去「近30天」查</button>';
+      }
+      if (hasQ) quickRangeBtns += '<button type="button" class="btn btn-ghost btn-sm" data-action="cs-clear-q">清空搜索</button>';
+      gridHTML = '<div class="card empty" style="padding:40px 16px"><span class="empty-ic">' + IC.gift + '</span>' +
+        '<div class="empty-t">' + (hasQ ? ('近 30 天内未找到「' + esc(C.q.trim()) + '」的付费送礼记录') : '暂无符合条件的记录') + '</div>' +
+        '<div class="empty-s">' + (hasQ ? '若 TA 仅发过弹幕未送礼，可点右上角「搜索主播 / 水友」查弹幕记录' : '试试切换到「近7天 / 近30天」') + '</div>' +
+        (quickRangeBtns ? '<div class="err-actions" style="margin-top:14px">' + quickRangeBtns + '</div>' : '') +
+      '</div>';
+    } else {
+      var baseIdx = (P.page - 1) * (P.page_size || 50);
+      gridHTML = '<div class="cs-grid">' + items.map(function (u, i) {
+        var rk = baseIdx + i + 1;
+        var rkCls = rk === 1 ? ' is-p1' : (rk <= 3 ? ' is-p2' : '');
+        var rmChips = (u.rooms || []).map(function (rm) {
+          return '<span class="uf-rm">' + esc(rm.nick) + ' ¥' + money(rm.spend) + '</span>';
+        }).join('');
+        var roiBadge = u.roi_pct != null ? '<span class="role-tag" style="margin-left:auto">爆率 ' + num(u.roi_pct).toFixed(1) + '%</span>' : '';
+        var fbAttr = fb ? (' data-action="cs-open-card" data-uid="' + esc(u.uid) + '" data-fb-range="' + esc(fb.key) + '"') : '';
+        return '<a class="card cs-card" href="#/gifter/' + encodeURIComponent(u.uid) + '"' + fbAttr + '>' +
+          '<div class="cs-card-top">' +
+            '<span class="cs-rank' + rkCls + '">' + pad2(rk) + '</span>' +
+            avatarHTML(u.avatar, u.nick, 'av-44') +
+            '<div class="cs-who">' +
+              '<div class="cs-nick" title="' + esc(u.nick) + '">' + esc(u.nick) + '</div>' +
+              (rmChips ? '<div class="uf-rooms">' + rmChips + '</div>' : '') +
+            '</div>' +
+            roiBadge +
+          '</div>' +
+          '<div class="cs-metrics">' +
+            '<div class="cs-m"><span class="cs-m-k">总投入<i class="cs-help" title="' + esc(tipSpend) + '">?</i></span><span class="cs-m-v">¥' + money(u.spend) + '</span></div>' +
+            '<div class="cs-m"><span class="cs-m-k">总开出<i class="cs-help" title="' + esc(tipOut) + '">?</i></span><span class="cs-m-v">¥' + money(u.output) + '</span></div>' +
+            '<div class="cs-m"><span class="cs-m-k">欧非差额<i class="cs-help" title="' + esc(tipPnl) + '">?</i></span><span class="cs-m-v">' + fmtPnlHTML(u.pnl) + '</span></div>' +
+          '</div>' +
+        '</a>';
+      }).join('') + '</div>';
+    }
+
+    var pagerHTML = P.total_pages > 1
+      ? '<div class="cs-pager">' +
+          '<button type="button" class="btn btn-ghost btn-sm" data-action="cs-page" data-page="' + (P.page - 1) + '"' + (P.page <= 1 ? ' disabled' : '') + '>上一页</button>' +
+          '<span class="cs-page-txt">第 ' + P.page + ' / ' + P.total_pages + ' 页 · 共 ' + fmtInt(P.total) + ' 位</span>' +
+          '<button type="button" class="btn btn-ghost btn-sm" data-action="cs-page" data-page="' + (P.page + 1) + '"' + (P.page >= P.total_pages ? ' disabled' : '') + '>下一页</button>' +
+        '</div>'
+      : '';
+
+    content.innerHTML = summaryHTML + fbBanner + noteBar + gridHTML + pagerHTML;
+  }
+
+  function gifterDetailRailHTML() {
+    var D = state.consumerDetail;
+    return '<section class="rail" aria-label="大哥详情筛选"><div class="rail-in">' +
+      '<div class="rail-lead"><span class="rail-lead-en mono"><i class="rail-sq" aria-hidden="true"></i>PROFILE</span><span class="rail-lead-zh">档案</span></div>' +
+      '<div class="fsec fsec-time">' +
+        '<div class="fsec-head"><span class="fsec-k">统计范围</span><span class="fsec-en mono">RANGE</span></div>' +
+        '<div class="seg" role="group" aria-label="统计范围">' + timeSegInnerHTML() + '</div>' +
+        rangePopHTML() +
+      '</div>' +
+      '<div class="fsec fsec-grp fsec-span">' +
+        '<div class="fsec-head"><span class="fsec-k">阵营</span><span class="fsec-en mono">ROSTER</span></div>' +
+        '<div class="seg" role="group" aria-label="阵营">' +
+          [['all', '全部'], ['niuniu', '牛牛传媒'], ['bosses', '老板层']].map(function (g) {
+            var on = D.group === g[0];
+            return '<button type="button" class="seg-btn' + (on ? ' is-on' : '') + '" data-action="cd-group" data-val="' + g[0] + '" aria-pressed="' + on + '">' + g[1] + '</button>';
+          }).join('') +
+        '</div>' +
+      '</div>' +
+      '<div class="fsec fsec-span">' +
+        '<div class="fsec-head"><span class="fsec-k">主播排序</span><span class="fsec-en mono">SORT</span></div>' +
+        '<div class="seg" role="group" aria-label="主播排序">' +
+          '<button type="button" class="seg-btn' + (D.sort === 'spend' ? ' is-on' : '') + '" data-action="cd-sort" data-val="spend">按总投入</button>' +
+          '<button type="button" class="seg-btn' + (D.sort === 'output' ? ' is-on' : '') + '" data-action="cd-sort" data-val="output">按总开出</button>' +
+        '</div>' +
+      '</div>' +
+    '</div></section>';
+  }
+  function loadConsumerDetail(uid, force) {
+    var D = state.consumerDetail;
+    var key = uid + '|' + currentRangeQuery() + '|g=' + D.group + '|s=' + D.sort;
+    if (!force && D.key === key && (D.data || D.loading)) { renderConsumerDetailContent(); return; }
+    var seq = ++D.seq;
+    D.uid = uid; D.key = key; D.loading = true; D.error = '';
+    setProgress(true);
+    renderConsumerDetailContent();
+    var url = 'api/consumer/' + encodeURIComponent(uid) + '?' + currentRangeQuery() + '&group=' + encodeURIComponent(D.group) + '&sort=' + encodeURIComponent(D.sort);
+    fetch(url, { cache: 'no-store', headers: { Accept: 'application/json' } })
+      .then(function (r) {
+        if (r.status === 404) throw new Error('未找到该大哥记录');
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return r.json();
+      })
+      .then(function (data) {
+        if (seq !== D.seq) return;
+        D.loading = false; D.error = ''; D.data = data;
+        document.title = (data.nick || uid) + ' · 欧非账本';
+        state.lastUpdated = Date.now();
+        setProgress(false); updateClock();
+        if (state.route.name === 'gifter') renderConsumerDetailContent();
+      })
+      .catch(function (err) {
+        if (seq !== D.seq) return;
+        D.loading = false; D.error = (err && err.message) ? err.message : '网络错误';
+        setProgress(false);
+        if (state.route.name === 'gifter') renderConsumerDetailContent();
+      });
+  }
+  function kindBadgeHTML(kind, actName) {
+    if (kind === 'ticket') return '<span class="kind-tag kind-ticket">门票' + (actName ? ('·' + esc(actName)) : '') + '</span>';
+    if (kind === 'prize') return '<span class="kind-tag kind-prize">开奖' + (actName ? ('·' + esc(actName)) : '') + '</span>';
+    return '<span class="kind-tag kind-direct">直刷</span>';
+  }
+  function renderConsumerDetailContent() {
+    var content = document.getElementById('content');
+    if (!content || state.route.name !== 'gifter') return;
+    var D = state.consumerDetail;
+    if (D.loading && !D.data) {
+      content.innerHTML = '<div class="card" style="padding:36px 16px;margin-top:14px"><div class="pal-note" style="justify-content:center"><i class="spin" aria-hidden="true"></i>正在生成欧非账本与盲盒爆率记录…</div></div>';
+      return;
+    }
+    if (D.error) {
+      content.innerHTML = '<div class="card err-state" style="margin-top:14px"><span class="empty-ic">' + IC.alert + '</span><div class="err-t">账本加载失败</div><div class="err-s">' + esc(D.error) + '</div><div class="err-actions"><button type="button" class="btn btn-ink btn-sm" data-action="reload-cd">重试</button><a class="btn btn-ghost btn-sm" href="#/gifters">返回牛牛欧非榜</a></div></div>';
+      return;
+    }
+    var d = D.data;
+    if (!d) return;
+    var S = d.summary || {};
+    var tagsHTML = (Array.isArray(d.tags) && d.tags.length)
+      ? '<div class="dna-tags" style="margin:6px 0 0">' + d.tags.map(function (t) { return '<span class="dna-tag is-' + esc(t.tone || 'ink') + '" title="' + esc(t.desc || '') + '">' + esc(t.label) + '</span>'; }).join('') + '</div>'
+      : '';
+
+    var pnlSub = num(S.pnl) > 0.004 ? '盲盒净赚 · 欧皇' : (num(S.pnl) < -0.004 ? '盲盒净亏 · 非酋' : '直刷持平');
+    var headCard = '<section class="card cd-head">' +
+      '<div class="cd-who">' +
+        avatarHTML(d.avatar, d.nick, 'av-64') +
+        '<div class="cd-id">' +
+          '<h1 class="cd-nick">' + esc(d.nick || d.uid) + '</h1>' +
+          '<div class="cd-sub">UID ' + esc(d.uid) + ' · ' + esc(d.range ? d.range.label : '') + ' · 投喂 ' + fmtInt(S.room_count) + ' 位主播' + (S.roi_pct != null ? (' · 综合爆率 ' + num(S.roi_pct).toFixed(1) + '%') : '') + '</div>' +
+          tagsHTML +
+        '</div>' +
+      '</div>' +
+      '<div class="cd-kpis">' +
+        '<div class="cd-kpi"><span class="cs-m-k">总投入</span><div class="cd-kpi-v">¥' + money(S.spend) + '</div><div class="cd-kpi-s">含盲盒门票 ¥' + money(S.ticket_spend) + '</div></div>' +
+        '<div class="cd-kpi"><span class="cs-m-k">总开出</span><div class="cd-kpi-v" style="color:var(--accent-text)">¥' + money(S.output) + '</div><div class="cd-kpi-s">含盲盒开出 ¥' + money(S.prize_output) + '</div></div>' +
+        '<div class="cd-kpi"><span class="cs-m-k">欧非差额</span><div class="cd-kpi-v">' + fmtPnlHTML(S.pnl) + '</div><div class="cd-kpi-s">' + pnlSub + '</div></div>' +
+      '</div>' +
+    '</section>';
+
+    var tab = D.tab || 'rooms';
+    var tabsBar = '<div class="cd-bar">' +
+      '<div class="rk-modes" role="tablist" aria-label="欧非账本视图">' +
+        [['rooms', '各房账单 (' + ((d.rooms || []).length) + ')'], ['roi', '盲盒爆率 (' + ((d.ticket_roi || []).length) + ')'], ['timeline', '足迹与成分']].map(function (t) {
+          return '<button type="button" class="rk-mode' + (tab === t[0] ? ' is-on' : '') + '" data-action="cd-tab" data-tab="' + t[0] + '">' + t[1] + '</button>';
+        }).join('') +
+      '</div>' +
+      '<button type="button" class="btn btn-ghost btn-sm" data-action="view-user" data-uid="' + esc(d.uid) + '" data-nick="' + esc(d.nick || '') + '" data-avatar="' + esc(safeAvatar(d.avatar)) + '" data-room="">查看 TA 的弹幕记录</button>' +
+    '</div>';
+
+    var panelBody = '';
+    if (tab === 'rooms') {
+      var rooms = Array.isArray(d.rooms) ? d.rooms : [];
+      if (!rooms.length) {
+        panelBody = '<div class="empty"><span class="empty-ic">' + IC.gift + '</span><div class="empty-t">该时间范围内暂无付费送礼记录</div><div class="empty-s">可切换顶部「近7天」或「近30天」查看更多账单</div></div>';
+      } else {
+        panelBody = '<div class="cd-acc-list">' + rooms.map(function (rm) {
+          var isOpen = !!D.openRooms[rm.room_id];
+          var mode = D.roomMode[rm.room_id] === 'output' ? 'output' : 'spend';
+          var inner = '';
+          if (isOpen) {
+            var rows = mode === 'output' ? (rm.output_items || []) : (rm.spend_items || []);
+            var tbl = rows.length
+              ? '<div class="table-scroll"><table class="tbl"><thead><tr><th>礼物</th><th class="ta-r">数量</th><th class="ta-r">金额（元）</th></tr></thead><tbody>' +
+                  rows.map(function (it) {
+                    return '<tr><td>' + esc(it.item_name) + kindBadgeHTML(it.kind, '') + '</td><td class="ta-r mono">×' + fmtInt(it.count) + '</td><td class="ta-r mono"><b>¥' + money(it.amount) + '</b></td></tr>';
+                  }).join('') + '</tbody></table></div>'
+              : '<div class="um-empty">' + (mode === 'output' ? '该主播下暂无开出记录（可能门票未即时开奖）' : '该主播下暂无投入记录') + '</div>';
+            inner = '<div class="cd-acc-body">' +
+              '<div class="cd-acc-tools">' +
+                '<div class="rk-modes">' +
+                  '<button type="button" class="rk-mode' + (mode === 'spend' ? ' is-on' : '') + '" data-action="cd-room-mode" data-room="' + esc(rm.room_id) + '" data-mode="spend">投入明细 (' + (rm.spend_items || []).length + ')</button>' +
+                  '<button type="button" class="rk-mode' + (mode === 'output' ? ' is-on' : '') + '" data-action="cd-room-mode" data-room="' + esc(rm.room_id) + '" data-mode="output">开出明细 (' + (rm.output_items || []).length + ')</button>' +
+                '</div>' +
+                '<a class="hl-link" href="#/room/' + encodeURIComponent(rm.room_id) + '">前往 ' + esc(rm.nick) + ' 房间看板<svg class="ni-ico ni-ico-r" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8h9"/><path d="M8.5 4l4 4-4 4"/></svg></a>' +
+              '</div>' + tbl +
+            '</div>';
+          }
+          return '<div class="cd-acc' + (isOpen ? ' is-open' : '') + '">' +
+            '<button type="button" class="cd-acc-btn" data-action="cd-toggle-room" data-room="' + esc(rm.room_id) + '" aria-expanded="' + isOpen + '">' +
+              '<span class="cd-acc-who">' + avatarHTML(rm.avatar_proxy, rm.nick, 'av-36') + '<span class="cd-acc-nick">' + esc(rm.nick) + '</span>' + roleBadgeHTML(rm) + '</span>' +
+              '<span class="cd-acc-num">¥' + money(rm.spend) + '<small>总投入</small></span>' +
+              '<span class="cd-acc-num cd-acc-col-hide">¥' + money(rm.output) + '<small>总开出</small></span>' +
+              '<span class="cd-acc-num cd-acc-col-hide">' + fmtPnlHTML(rm.pnl) + '<small>欧非差额</small></span>' +
+              '<span class="cd-acc-chev" aria-hidden="true">' + IC.chevDown + '</span>' +
+            '</button>' + inner +
+          '</div>';
+        }).join('') + '</div>';
+      }
+    } else if (tab === 'roi') {
+      var rois = Array.isArray(d.ticket_roi) ? d.ticket_roi : [];
+      var note = '<div class="cd-roi-note">口径说明：统计直播间即时广播的盲盒门票投入与同用户 ±5 秒内（或专属奖品池）开出的奖品价值。爆率回报 ＝ 总开出 ÷ 总投入 × 100%，欧非差额 ＝ 总开出 − 总投入。若开奖道具进入个人背包未即时送出，则不计入开出。</div>';
+      if (!rois.length) {
+        panelBody = note + '<div class="empty"><span class="empty-ic">' + IC.inbox + '</span><div class="empty-t">暂无盲盒抽奖记录</div><div class="empty-s">TA 在此周期内仅赠送了直刷礼物，未参与灵蛋、守护磁铁、情书、小紫本等活动抽奖</div></div>';
+      } else {
+        panelBody = note + '<div class="table-scroll"><table class="tbl">' +
+          '<thead><tr><th>活动玩法</th><th class="ta-r">总投入</th><th class="ta-r">总开出</th><th class="ta-r">爆率回报</th><th class="ta-r">欧非差额</th></tr></thead><tbody>' +
+          rois.map(function (a) {
+            var pChips = (a.top_prizes || []).map(function (p) { return '<span class="uf-rm">' + esc(p.item_name) + ' ×' + fmtInt(p.count) + '</span>'; }).join('');
+            var roiTxt = a.roi_pct != null ? (num(a.roi_pct).toFixed(2) + '%') : '—';
+            var roiCls = a.roi_pct != null ? (a.roi_pct >= 100 ? 'pnl-pos' : 'pnl-neg') : 'pnl-zero';
+            return '<tr>' +
+              '<td><b>' + esc(a.name) + '</b>' + (a.ticket_count ? (' <span class="mono" style="font-size:11px;color:var(--muted)">×' + fmtInt(a.ticket_count) + '</span>') : '') + (pChips ? '<div class="uf-rooms">' + pChips + '</div>' : '') + '</td>' +
+              '<td class="ta-r mono">¥' + money(a.spend) + '</td>' +
+              '<td class="ta-r mono">¥' + money(a.output) + '</td>' +
+              '<td class="ta-r mono"><b class="' + roiCls + '">' + esc(roiTxt) + '</b></td>' +
+              '<td class="ta-r mono"><b>' + fmtPnlHTML(a.pnl) + '</b></td>' +
+            '</tr>';
+          }).join('') + '</tbody></table></div>';
+      }
+    } else {
+      var daily = Array.isArray(d.daily) ? d.daily : [];
+      var recent = Array.isArray(d.recent) ? d.recent : [];
+      var maxV = 1;
+      daily.forEach(function (x) { maxV = Math.max(maxV, num(x.spend), num(x.output)); });
+      var dailyHTML = daily.length
+        ? '<div class="cd-bar" style="background:#fff"><span class="att-title">逐日投入 vs 开出趋势</span><div class="legend"><span class="lg"><i class="sw" style="background:#09090B"></i>投入</span><span class="lg"><i class="sw sw-rev"></i>开出</span></div></div>' +
+          '<div class="cd-daily">' + daily.map(function (x) {
+            var hs = num(x.spend) > 0 ? Math.max(6, Math.round((num(x.spend) / maxV) * 100)) : 2;
+            var ho = num(x.output) > 0 ? Math.max(6, Math.round((num(x.output) / maxV) * 100)) : 2;
+            return '<div class="cd-day-col" title="' + esc(x.day + ' · 投入 ¥' + money(x.spend) + ' · 开出 ¥' + money(x.output)) + '">' +
+              '<div class="cd-day-bars"><span class="cd-day-b is-sp" style="height:' + hs + '%"></span><span class="cd-day-b is-out" style="height:' + ho + '%"></span></div>' +
+              '<span class="cd-day-lab">' + esc(x.day.slice(5)) + '</span>' +
+            '</div>';
+          }).join('') + '</div>'
+        : '';
+      var recHTML = recent.length
+        ? '<div class="table-scroll"><table class="tbl"><thead><tr><th>时间</th><th>主播</th><th>礼物与归因</th><th class="ta-r">金额</th></tr></thead><tbody>' +
+            recent.map(function (r) {
+              return '<tr><td class="mono" style="font-size:11px;color:var(--muted);white-space:nowrap">' + esc(fmtMDHM(r.ts)) + '</td>' +
+                '<td><a class="mtx-nick" href="#/room/' + encodeURIComponent(r.room_id) + '">' + esc(r.room_nick) + '</a></td>' +
+                '<td>' + esc(r.item_name) + ' <span class="mono" style="color:var(--muted)">×' + fmtInt(r.count) + '</span>' + kindBadgeHTML(r.kind, r.activity_name) + '</td>' +
+                '<td class="ta-r mono"><b>¥' + money(r.amount) + '</b></td></tr>';
+            }).join('') + '</tbody></table></div>'
+        : '<div class="empty"><div class="empty-t">暂无送礼流水</div></div>';
+      panelBody = (d.room_breakdown && d.room_breakdown.length ? '<div style="padding:14px 16px 0">' + userDnaCardHTML(d) + '</div>' : '') + dailyHTML + recHTML;
+    }
+
+    content.innerHTML = headCard + '<section class="card cd-panel">' + tabsBar + panelBody + '</section>';
+  }
+
+  /* ============================================================
+     user detail modal
+     ============================================================ */
+  var DNA_COLORS = ['#09090B', '#FF6A1A', '#12B76A', '#3B82F6', '#A855F7', '#D97706', '#0EA5E9', '#71717A'];
+  function userDnaCardHTML(d) {
+    var br = Array.isArray(d.room_breakdown) ? d.room_breakdown : [];
+    var tags = Array.isArray(d.tags) ? d.tags : [];
+    var uni = d.universe_stats || {};
+    if (!br.length && !tags.length) return '';
+    var tagHtml = tags.length
+      ? '<div class="dna-tags">' + tags.map(function (t) {
+          return '<span class="dna-tag is-' + esc(t.tone || 'ink') + '" title="' + esc(t.desc || '') + '">' + esc(t.label) + '</span>';
+        }).join('') + '</div>'
+      : '';
+    var segs = '';
+    var leg = '';
+    br.slice(0, 8).forEach(function (r, idx) {
+      var col = DNA_COLORS[idx % DNA_COLORS.length];
+      var pct = num(r.share_pct);
+      segs += '<span class="dna-seg" style="width:' + Math.max(3, pct).toFixed(1) + '%;background:' + col + '" title="' + esc(r.nick) + ' ' + pct.toFixed(1) + '%"></span>';
+      var metricTxt = num(r.chats) > 0 ? (pct.toFixed(0) + '% · ' + fmtInt(r.chats) + '条') : ('¥' + money(r.amount));
+      leg += '<button type="button" class="dna-item" data-action="modal-scope" data-room="' + esc(r.room_id) + '" title="点击仅看 TA 在 ' + esc(r.nick) + ' 的记录"><i class="dna-dot" style="background:' + col + '"></i><span>' + esc(r.nick) + '</span><span class="dna-pct">' + esc(metricTxt) + '</span></button>';
+    });
+    return '<section class="um-dna" aria-label="牛牛宇宙成分卡">' +
+      '<div class="dna-head"><span class="dna-title">牛牛宇宙成分卡</span><span class="dna-sub">活跃 ' + fmtInt(uni.active_rooms || br.length) + ' / 10 个直播间</span></div>' +
+      tagHtml +
+      (segs ? '<div class="dna-bar" aria-hidden="true">' + segs + '</div>' : '') +
+      (leg ? '<div class="dna-legend">' + leg + '</div>' : '') +
+    '</section>';
+  }
+  function updateScrollLock() {
+    var locked = state.palette.open || state.modal.open || state.chatModal.open || state.replayModal.open;
+    document.documentElement.classList.toggle('lock', locked);
+  }
+  function focusSelectorFor(el) {
+    if (!el || !el.dataset) return null;
+    if (el.dataset.uid) return '[data-action="view-user"][data-uid="' + String(el.dataset.uid).replace(/"/g, '\\"') + '"]';
+    if (el.dataset.action) return '[data-action="' + el.dataset.action + '"]';
+    if (el.classList && el.classList.contains('tab')) return '.tab[data-tab="' + el.dataset.tab + '"]';
+    if (el.id) return '#' + el.id;
+    return null;
+  }
+  function modalRangeQuery(m) {
+    var r = m.range || 'today';
+    var q = 'range=' + encodeURIComponent(r);
+    if (r === 'custom' && m.from && m.to) q += '&from=' + encodeURIComponent(m.from) + '&to=' + encodeURIComponent(m.to);
+    return q;
+  }
+  function openUserModal(uid, preview, scopeRoom, rangeOverride) {
+    if (!uid) return;
+    if (state.chatModal.open) { state.chatModal.open = false; state.chatModal.seq++; }
+    if (state.replayModal.open) { state.replayModal.open = false; state.replayModal.seq++; }
+    var m = state.modal;
+    m.seq++;
+    m.open = true; m.uid = String(uid); m.preview = preview || {};
+    m.originRoom = scopeRoom || (state.route.name === 'room' ? state.route.id : null);
+    m.scopeRoom = scopeRoom || null;
+    m.range = rangeOverride || state.range || 'today';
+    m.from = state.from || ''; m.to = state.to || '';
+    m.chatQ = '';
+    m.loading = true; m.loadingMoreChats = false; m.loadingMoreGifts = false; m.error = null; m.data = null;
+    m.prevFocus = document.activeElement;
+    m.prevFocusSel = focusSelectorFor(m.prevFocus);
+    updateScrollLock();
+    renderModal(true);
+    loadUserModal(m.seq, null);
+  }
+  function closeUserModal(silent) {
+    var m = state.modal;
+    if (modalFilterTimer) { clearTimeout(modalFilterTimer); modalFilterTimer = null; }
+    if (!m.open) { if (!state.chatModal.open) modalRoot.innerHTML = ''; return; }
+    m.open = false; m.seq++;
+    var pf = m.prevFocus, sel = m.prevFocusSel;
+    m.prevFocus = null; m.prevFocusSel = null;
+    modalRoot.innerHTML = '';
+    updateScrollLock();
+    if (!silent) {
+      if ((!pf || !document.contains(pf)) && sel) { try { pf = document.querySelector(sel); } catch (e) {} }
+      if (pf && pf.focus && document.contains(pf)) { try { pf.focus({ preventScroll: true }); } catch (e) {} }
+    }
+  }
+  function loadUserModal(seq, appendKind) {
+    var m = state.modal;
+    var url = 'api/user/' + encodeURIComponent(m.uid) + '?' + modalRangeQuery(m) +
+      (m.scopeRoom ? '&room=' + encodeURIComponent(m.scopeRoom) : '') +
+      (m.chatQ.trim() ? '&q=' + encodeURIComponent(m.chatQ.trim()) : '') +
+      '&chat_limit=50&gift_limit=30';
+    if (appendKind === 'chats' && m.data && m.data.next_chat_before) {
+      url += '&chat_before_id=' + encodeURIComponent(m.data.next_chat_before);
+    } else if (appendKind === 'gifts' && m.data && m.data.next_gift_before) {
+      url += '&gift_before_id=' + encodeURIComponent(m.data.next_gift_before);
+    }
+    fetch(url, { cache: 'no-store', headers: { Accept: 'application/json' } })
+      .then(function (res) {
+        if (res.status === 404) return { __status: 404 };
+        if (!res.ok) { var e = new Error('HTTP ' + res.status); e.status = res.status; throw e; }
+        return res.json();
+      })
+      .then(function (data) {
+        if (seq !== m.seq || !m.open) return;
+        m.loading = false; m.loadingMoreChats = false; m.loadingMoreGifts = false;
+        if (data && data.__status === 404) {
+          if (!appendKind) { m.error = 'notfound'; m.data = null; }
+        } else if (appendKind === 'chats' && m.data) {
+          m.data.chats = (m.data.chats || []).concat(data.chats || []);
+          m.data.has_more_chats = !!data.has_more_chats;
+          m.data.next_chat_before = data.next_chat_before || null;
+        } else if (appendKind === 'gifts' && m.data) {
+          m.data.gifts = (m.data.gifts || []).concat(data.gifts || []);
+          m.data.has_more_gifts = !!data.has_more_gifts;
+          m.data.next_gift_before = data.next_gift_before || null;
+        } else {
+          m.error = null; m.data = data;
+        }
+        renderModal(false);
+      })
+      .catch(function (err) {
+        if (seq !== m.seq || !m.open) return;
+        m.loading = false; m.loadingMoreChats = false; m.loadingMoreGifts = false;
+        if (!appendKind) m.error = (err && err.message) ? ('网络错误（' + err.message + '）') : '网络错误，请稍后重试';
+        renderModal(false);
+      });
+  }
+  function retryModal() {
+    var m = state.modal;
+    if (!m.open) return;
+    m.seq++;
+    m.loading = true; m.loadingMoreChats = false; m.loadingMoreGifts = false; m.error = null;
+    renderModal(false);
+    loadUserModal(m.seq, null);
+  }
+  function setModalScope(roomId) {
+    var m = state.modal;
+    if (!m.open) return;
+    var next = roomId || null;
+    if (m.scopeRoom === next) return;
+    m.scopeRoom = next;
+    retryModal();
+  }
+  function setModalRange(rng) {
+    var m = state.modal;
+    if (!m.open || !rng || m.range === rng) return;
+    m.range = rng;
+    retryModal();
+  }
+  function loadMoreModal(kind) {
+    var m = state.modal;
+    if (!m.open || !m.data) return;
+    if (kind === 'chats') {
+      if (m.loadingMoreChats || !m.data.has_more_chats) return;
+      m.loadingMoreChats = true;
+    } else {
+      if (m.loadingMoreGifts || !m.data.has_more_gifts) return;
+      m.loadingMoreGifts = true;
+    }
+    var seq = ++m.seq;
+    renderModal(false);
+    loadUserModal(seq, kind);
+  }
+  function renderModal(focusClose) {
+    var m = state.modal;
+    if (!m.open) { if (!state.chatModal.open) modalRoot.innerHTML = ''; return; }
+    var prevScroll = 0;
+    var oldBody = modalRoot.querySelector('.um-body');
+    if (oldBody) prevScroll = oldBody.scrollTop;
+    var oldInp = document.getElementById('umChatQ');
+    var keepFilterFocus = oldInp && document.activeElement === oldInp;
+    var fs0 = keepFilterFocus ? oldInp.selectionStart : null, fs1 = keepFilterFocus ? oldInp.selectionEnd : null;
+
+    var d = m.data;
+    var nick = (d && d.nick) || m.preview.nick || '用户';
+    var avatar = (d && d.avatar) || m.preview.avatar || '';
+    var label = (d && d.range && d.range.label) || (m.range === 'all' ? ('有效历史（近' + (state.retentionDays || 60) + '天）') : (MODAL_RANGES.find(function (x) { return x[0] === m.range; }) || ['', state.range])[1]);
+    var scopeTxt = m.scopeRoom ? ('房间 ' + m.scopeRoom) : '全部主播';
+    var sub = 'UID ' + m.uid + ' · ' + label + ' · ' + scopeTxt + (m.range === 'all' ? (' · ' + historyWindowHint()) : '');
+
+    var scopePills = '<button type="button" class="um-pill' + (!m.scopeRoom ? ' is-on' : '') + '" data-action="modal-scope" data-room="">全部主播</button>';
+    var roomChoices = [];
+    if (m.originRoom) roomChoices.push({ room_id: m.originRoom, nick: '当前主播' });
+    if (d && Array.isArray(d.rooms)) {
+      d.rooms.forEach(function (rm) {
+        if (!roomChoices.some(function (x) { return x.room_id === rm.room_id; })) roomChoices.push(rm);
+        else {
+          var hit = roomChoices.find(function (x) { return x.room_id === rm.room_id; });
+          if (hit && rm.nick) hit.nick = rm.nick;
+        }
+      });
+    }
+    roomChoices.slice(0, 6).forEach(function (rm) {
+      scopePills += '<button type="button" class="um-pill' + (m.scopeRoom === rm.room_id ? ' is-on' : '') + '" data-action="modal-scope" data-room="' + esc(rm.room_id) + '">' + esc(rm.nick || rm.room_id) + '</button>';
+    });
+    var rangePills = MODAL_RANGES.map(function (r) {
+      return '<button type="button" class="um-pill' + (m.range === r[0] ? ' is-on' : '') + '" data-action="modal-range" data-range="' + r[0] + '">' + r[1] + '</button>';
+    }).join('');
+    var toolbar = '<div class="um-toolbar">' +
+      '<div class="um-pills" role="group" aria-label="主播范围">' + scopePills + '</div>' +
+      '<div class="um-pills" role="group" aria-label="时间范围">' + rangePills + '</div>' +
+    '</div>';
+
+    var body = '';
+    if (m.loading && !d) {
+      body = '<div class="um-body" aria-busy="true">' +
+        '<div class="um-stats" aria-hidden="true">' +
+          '<div class="um-stat"><span class="sk sk-line" style="width:52%"></span><span class="sk" style="height:16px;width:64%;margin-top:2px"></span></div>' +
+          '<div class="um-stat"><span class="sk sk-line" style="width:52%"></span><span class="sk" style="height:16px;width:48%;margin-top:2px"></span></div>' +
+          '<div class="um-stat"><span class="sk sk-line" style="width:52%"></span><span class="sk" style="height:16px;width:48%;margin-top:2px"></span></div>' +
+        '</div>' +
+        '<div class="um-skel-rows" aria-hidden="true"><span class="sk"></span><span class="sk"></span><span class="sk"></span><span class="sk"></span></div>' +
+        '<span class="sr-only" role="status">加载中…</span>' +
+      '</div>';
+    } else if (m.error === 'notfound') {
+      body = '<div class="um-body"><div class="um-state"><span class="empty-ic">' + IC.inbox + '</span><div class="um-state-t">暂无记录</div><div class="um-state-s">该用户在此时间范围内没有送礼或弹幕记录，可点上方「全部」扩大范围</div></div></div>';
+    } else if (m.error) {
+      body = '<div class="um-body"><div class="um-state"><span class="empty-ic">' + IC.alert + '</span><div class="um-state-t">加载失败</div><div class="um-state-s">' + esc(m.error) + '</div><button type="button" class="btn btn-ink btn-sm" data-action="modal-retry">重试</button></div></div>';
+    } else if (d) {
+      var st = d.stats || {};
+      var gifts = Array.isArray(d.gifts) ? d.gifts : [];
+      var chats = Array.isArray(d.chats) ? d.chats : [];
+      var hasSpendDiff = st.spend != null && Math.abs(num(st.spend) - num(st.amount)) >= 0.01;
+      var spendSubHTML = hasSpendDiff
+        ? '<span class="um-sub-val" title="含活动盲盒门票的实付总额；上方为主播实收产出（与主流数据站一致，不重复计算门票）">实付 ¥' + money(st.spend) + '</span>'
+        : '';
+      var statsHTML =
+        '<div class="um-stats">' +
+          '<div class="um-stat"><span class="um-k">' + (hasSpendDiff ? '送礼产出' : '送礼金额') + '</span><span class="um-v"><span class="cur">¥</span>' + money(st.amount) + '</span>' + spendSubHTML + '</div>' +
+          '<div class="um-stat"><span class="um-k">送礼次数</span><span class="um-v">' + fmtInt(st.gift_count) + '<i>次</i></span></div>' +
+          '<div class="um-stat"><span class="um-k">弹幕条数</span><span class="um-v">' + fmtInt(st.chat_count) + '<i>条</i></span></div>' +
+        '</div>';
+      var giftRows = '';
+      if (gifts.length) {
+        giftRows = '<ul class="um-list">' + gifts.map(function (gft) {
+          var isTicket = gft.kind === 'ticket';
+          var kindTag = isTicket
+            ? '<span class="kind-tag kind-ticket" title="活动盲盒门票：计入实付投入，不计入主播实收产出">门票</span>'
+            : (gft.kind === 'prize' ? '<span class="kind-tag kind-prize" title="盲盒开奖产出：计入主播实收产出">开奖</span>' : '');
+          var amt = num(gft.amount) > 0
+            ? (isTicket
+                ? '<span class="um-amt is-ticket" title="盲盒门票投入，不重复计入上方送礼产出">¥' + money(gft.amount) + '<em>不计流水</em></span>'
+                : '<span class="um-amt">¥' + money(gft.amount) + '</span>')
+            : '<span class="um-amt is-free">免费</span>';
+          var roomTag = (!m.scopeRoom && gft.room_nick) ? '<span class="um-room">' + esc(gft.room_nick) + '</span>' : '';
+          return '<li><span class="um-time">' + esc(fmtMDHM(gft.ts)) + '</span><span class="um-detail">' + esc(gft.item_name || '礼物') + '<i>×' + fmtInt(gft.count) + '</i>' + kindTag + roomTag + '</span>' + amt + '</li>';
+        }).join('') + '</ul>' +
+        (d.has_more_gifts ? '<div class="um-more"><button type="button" class="btn btn-sm" data-action="modal-more-gifts"' + (m.loadingMoreGifts ? ' disabled' : '') + '>' + (m.loadingMoreGifts ? '加载中…' : '加载更多送礼') + '</button></div>' : '');
+      } else {
+        giftRows = '<div class="um-empty">暂无送礼记录</div>';
+      }
+      var chatRows = '';
+      if (chats.length) {
+        chatRows = '<ul class="um-list">' + chats.map(function (c) {
+          var roomTag = (!m.scopeRoom && c.room_nick) ? '<span class="um-room">' + esc(c.room_nick) + '</span>' : '';
+          return '<li><span class="um-time">' + esc(fmtMDHM(c.ts)) + '</span><span class="um-detail">' + highlightHTML(c.content || '', m.chatQ) + roomTag + '</span></li>';
+        }).join('') + '</ul>' +
+        (d.has_more_chats ? '<div class="um-more"><button type="button" class="btn btn-sm" data-action="modal-more-chats"' + (m.loadingMoreChats ? ' disabled' : '') + '>' + (m.loadingMoreChats ? '加载中…' : '加载更多弹幕') + '</button></div>' : '');
+      } else {
+        chatRows = '<div class="um-empty">' + (m.chatQ.trim() ? '没有匹配该关键词的弹幕' : '暂无弹幕记录') + '</div>';
+      }
+      var chatCountTxt = m.chatQ.trim() ? (chats.length + ' 条匹配') : (chats.length + ' / ' + fmtInt(st.chat_count));
+      body = '<div class="um-body">' + statsHTML + userDnaCardHTML(d) +
+        '<section class="um-sec"><div class="um-sec-head"><h3>送礼记录</h3><span class="um-count mono">' + gifts.length + ' / ' + fmtInt(st.gift_count) + '</span></div>' + giftRows + '</section>' +
+        '<section class="um-sec"><div class="um-sec-head"><h3>弹幕记录</h3><div class="um-chat-tools"><input id="umChatQ" class="um-filter-inp" type="text" placeholder="筛 TA 的弹幕…" value="' + esc(m.chatQ) + '" autocomplete="off" spellcheck="false"><span class="um-count mono">' + esc(chatCountTxt) + '</span></div></div>' + chatRows + '</section>' +
+      '</div>';
+    }
+    modalRoot.innerHTML = '<div class="overlay" data-overlay="modal"><div class="um" role="dialog" aria-modal="true" aria-labelledby="umTitle">' +
+      '<div class="um-head">' +
+        avatarHTML(avatar, nick, 'av-44') +
+        '<div class="um-id"><h2 class="um-nick" id="umTitle">' + esc(nick || '用户') + '</h2><div class="um-sub">' + esc(sub) + '</div></div>' +
+        '<div class="um-actions">' +
+          '<a class="btn btn-ghost btn-xs" href="#/gifter/' + encodeURIComponent(m.uid) + '" title="查看完整总投入、总开出与盲盒爆率账本">欧非账本</a>' +
+          '<button type="button" class="icon-btn" data-action="modal-retry" title="刷新该用户数据" aria-label="刷新">' + IC.refresh + '</button>' +
+          '<button type="button" class="icon-btn um-close" data-action="close-modal" aria-label="关闭">' + IC.x + '</button>' +
+        '</div>' +
+      '</div>' + toolbar + body + '</div></div>';
+    var nb = modalRoot.querySelector('.um-body');
+    if (nb && prevScroll > 0) nb.scrollTop = prevScroll;
+    if (keepFilterFocus) {
+      var ni = document.getElementById('umChatQ');
+      if (ni) { ni.focus({ preventScroll: true }); try { ni.setSelectionRange(fs0, fs1); } catch (e) {} }
+    } else if (focusClose) {
+      var c = modalRoot.querySelector('.um-close');
+      if (c) { try { c.focus({ preventScroll: true }); } catch (e) {} }
+    }
+  }
+
+  /* ============================================================
+     global chat search modal (FTS5)
+     ============================================================ */
+  function openChatModal(initialQ) {
+    if (state.modal.open) closeUserModal(true);
+    var C = state.chatModal;
+    C.seq++;
+    C.open = true; C.q = String(initialQ || ''); C.range = state.range || 'today';
+    C.items = []; C.loading = false; C.loadingMore = false; C.error = ''; C.hasMore = false; C.nextBeforeId = null; C.engine = '';
+    C.prevFocus = document.activeElement;
+    updateScrollLock();
+    renderChatModal(true);
+    if (C.q.trim()) runChatModalSearch(false);
+  }
+  function closeChatModal(silent) {
+    var C = state.chatModal;
+    if (chatModalTimer) { clearTimeout(chatModalTimer); chatModalTimer = null; }
+    if (!C.open) return;
+    C.open = false; C.seq++;
+    var pf = C.prevFocus; C.prevFocus = null;
+    modalRoot.innerHTML = '';
+    updateScrollLock();
+    if (!silent && pf && pf.focus && document.contains(pf)) { try { pf.focus({ preventScroll: true }); } catch (e) {} }
+  }
+  function runChatModalSearch(append) {
+    var C = state.chatModal;
+    var q = C.q.trim();
+    if (!q) {
+      C.loading = false; C.loadingMore = false; C.error = ''; C.items = []; C.hasMore = false; C.nextBeforeId = null;
+      renderChatModal(false);
+      return;
+    }
+    var seq = ++C.seq;
+    if (append) C.loadingMore = true;
+    else { C.loading = true; C.error = ''; C.hasMore = false; C.nextBeforeId = null; }
+    renderChatModal(false);
+    var url = 'api/chats/search?q=' + encodeURIComponent(q) + '&range=' + encodeURIComponent(C.range) + '&limit=50' + (append && C.nextBeforeId ? '&before_id=' + encodeURIComponent(C.nextBeforeId) : '');
+    fetch(url, { cache: 'no-store', headers: { Accept: 'application/json' } })
+      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function (res) {
+        if (seq !== C.seq || !C.open) return;
+        C.loading = false; C.loadingMore = false; C.error = '';
+        var list = (res && Array.isArray(res.items)) ? res.items : [];
+        C.items = append ? C.items.concat(list) : list;
+        C.hasMore = !!(res && res.has_more);
+        C.nextBeforeId = (res && res.next_before_id) || null;
+        C.engine = (res && res.engine) || '';
+        renderChatModal(false);
+      })
+      .catch(function (err) {
+        if (seq !== C.seq || !C.open) return;
+        C.loading = false; C.loadingMore = false;
+        C.error = (err && err.message) ? err.message : '网络错误';
+        renderChatModal(false);
+      });
+  }
+  function renderChatModal(focusInput) {
+    var C = state.chatModal;
+    if (!C.open) return;
+    var oldInp = document.getElementById('cmSearchQ');
+    var hadFocus = oldInp && document.activeElement === oldInp;
+    var s0 = hadFocus ? oldInp.selectionStart : null, s1 = hadFocus ? oldInp.selectionEnd : null;
+    var prevScroll = 0;
+    var oldBody = modalRoot.querySelector('.um-body');
+    if (oldBody) prevScroll = oldBody.scrollTop;
+
+    var rangePills = MODAL_RANGES.map(function (r) {
+      return '<button type="button" class="um-pill' + (C.range === r[0] ? ' is-on' : '') + '" data-action="cm-range" data-range="' + r[0] + '">' + r[1] + '</button>';
+    }).join('');
+    var body = '';
+    if (!C.q.trim()) {
+      body = '<div class="um-body"><div class="um-empty" style="padding:34px 12px">输入关键词搜索全公会 10 个直播间的历史弹幕</div></div>';
+    } else if (C.loading && !C.items.length) {
+      body = '<div class="um-body"><div class="pal-note" style="padding:28px 12px"><i class="spin" aria-hidden="true"></i>正在检索全站弹幕…</div></div>';
+    } else if (C.error) {
+      body = '<div class="um-body"><div class="um-empty">检索失败：' + esc(C.error) + '</div></div>';
+    } else if (!C.items.length) {
+      body = '<div class="um-body"><div class="um-empty" style="padding:28px 12px">当前时间范围未找到包含「' + esc(C.q.trim()) + '」的弹幕，可切换「近30天」或「全部」</div></div>';
+    } else {
+      var engTxt = C.engine === 'fts5' ? 'FTS5 索引' : '快速扫描';
+      var list = '<ul class="um-list">' + C.items.map(function (c) {
+        var rTag = c.room_nick ? '<span class="um-room">' + esc(c.room_nick) + '</span>' : '';
+        var uBtn = c.uid
+          ? '<button type="button" class="link-btn" style="font-size:12px;margin-right:6px" data-action="view-user" data-uid="' + esc(c.uid) + '" data-nick="' + esc(c.nick) + '" data-avatar="' + esc(safeAvatar(c.avatar)) + '" data-room="" data-range="' + esc(C.range) + '">' + esc(c.nick || '匿名') + '</button>'
+          : '<span style="color:var(--muted);margin-right:6px">' + esc(c.nick || '匿名') + '</span>';
+        return '<li><span class="um-time">' + esc(fmtMDHM(c.ts)) + '</span><span class="um-detail">' + uBtn + highlightHTML(c.content || '', C.q.trim()) + rTag + '</span></li>';
+      }).join('') + '</ul>';
+      body = '<div class="um-body">' +
+        '<div class="rs-meta"><span>已显示 <b class="mono">' + C.items.length + '</b> 条弹幕</span><span class="rs-badge">' + engTxt + '</span></div>' +
+        list +
+        (C.hasMore ? '<div class="um-more"><button type="button" class="btn btn-sm" data-action="cm-more"' + (C.loadingMore ? ' disabled' : '') + '>' + (C.loadingMore ? '加载中…' : '加载更多弹幕') + '</button></div>' : '') +
+      '</div>';
+    }
+
+    modalRoot.innerHTML = '<div class="overlay" data-overlay="chat-modal"><div class="um" role="dialog" aria-modal="true" aria-labelledby="cmTitle">' +
+      '<div class="um-head">' +
+        '<div class="um-id"><h2 class="um-nick" id="cmTitle">全站弹幕检索</h2><div class="um-sub">' + esc(historyWindowHint()) + ' · 点用户名可看 TA 的全部记录</div></div>' +
+        '<button type="button" class="icon-btn um-close" data-action="close-chat-modal" aria-label="关闭">' + IC.x + '</button>' +
+      '</div>' +
+      '<div class="um-toolbar">' +
+        '<div class="rs-inp-box" style="flex:1 1 200px">' + IC.search +
+          '<input id="cmSearchQ" class="rs-inp" type="text" placeholder="输入弹幕关键词…" value="' + esc(C.q) + '" autocomplete="off" spellcheck="false">' +
+        '</div>' +
+        '<div class="um-pills" role="group" aria-label="时间范围">' + rangePills + '</div>' +
+      '</div>' + body + '</div></div>';
+    var nb = modalRoot.querySelector('.um-body');
+    if (nb && prevScroll > 0) nb.scrollTop = prevScroll;
+    if (focusInput || hadFocus) {
+      var ni = document.getElementById('cmSearchQ');
+      if (ni) {
+        ni.focus({ preventScroll: true });
+        if (hadFocus && s0 !== null) { try { ni.setSelectionRange(s0, s1); } catch (e) {} }
+      }
+    }
+  }
+  function trapModalTab(e) {
+    var root = modalRoot.querySelector('.um');
+    if (!root) return;
+    var els = $$('button:not([disabled]), a[href], input:not([disabled]), select, textarea, [tabindex]:not([tabindex="-1"])', root).filter(function (el) { return el.offsetParent !== null || el === document.activeElement; });
+    if (!els.length) { e.preventDefault(); return; }
+    var first = els[0], last = els[els.length - 1];
+    var ae = document.activeElement;
+    if (e.shiftKey) {
+      if (ae === first || !root.contains(ae)) { e.preventDefault(); last.focus(); }
+    } else {
+      if (ae === last || !root.contains(ae)) { e.preventDefault(); first.focus(); }
+    }
+  }
+
+  /* ============================================================
+     routing / mount
+     ============================================================ */
+  function mountRoute() {
+    state.mountedSig = routeSig();
+    state.hasReal = false;
+    state.tab = 'gifters';
+    state.error = null;
+    state.loading = false;
+    state.popover = false;
+    renderShell();
+    updateClock();
+    if (state.route.name === 'overview' || state.route.name === 'room') {
+      renderContent();
+      loadData({ force: true, reason: 'route' });
+      if (state.route.name === 'overview' && state.overviewTab === 'gifters') loadUniverseGifters(false);
+    } else if (state.route.name === 'highlights') {
+      ensureRoomsIndex();
+      loadHighlights(false);
+    } else if (state.route.name === 'arena') {
+      ensureRoomsIndex();
+      loadArenaPk(false);
+      loadArenaAttendance(false);
+    } else if (state.route.name === 'gifters') {
+      loadConsumers(false);
+    } else if (state.route.name === 'gifter') {
+      state.consumerDetail.openRooms = {};
+      state.consumerDetail.roomMode = {};
+      loadConsumerDetail(state.route.uid, true);
+    } else if (state.route.name === 'digest') {
+      loadDigest(state.digest.date || fmtYMD(new Date()), false);
+    }
+  }
+  function onRouteChange() {
+    var r = parseHash();
+    if (r.name === state.route.name && (r.name !== 'room' || r.id === state.route.id) && (r.name !== 'gifter' || r.uid === state.route.uid)) return;
+    state.route = r;
+    closePalette(true);
+    closeUserModal(true);
+    closeChatModal(true);
+    closeReplayModal(true);
+    state.roomSearch.q = ''; state.roomSearch.items = []; state.roomSearch.users = []; state.roomSearch.rangeOverride = '';
+    hideChartTip();
+    mountRoute();
+    window.scrollTo(0, 0);
+  }
+
+  /* ============================================================
+     global events
+     ============================================================ */
+  function onClick(e) {
+    var t = e.target;
+    if (!t || !t.closest) return;
+    var ov = t.closest('.overlay');
+    if (ov && t === ov) {
+      if (ov.dataset.overlay === 'palette') { closePalette(); return; }
+      if (ov.dataset.overlay === 'modal') { closeUserModal(); return; }
+      if (ov.dataset.overlay === 'chat-modal') { closeChatModal(); return; }
+      if (ov.dataset.overlay === 'replay-modal') { closeReplayModal(); return; }
+      return;
+    }
+    // popover outside click
+    if (state.popover && !t.closest('.fsec-time')) closePopover(false);
+    var actEl = t.closest('[data-action]');
+    if (!actEl) {
+      var bk = t.closest('.bucket');
+      if (bk && bk.closest('[data-chart]')) { showChartTip(bk); return; }
+      if (!t.closest('[data-chart]')) hideChartTip();
+      return;
+    }
+    var act = actEl.dataset.action;
+    switch (act) {
+      case 'open-palette': openPalette(); break;
+      case 'toggle-pause': togglePause(); break;
+      case 'range': setRange(actEl.dataset.range); break;
+      case 'toggle-custom': if (state.popover) closePopover(true); else openPopover(); break;
+      case 'cancel-custom': closePopover(true); break;
+      case 'apply-custom': applyCustom(); break;
+      case 'set-group': setGroup(actEl.dataset.val || 'all'); break;
+      case 'set-cat': setCategory(actEl.dataset.val || 'all'); break;
+      case 'set-status': setStatus(actEl.dataset.val || 'all'); break;
+      case 'set-ov-tab': {
+        var md0 = actEl.dataset.mode || 'rank';
+        if (state.overviewTab !== md0) {
+          state.overviewTab = md0;
+          renderContent();
+          if (md0 === 'gifters') loadUniverseGifters(false);
+        }
+        break;
+      }
+      case 'reload-gifters': loadUniverseGifters(true); break;
+      case 'hl-sort': {
+        var sv = actEl.dataset.val === 'peak' ? 'peak' : 'time';
+        if (state.highlights.sort !== sv) {
+          state.highlights.sort = sv;
+          $$('[data-action="hl-sort"]').forEach(function (b) {
+            var on = b.dataset.val === sv;
+            b.classList.toggle('is-on', on);
+            b.setAttribute('aria-pressed', on ? 'true' : 'false');
+          });
+          loadHighlights(true);
+        }
+        break;
+      }
+      case 'reload-hl': loadHighlights(true); break;
+      case 'reload-room-att': if (state.route.name === 'room') loadRoomAttendance(state.route.id, true); break;
+      case 'arena-days': {
+        var dval = Number(actEl.dataset.days) || 60;
+        if (state.arena.days !== dval) {
+          state.arena.days = dval;
+          $$('[data-action="arena-days"]').forEach(function (b) {
+            var on = Number(b.dataset.days) === dval;
+            b.classList.toggle('is-on', on);
+            b.setAttribute('aria-pressed', on ? 'true' : 'false');
+          });
+          loadArenaAttendance(true);
+        }
+        break;
+      }
+      case 'pk-preset': {
+        var pre = actEl.dataset.preset;
+        if (pre === 'boss') {
+          state.arena.a = '10188';
+          state.arena.b = '116864';
+        } else if (pre === 'top2') {
+          var rlist = (state.roomsIndex && state.roomsIndex.length >= 2) ? state.roomsIndex : [];
+          if (rlist.length >= 2) {
+            state.arena.a = String(rlist[0].room_id);
+            state.arena.b = String(rlist[1].room_id);
+          }
+        }
+        loadArenaPk(true);
+        break;
+      }
+      case 'pk-swap': {
+        var tmp = state.arena.a;
+        state.arena.a = state.arena.b;
+        state.arena.b = tmp;
+        loadArenaPk(true);
+        break;
+      }
+      case 'pk-metric': {
+        var pm = actEl.dataset.metric === 'chats' ? 'chats' : 'revenue';
+        if (state.arena.pkMetric !== pm) {
+          state.arena.pkMetric = pm;
+          renderArenaContent();
+        }
+        break;
+      }
+      case 'reload-pk': loadArenaPk(true); break;
+      case 'reload-att': loadArenaAttendance(true); break;
+      case 'digest-prev': loadDigest(shiftYmd(state.digest.date || fmtYMD(new Date()), -1), true); break;
+      case 'digest-next': {
+        var todayD = fmtYMD(new Date());
+        var nxt = shiftYmd(state.digest.date || todayD, 1);
+        if (nxt <= todayD) loadDigest(nxt, true);
+        break;
+      }
+      case 'digest-today': loadDigest(fmtYMD(new Date()), true); break;
+      case 'digest-yesterday': loadDigest(shiftYmd(fmtYMD(new Date()), -1), true); break;
+      case 'reload-digest': loadDigest(state.digest.date || fmtYMD(new Date()), true); break;
+      case 'export-digest-png': exportDigestPng(); break;
+      case 'cs-group': {
+        var cg = actEl.dataset.val || 'all';
+        if (state.consumers.group !== cg) {
+          state.consumers.group = cg;
+          state.consumers.page = 1;
+          $$('[data-action="cs-group"]').forEach(function (b) {
+            var on = b.dataset.val === cg;
+            b.classList.toggle('is-on', on);
+            b.setAttribute('aria-pressed', on ? 'true' : 'false');
+          });
+          loadConsumers(true);
+        }
+        break;
+      }
+      case 'bridge-palette-q': {
+        var bq = state.q.trim();
+        openPalette(bq);
+        break;
+      }
+      case 'bridge-oufei-q': {
+        var boq = state.q.trim();
+        state.consumers.q = boq;
+        state.consumers.page = 1;
+        state.consumers.key = '';
+        location.hash = '#/gifters';
+        break;
+      }
+      case 'bridge-chat-q': {
+        var bcq = state.q.trim();
+        openChatModal(bcq);
+        break;
+      }
+      case 'room-jump-search': {
+        setTab('search', false);
+        setTimeout(function () {
+          var panel = document.getElementById('rankPanel');
+          if (panel && panel.scrollIntoView) panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          var inp = document.getElementById('roomSearchQ');
+          if (inp) { inp.focus({ preventScroll: true }); }
+        }, 40);
+        break;
+      }
+      case 'cs-open-card': {
+        var fbR = actEl.dataset.fbRange;
+        var uid0 = actEl.dataset.uid;
+        if (fbR && uid0) {
+          e.preventDefault();
+          state.range = fbR;
+          state.consumers.key = '';
+          location.hash = '#/gifter/' + encodeURIComponent(uid0);
+        }
+        break;
+      }
+      case 'cs-submit-q': {
+        var csi0 = document.getElementById('csSearchQ');
+        if (csi0) state.consumers.q = csi0.value;
+        state.consumers.page = 1;
+        if (consumerSearchTimer) { clearTimeout(consumerSearchTimer); consumerSearchTimer = null; }
+        loadConsumers(true);
+        break;
+      }
+      case 'cs-focus-search': {
+        state.consumers.q = '';
+        state.consumers.page = 1;
+        state.consumers.autoFocus = true;
+        location.hash = '#/gifters';
+        break;
+      }
+      case 'cs-clear-q': {
+        state.consumers.q = '';
+        state.consumers.page = 1;
+        var csi = document.getElementById('csSearchQ');
+        if (csi) { csi.value = ''; csi.focus(); }
+        var csc = document.querySelector('[data-action="cs-clear-q"]');
+        if (csc) csc.hidden = true;
+        if (consumerSearchTimer) { clearTimeout(consumerSearchTimer); consumerSearchTimer = null; }
+        loadConsumers(true);
+        break;
+      }
+      case 'cs-page': {
+        var pg = Number(actEl.dataset.page) || 1;
+        if (pg >= 1 && pg !== state.consumers.page) {
+          state.consumers.page = pg;
+          loadConsumers(true);
+          window.scrollTo(0, 0);
+        }
+        break;
+      }
+      case 'reload-cs': loadConsumers(true); break;
+      case 'cd-group': {
+        var cdg = actEl.dataset.val || 'all';
+        if (state.consumerDetail.group !== cdg) {
+          state.consumerDetail.group = cdg;
+          $$('[data-action="cd-group"]').forEach(function (b) {
+            var on = b.dataset.val === cdg;
+            b.classList.toggle('is-on', on);
+            b.setAttribute('aria-pressed', on ? 'true' : 'false');
+          });
+          loadConsumerDetail(state.route.uid, true);
+        }
+        break;
+      }
+      case 'cd-sort': {
+        var cds = actEl.dataset.val === 'output' ? 'output' : 'spend';
+        if (state.consumerDetail.sort !== cds) {
+          state.consumerDetail.sort = cds;
+          $$('[data-action="cd-sort"]').forEach(function (b) {
+            b.classList.toggle('is-on', b.dataset.val === cds);
+          });
+          loadConsumerDetail(state.route.uid, true);
+        }
+        break;
+      }
+      case 'cd-tab': {
+        var cdt = actEl.dataset.tab || 'rooms';
+        if (state.consumerDetail.tab !== cdt) {
+          state.consumerDetail.tab = cdt;
+          renderConsumerDetailContent();
+        }
+        break;
+      }
+      case 'cd-toggle-room': {
+        var rrid = actEl.dataset.room || '';
+        if (rrid) {
+          state.consumerDetail.openRooms[rrid] = !state.consumerDetail.openRooms[rrid];
+          renderConsumerDetailContent();
+        }
+        break;
+      }
+      case 'cd-room-mode': {
+        var mrid = actEl.dataset.room || '';
+        var mval = actEl.dataset.mode === 'output' ? 'output' : 'spend';
+        if (mrid) {
+          state.consumerDetail.roomMode[mrid] = mval;
+          renderConsumerDetailContent();
+        }
+        break;
+      }
+      case 'reload-cd': loadConsumerDetail(state.route.uid, true); break;
+      case 'open-replay': openReplayModal(actEl.dataset.room || '', actEl.dataset.ts || 0); break;
+      case 'close-replay': closeReplayModal(); break;
+      case 'replay-win': {
+        var wsec = Number(actEl.dataset.sec) || 60;
+        if (state.replayModal.open && state.replayModal.windowSec !== wsec) {
+          state.replayModal.windowSec = wsec;
+          state.replayModal.loading = true;
+          var rseq = ++state.replayModal.seq;
+          renderReplayModal(false);
+          loadReplayModal(rseq);
+        }
+        break;
+      }
+      case 'clear-q': {
+        state.q = '';
+        syncFilterRail();
+        renderContent();
+        var fq = document.getElementById('filterQ');
+        if (fq) { try { fq.focus(); } catch (err) {} }
+        break;
+      }
+      case 'clear-chip': clearChip(actEl.dataset.chip || ''); break;
+      case 'clear-filters': clearFilters(); break;
+      case 'set-tab': setTab(actEl.dataset.tab || 'gifters', false); break;
+      case 'rs-mode': {
+        var md = actEl.dataset.mode === 'users' ? 'users' : 'chats';
+        if (state.roomSearch.mode !== md) {
+          state.roomSearch.mode = md;
+          state.roomSearch.rangeOverride = '';
+          state.roomSearch.items = []; state.roomSearch.users = [];
+          renderRoomSearchBody();
+          if (state.roomSearch.q.trim()) runRoomSearch(false);
+        }
+        break;
+      }
+      case 'rs-clear': {
+        state.roomSearch.q = '';
+        state.roomSearch.rangeOverride = '';
+        runRoomSearch(false);
+        var ri = document.getElementById('roomSearchQ');
+        if (ri) { try { ri.focus(); } catch (err) {} }
+        break;
+      }
+      case 'rs-more': runRoomSearch(true); break;
+      case 'rs-expand-all':
+        state.roomSearch.rangeOverride = 'all';
+        runRoomSearch(false);
+        break;
+      case 'view-user': {
+        var scopeR = actEl.dataset.room !== undefined ? (actEl.dataset.room || null) : (state.route.name === 'room' ? state.route.id : null);
+        var rangeOv = actEl.dataset.range || null;
+        openUserModal(actEl.dataset.uid || '', { nick: actEl.dataset.nick || '', avatar: actEl.dataset.avatar || '' }, scopeR, rangeOv);
+        break;
+      }
+      case 'close-modal': closeUserModal(); break;
+      case 'modal-retry': retryModal(); break;
+      case 'modal-scope': setModalScope(actEl.dataset.room || null); break;
+      case 'modal-range': setModalRange(actEl.dataset.range || 'today'); break;
+      case 'modal-more-chats': loadMoreModal('chats'); break;
+      case 'modal-more-gifts': loadMoreModal('gifts'); break;
+      case 'close-chat-modal': closeChatModal(); break;
+      case 'cm-range':
+        if (state.chatModal.range !== (actEl.dataset.range || 'today')) {
+          state.chatModal.range = actEl.dataset.range || 'today';
+          runChatModalSearch(false);
+        }
+        break;
+      case 'cm-more': runChatModalSearch(true); break;
+      case 'refresh':
+        if (state.route.name === 'highlights') loadHighlights(true);
+        else if (state.route.name === 'arena') { loadArenaPk(true); loadArenaAttendance(true); }
+        else if (state.route.name === 'gifters') loadConsumers(true);
+        else if (state.route.name === 'gifter') loadConsumerDetail(state.route.uid, true);
+        else if (state.route.name === 'digest') loadDigest(state.digest.date || fmtYMD(new Date()), true);
+        else loadData({ force: true, reason: 'manual' });
+        break;
+      case 'retry-all': loadData({ force: true, reason: 'retry' }); break;
+      case 'pal-opt': activatePaletteOption(Number(actEl.dataset.opt)); break;
+    }
+  }
+  function onInput(e) {
+    var t = e.target;
+    if (!t || !t.id) return;
+    if (t.id === 'filterQ') {
+      state.q = t.value;
+      var cb = document.querySelector('.fclear');
+      if (cb) cb.hidden = !t.value;
+      updateRailSummary();
+      renderContent();
+    } else if (t.id === 'paletteInput') {
+      onPaletteInput(t.value);
+    } else if (t.id === 'roomSearchQ') {
+      state.roomSearch.q = t.value;
+      scheduleRoomSearch();
+    } else if (t.id === 'umChatQ') {
+      state.modal.chatQ = t.value;
+      if (modalFilterTimer) clearTimeout(modalFilterTimer);
+      modalFilterTimer = setTimeout(function () {
+        modalFilterTimer = null;
+        if (!state.modal.open) return;
+        var seq = ++state.modal.seq;
+        loadUserModal(seq, null);
+      }, 260);
+    } else if (t.id === 'cmSearchQ') {
+      state.chatModal.q = t.value;
+      if (chatModalTimer) clearTimeout(chatModalTimer);
+      chatModalTimer = setTimeout(function () {
+        chatModalTimer = null;
+        if (state.chatModal.open) runChatModalSearch(false);
+      }, 260);
+    } else if (t.id === 'csSearchQ') {
+      state.consumers.q = t.value;
+      state.consumers.page = 1;
+      var csc2 = document.querySelector('[data-action="cs-clear-q"]');
+      if (csc2) csc2.hidden = !t.value;
+      if (consumerSearchTimer) clearTimeout(consumerSearchTimer);
+      consumerSearchTimer = setTimeout(function () {
+        consumerSearchTimer = null;
+        if (state.route.name === 'gifters') loadConsumers(true);
+      }, 260);
+    } else if (t.id === 'customFrom' || t.id === 'customTo') {
+      hideRangeErr();
+    }
+  }
+  function onTabKeys(e) {
+    var ae = document.activeElement;
+    if (!ae || !ae.classList || !ae.classList.contains('tab')) return false;
+    var idx = -1;
+    for (var i = 0; i < TABS.length; i++) if (TABS[i].key === ae.dataset.tab) idx = i;
+    if (idx < 0) return false;
+    var next = -1;
+    if (e.key === 'ArrowRight') next = (idx + 1) % TABS.length;
+    else if (e.key === 'ArrowLeft') next = (idx - 1 + TABS.length) % TABS.length;
+    else if (e.key === 'Home') next = 0;
+    else if (e.key === 'End') next = TABS.length - 1;
+    if (next < 0) return false;
+    e.preventDefault();
+    setTab(TABS[next].key, true);
+    return true;
+  }
+  function onKeydown(e) {
+    var key = e.key || '';
+    var lower = key.toLowerCase();
+    // palette has priority
+    if (state.palette.open) {
+      if ((e.metaKey || e.ctrlKey) && lower === 'k') { e.preventDefault(); closePalette(); return; }
+      if (key === 'Escape') { e.preventDefault(); closePalette(); return; }
+      if (key === 'ArrowDown') { e.preventDefault(); movePaletteActive(1); return; }
+      if (key === 'ArrowUp') { e.preventDefault(); movePaletteActive(-1); return; }
+      if (key === 'Enter') { e.preventDefault(); activatePalette(); return; }
+      if (key === 'Tab') {
+        e.preventDefault();
+        var pi = document.getElementById('paletteInput');
+        if (pi) pi.focus();
+        return;
+      }
+      return;
+    }
+    if (state.modal.open) {
+      if (key === 'Escape') { e.preventDefault(); closeUserModal(); return; }
+      if (key === 'Tab') { trapModalTab(e); return; }
+      return;
+    }
+    if (state.chatModal.open) {
+      if (key === 'Escape') { e.preventDefault(); closeChatModal(); return; }
+      if (key === 'Tab') { trapModalTab(e); return; }
+      return;
+    }
+    if (state.replayModal.open) {
+      if (key === 'Escape') { e.preventDefault(); closeReplayModal(); return; }
+      if (key === 'Tab') { trapModalTab(e); return; }
+      return;
+    }
+    if (key === 'Escape' && state.popover) { e.preventDefault(); closePopover(true); return; }
+    if ((e.metaKey || e.ctrlKey) && !e.altKey && lower === 'k') {
+      var ae = document.activeElement;
+      var editable = !!(ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.isContentEditable));
+      if (editable) return; // 不抢输入
+      e.preventDefault();
+      openPalette();
+      return;
+    }
+    if (key === 'Enter' && e.target && e.target.id === 'csSearchQ') {
+      e.preventDefault();
+      state.consumers.q = e.target.value;
+      state.consumers.page = 1;
+      if (consumerSearchTimer) { clearTimeout(consumerSearchTimer); consumerSearchTimer = null; }
+      loadConsumers(true);
+      return;
+    }
+    if (key === 'ArrowRight' || key === 'ArrowLeft' || key === 'Home' || key === 'End') {
+      if (!e.metaKey && !e.ctrlKey && !e.altKey) onTabKeys(e);
+    }
+  }
+  function onMouseOver(e) {
+    var t = e.target;
+    if (!t || !t.closest) return;
+    var b = t.closest('.bucket');
+    if (b && b.closest('[data-chart]')) { showChartTip(b); return; }
+    var cell = t.closest('.ts-cell');
+    if (cell && !cell.classList.contains('is-empty') && cell.dataset.tip) setTelReadout(cell.dataset.tip);
+  }
+  function onMouseOut(e) {
+    var t = e.target;
+    if (!t || !t.closest) return;
+    var plot = t.closest('.chart-plot');
+    if (plot && !(e.relatedTarget && plot.contains(e.relatedTarget))) hideChartTip();
+    var cell = t.closest('.ts-cell');
+    if (cell && !(e.relatedTarget && cell.contains(e.relatedTarget))) resetTelReadout();
+  }
+  function onFocusIn(e) {
+    var t = e.target;
+    if (!t || !t.closest) return;
+    var cell = t.closest('.ts-cell');
+    if (cell && !cell.classList.contains('is-empty') && cell.dataset.tip) setTelReadout(cell.dataset.tip);
+  }
+  function onFocusOut(e) {
+    var t = e.target;
+    if (!t || !t.closest) return;
+    var cell = t.closest('.ts-cell');
+    if (cell) resetTelReadout();
+  }
+  function onResize() {
+    positionTabThumb();
+  }
+  function onVisibility() {
+    if (!document.hidden && !state.paused && Date.now() - state.lastFetchAt > AUTO_REFRESH_MS) {
+      loadData({ force: true, reason: 'visible' });
+    }
+  }
+
+  /* ============================================================
+     init
+     ============================================================ */
+  function init() {
+    viewEl = document.getElementById('view');
+    progressEl = document.getElementById('progress');
+    clockEl = document.getElementById('clock');
+    paletteRoot = document.getElementById('paletteRoot');
+    modalRoot = document.getElementById('modalRoot');
+    if (IS_MAC) $$('.kbd-btn').forEach(function (k) { k.textContent = '⌘K'; });
+
+    document.addEventListener('click', onClick);
+    document.addEventListener('input', onInput);
+    document.addEventListener('change', function (e) {
+      var t = e.target;
+      if (!t) return;
+      if (t.id === 'hlRoomSelect') {
+        state.highlights.room = t.value || 'all';
+        loadHighlights(true);
+      } else if (t.id === 'pkSelectA') {
+        if (t.value && t.value !== state.arena.b) {
+          state.arena.a = t.value;
+          loadArenaPk(true);
+        }
+      } else if (t.id === 'pkSelectB') {
+        if (t.value && t.value !== state.arena.a) {
+          state.arena.b = t.value;
+          loadArenaPk(true);
+        }
+      } else if (t.id === 'digestDate') {
+        if (t.value) loadDigest(t.value, true);
+      } else if (t.id === 'csSortSelect') {
+        state.consumers.sort = t.value || 'spend';
+        state.consumers.page = 1;
+        loadConsumers(true);
+      }
+    });
+    document.addEventListener('keydown', onKeydown);
+    document.addEventListener('mouseover', onMouseOver);
+    document.addEventListener('mouseout', onMouseOut);
+    document.addEventListener('focusin', onFocusIn);
+    document.addEventListener('focusout', onFocusOut);
+    window.addEventListener('hashchange', onRouteChange);
+    window.addEventListener('resize', onResize);
+    document.addEventListener('visibilitychange', onVisibility);
+
+    setInterval(function () {
+      if (document.hidden || state.paused || state.tab === 'search' || state.modal.open || state.chatModal.open || state.palette.open) return;
+      loadData({ force: true, reason: 'auto' });
+    }, AUTO_REFRESH_MS);
+
+    state.route = { name: '__init__' };
+    onRouteChange();
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+  else init();
+})();

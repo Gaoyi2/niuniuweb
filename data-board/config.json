@@ -1,0 +1,14 @@
+{
+  "rooms": [
+    {"room":"31460373","nick":"邦邦【牛牛】","avatar":"https://huyaimg.msstatic.com/avatar/1020/74/0b3b4d9917d406dbb380edae528109_180_135.jpg?1797269318","category":"CS2","fans":16376,"badge_name":"i邦","group":"niuniu","group_label":"牛牛传媒","role":"CS2 主播","tier":"核心","tagline":"牛牛传媒 · CS2 事业部"},
+    {"room":"31442620","nick":"乔乔乔大王","avatar":"https://huyaimg.msstatic.com/avatar/1084/87/5b508dbcfd56b2ef29a5a592ac713a_180_135.jpg?1765985385","category":"无畏契约","fans":29593,"badge_name":"ihu","group":"niuniu","group_label":"牛牛传媒","role":"无畏契约核心","tier":"核心","tagline":"牛牛传媒 · 无畏契约分部"},
+    {"room":"31461014","nick":"小唯【牛牛】","avatar":"https://huyaimg.msstatic.com/avatar/1076/e4/439d4f8e22b1e1cb47d527d5940ee5_180_135.jpg?1797345736","category":"CS2","fans":20345,"badge_name":"豆奶","group":"niuniu","group_label":"牛牛传媒","role":"CS2 主播","tier":"核心","tagline":"牛牛传媒 · CS2 事业部"},
+    {"room":"116864","nick":"Karsamzing苏弟","avatar":"https://huyaimg.msstatic.com/avatar/1061/88/cf28d56553add73e202b71bdb61991_180_135.jpg?1770924876","category":"无畏契约","fans":875086,"badge_name":"SU神","group":"boss_niuniu","group_label":"牛牛老板","role":"牛牛老板","tier":"老板","tagline":"牛牛传媒老板 · 无畏契约分部"},
+    {"room":"25294100","nick":"鲤鱼炫【牛牛】","avatar":"https://huyaimg.msstatic.com/avatar/1075/5e/d229fce4198c3d19962de2f80e8e98_180_135.jpg?1794330292","category":"CS2","fans":29013,"badge_name":"电饭煲","group":"niuniu","group_label":"牛牛传媒","role":"CS2 主播","tier":"核心","tagline":"牛牛传媒 · CS2 事业部"},
+    {"room":"31460383","nick":"了了【牛牛】","avatar":"https://huyaimg.msstatic.com/avatar/1025/2d/206c5bf1c6719d89b7de81da8a2b20_180_135.jpg?1797354718","category":"CS2","fans":18776,"badge_name":"i了","group":"niuniu","group_label":"牛牛传媒","role":"CS2 主播","tier":"核心","tagline":"牛牛传媒 · CS2 事业部"},
+    {"room":"31456621","nick":"花生米【牛牛】","avatar":"https://huyaimg.msstatic.com/avatar/1073/19/f253d0666b0eac088e42dad5fe3681_180_135.jpg?1797328221","category":"CS2","fans":16236,"badge_name":"米崽","group":"niuniu","group_label":"牛牛传媒","role":"CS2 主播","tier":"核心","tagline":"牛牛传媒 · CS2 事业部"},
+    {"room":"30279668","nick":"凯文KING【牛牛】","avatar":"https://huyaimg.msstatic.com/avatar/1034/5e/b46ae7530bfbf62619c97c7a895811_180_135.jpg?1728296816","category":"CS2","fans":19220,"badge_name":"凯文","group":"niuniu","group_label":"牛牛传媒","role":"CS2 主播","tier":"核心","tagline":"牛牛传媒 · CS2 事业部"},
+    {"room":"31460449","nick":"小爽【牛牛】","avatar":"https://huyaimg.msstatic.com/avatar/1087/f5/dc0932bec26247d1392fa133fbf080_180_135.jpg?1797241720","category":"CS2","fans":9833,"badge_name":"爽儿","group":"niuniu","group_label":"牛牛传媒","role":"CS2 主播","tier":"核心","tagline":"牛牛传媒 · CS2 事业部"},
+    {"room":"10188","nick":"DANK1NG","avatar":"https://huyaimg.msstatic.com/avatar/1009/21/d479da7839241ade1e136d7324df4f_180_135.jpg?1671605310","category":"CS2","fans":0,"badge_name":"","group":"boss_behind","group_label":"黑心资方","role":"黑心大老板","tier":"资方","tagline":"黑心大老板 · 影子董事长"}
+  ]
+}

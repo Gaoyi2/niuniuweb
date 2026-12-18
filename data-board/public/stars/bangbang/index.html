@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>邦邦 · 法式玫瑰花房沙龙 | 牛牛宇宙</title>
+  <meta name="description" content="邦邦独立多页法式玫瑰花房沙龙 — 策展壁纸画廊、名场面沙龙放映、表情包收藏匣、i邦辞典与复古明信片应援墙。">
+  <link rel="icon" type="image/png" href="/assets/niuniu-logo.png">
+  <link rel="stylesheet" href="/assets/star-modules.css?v=20261219c">
+  <link rel="stylesheet" href="/stars/bangbang/style.css">
+</head>
+<body>
+  <div class="bb-strip">
+    <a href="/"><svg class="ni-ico ni-ico-l" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.5 8H3.5"/><path d="M7.5 4L3.5 8l4 4"/></svg>返回牛牛宇宙</a>
+    <span class="bb-live" id="bbLive"><i></i>正在连接花房沙龙…</span>
+    <div class="bb-strip-r">
+      <a href="https://www.huya.com/31460373" target="_blank" rel="noopener noreferrer">虎牙 31460373<svg class="ni-ico ni-ico-ur" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.8 11.2L11.2 4.8"/><path d="M5.8 4.8h5.4v5.4"/></svg></a>
+      <a href="/data">数据观测台</a>
+      <a href="/admin">后台</a>
+    </div>
+  </div>
+
+  <!-- Split-Center Classical Salon Header -->
+  <header class="bb-salon-head">
+    <nav class="bb-nav-half" aria-label="左侧沙龙导航">
+      <a href="#/home" data-route="home">首页</a>
+      <a href="#/archive" data-route="archive">档案入坑</a>
+      <a href="#/clips" data-route="clips">切片与表情</a>
+    </nav>
+    <a class="bb-crest" href="#/home">
+      <span class="bb-crest-en">MAISON BANGBANG</span>
+      <strong class="bb-crest-cn">邦邦 · 玫瑰花房</strong>
+    </a>
+    <nav class="bb-nav-half bb-nav-r" aria-label="右侧沙龙导航">
+      <a href="#/gallery" data-route="gallery">写真画廊</a>
+      <a href="#/wall" data-route="wall">应援墙</a>
+      <a href="#/submit" data-route="submit">水友投稿</a>
+    </nav>
+  </header>
+
+  <main class="bb-main" id="bbView">
+    <div class="bb-loading">正在推开邦邦的玫瑰花房雕花木门…</div>
+  </main>
+
+  <footer class="bb-foot">
+    <span>MAISON BANGBANG · 邦邦法式玫瑰花房独立站</span>
+    <span><a href="/data">数据看板</a> · <a href="/admin">管理员后台</a> · <a href="/">双星主宇宙</a></span>
+  </footer>
+
+  <dialog class="bb-dialog" id="submitDialog">
+    <div class="bd-head">
+      <h3 id="sdTitle">向花房沙龙投稿</h3>
+      <button type="button" class="bd-x" id="sdClose" aria-label="关闭">✕</button>
+    </div>
+    <form class="bd-body" id="submitForm"></form>
+  </dialog>
+
+  <dialog class="bb-dialog bb-dialog-wide" id="lightboxDialog">
+    <div class="bd-head">
+      <h3 id="lbTitle">策展画作预览</h3>
+      <button type="button" class="bd-x" id="lbClose" aria-label="关闭">✕</button>
+    </div>
+    <div class="bd-lb" id="lbBody"></div>
+  </dialog>
+
+  <div class="bb-toast" id="bbToast" hidden></div>
+  <script src="/assets/star-modules.js?v=20261219c" defer></script>
+  <script src="/stars/bangbang/app.js" defer></script>
+</body>
+</html>

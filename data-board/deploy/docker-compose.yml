@@ -1,0 +1,76 @@
+name: niuniu
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  api:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: niuniu-data-board:${TAG:-latest}
+    command: ["node", "server.mjs"]
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+      HOST: 0.0.0.0
+      PORT: 3210
+      DATA_DIR: /data
+      NIUNIU_DB: /data/niuniu.db
+      KEEP_CHAT_DAYS: ${KEEP_CHAT_DAYS:-60}
+    volumes:
+      - ${DATA_DIR}:/data
+    ports:
+      - "127.0.0.1:3210:3210"
+    restart: unless-stopped
+    mem_limit: 256m
+    logging: *default-logging
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3210/api/health').then(r=>r.json()).then(j=>process.exit(j&&j.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  collector:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: niuniu-data-board:${TAG:-latest}
+    command: ["node", "collector.mjs"]
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+      DATA_DIR: /data
+      KEEP_CHAT_DAYS: ${KEEP_CHAT_DAYS:-60}
+    volumes:
+      - ${DATA_DIR}:/data
+    restart: unless-stopped
+    mem_limit: 384m
+    logging: *default-logging
+    healthcheck:
+      test: ["CMD", "node", "-e", "const {DatabaseSync}=require('node:sqlite');try{const db=new DatabaseSync('/data/niuniu.db',{readOnly:true});const r=db.prepare(\"SELECT value FROM meta WHERE key='collector_heartbeat'\").get();db.close();const v=Number(r&&r.value);process.exit(Date.now()-v<180000?0:1)}catch{process.exit(1)}"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+
+  caddy:
+    image: caddy:2-alpine
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMAIN: ${DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ${CADDY_DATA_DIR}:/data
+      - ${CADDY_CONFIG_DIR}:/config
+    restart: unless-stopped
+    mem_limit: 128m
+    logging: *default-logging

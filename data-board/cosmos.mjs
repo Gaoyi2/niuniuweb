@@ -1,0 +1,1868 @@
+// 牛牛宇宙 · NIUNIU COSMOS 社区后端模块（独立 SQLite cosmos.db + 本地图片/视频上传托管 + 多水友管理员 RBAC 协作审核）
+// 与 niuniu.db 物理隔离，绝不与 collector.mjs 争抢写锁。
+import { DatabaseSync } from 'node:sqlite';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+
+export const STAR_ROSTER = [
+  {
+    slug: 'dank1ng',
+    room_id: '10188',
+    name: 'DANK1NG',
+    badge_name: '黑心大老板',
+    role: '黑心大老板',
+    category: 'CS2',
+    is_core: 1,
+    orbit_tier: 0,
+    orbit_angle: 205,
+    theme_key: 'core-platinum',
+    accent_color: '#C8963E',
+    tagline: '黑心大老板 · 影子董事长',
+    bio: '牛牛传媒黑心大老板与幕后影子董事长，虎牙实时直播与全维度数据已全面接入。',
+    schedule_text: '不定时空降巡房 / CS2 整活开黑',
+    announcement: '黑心大老板空降巡房中，直达虎牙现场围观。',
+    tags: ['黑心大老板', 'CS2'],
+  },
+  {
+    slug: 'sudi',
+    room_id: '116864',
+    name: 'Karsamzing苏弟',
+    badge_name: 'SU神',
+    role: '牛牛老板',
+    category: '无畏契约',
+    is_core: 1,
+    orbit_tier: 0,
+    orbit_angle: 25,
+    theme_key: 'core-sunrise',
+    accent_color: '#FF6A1A',
+    tagline: '双核恒星 · 牛牛传媒老板 · 指挥舰长',
+    bio: '牛牛宇宙双核恒星之一，牛牛传媒掌门人。苏总指挥舰专属分站正在打造中，实时直播与全维度数据已全面接入。',
+    schedule_text: '晚间常驻 / 无畏契约 & 公会连麦',
+    announcement: '苏总指挥舰专属分站即将启航，敬请期待。',
+    tags: ['双核恒星', '牛牛老板', 'SU神'],
+  },
+  {
+    slug: 'liaoliao',
+    room_id: '31460383',
+    name: '了了【牛牛】',
+    badge_name: 'i了',
+    role: 'CS2 主播',
+    category: 'CS2',
+    is_core: 0,
+    orbit_tier: 1,
+    orbit_angle: 22,
+    theme_key: 'film-zine',
+    accent_color: '#9F2B3F',
+    tagline: '法式胶片画报星 · 清冷氛围感与高能整活并存',
+    bio: '牛牛传媒 CS2 主播，直播间节目效果拉满、金句频出。欢迎 i了 们进来翻看名场面切片、收藏壁纸表情包或在留言墙打卡。',
+    schedule_text: '每日晚间开播（具体以直播间动态为准）',
+    announcement: '欢迎来到「了了」的胶片画报星球！名场面切片、高清壁纸与表情包持续征集中。',
+    tags: ['法式胶片画报', 'i了', 'CS2'],
+  },
+  {
+    slug: 'qiaoqiao',
+    room_id: '31442620',
+    name: '乔乔乔大王',
+    badge_name: 'ihu',
+    role: '无畏契约核心',
+    category: '无畏契约',
+    is_core: 0,
+    orbit_tier: 1,
+    orbit_angle: 145,
+    theme_key: 'cat-cafe',
+    accent_color: '#F45D7A',
+    tagline: '甜酷奶油猫咖星 · 无畏契约元气大王',
+    bio: '牛牛传媒无畏契约人气主播，枪法在线又爱整活。这里收录乔乔的高光切片、水友表情包、高清美图与 ihu 应援留言。',
+    schedule_text: '晚间至深夜档（以实际开播提醒为准）',
+    announcement: '欢迎光临乔乔的奶油猫咖星球！快来投稿你珍藏的表情包和神回切片吧。',
+    tags: ['奶油猫咖漫画', 'ihu', '无畏契约'],
+  },
+  {
+    slug: 'huashengmi',
+    room_id: '31456621',
+    name: '花生米【牛牛】',
+    badge_name: '米崽',
+    role: 'CS2 主播',
+    category: 'CS2',
+    is_core: 0,
+    orbit_tier: 1,
+    orbit_angle: 268,
+    theme_key: 'plush-journal',
+    accent_color: '#D9822B',
+    tagline: '日系毛绒手账星 · 奶油花生治愈小窝',
+    bio: '牛牛传媒 CS2 主播，性格软萌又治愈。欢迎米崽们来翻看直播名场面、挑几张表情包，顺手留下一句应援便签。',
+    schedule_text: '晚间档常驻开播',
+    announcement: '米崽集合！花生米的暖阳手账星球开张啦，欢迎贴便签、投壁纸！',
+    tags: ['日系毛绒手账', '米崽', 'CS2'],
+  },
+  {
+    slug: 'xiaowei',
+    room_id: '31461014',
+    name: '小唯【牛牛】',
+    badge_name: '豆奶',
+    role: 'CS2 主播',
+    category: 'CS2',
+    is_core: 0,
+    orbit_tier: 2,
+    orbit_angle: 68,
+    theme_key: 'sakura-cloud',
+    accent_color: '#EC4899',
+    tagline: '樱粉豆奶云朵星 · 二次元甜妹梦境画廊',
+    bio: '牛牛传媒 CS2 主播，轻甜治愈系直播氛围。豆奶们可以在这里看切片、下壁纸、存表情包，也可以给小唯留言互动。',
+    schedule_text: '晚间常驻开播',
+    announcement: '欢迎飘进小唯的樱粉云朵星球，来给豆奶画廊添一张新壁纸吧！',
+    tags: ['樱粉豆奶云朵', '豆奶', 'CS2'],
+  },
+  {
+    slug: 'bangbang',
+    room_id: '31460373',
+    name: '邦邦【牛牛】',
+    badge_name: 'i邦',
+    role: 'CS2 主播',
+    category: 'CS2',
+    is_core: 0,
+    orbit_tier: 2,
+    orbit_angle: 192,
+    theme_key: 'rose-salon',
+    accent_color: '#E11D48',
+    tagline: '法式玫瑰花园星 · 明艳浪漫的直播画展',
+    bio: '牛牛传媒 CS2 主播，直播氛围明快又有趣。欢迎 i邦 们来逛名场面切片、高清壁纸库与粉丝留言墙。',
+    schedule_text: '晚间常驻开播',
+    announcement: '欢迎步入邦邦的法式玫瑰花园！期待 i邦 们投递更多名场面与美图。',
+    tags: ['法式玫瑰花园', 'i邦', 'CS2'],
+  },
+  {
+    slug: 'liyuxuan',
+    room_id: '25294100',
+    name: '鲤鱼炫【牛牛】',
+    badge_name: '电饭煲',
+    role: 'CS2 主播',
+    category: 'CS2',
+    is_core: 0,
+    orbit_tier: 2,
+    orbit_angle: 315,
+    theme_key: 'warm-zine',
+    accent_color: '#EA580C',
+    tagline: '暖调日杂烟火星 · 温柔治愈的电饭煲生活志',
+    bio: '牛牛传媒 CS2 主播，温柔又有烟火气的日常聊天与游戏直播。欢迎各位电饭煲常来逛逛切片、表情包和留言墙。',
+    schedule_text: '晚间不定期开播',
+    announcement: '电饭煲开饭啦！欢迎向鲤鱼炫的生活志星球投喂美食美图与名场面切片。',
+    tags: ['暖调日杂生活志', '电饭煲', 'CS2'],
+  },
+  {
+    slug: 'kevin',
+    room_id: '30279668',
+    name: '凯文KING【牛牛】',
+    badge_name: '凯文',
+    role: 'CS2 主播',
+    category: 'CS2',
+    is_core: 0,
+    orbit_tier: 3,
+    orbit_angle: 112,
+    theme_key: 'anime-striker',
+    accent_color: '#2563EB',
+    tagline: '白蓝热血日漫星 · 干净利落的竞技主场',
+    bio: '牛牛传媒 CS2 男生主播，操作利落、直播间干货与梗齐飞。这里收录凯文的高能操作切片、水友梗百科与留言板。',
+    schedule_text: '晚间常驻开播',
+    announcement: '欢迎来到凯文KING的热血竞技主场！欢迎投稿精彩操作切片与直播间名梗。',
+    tags: ['白蓝热血日漫', '凯文', 'CS2'],
+  },
+  {
+    slug: 'xiaoshuang',
+    room_id: '31460449',
+    name: '小爽【牛牛】',
+    badge_name: '爽儿',
+    role: 'CS2 主播',
+    category: 'CS2',
+    is_core: 0,
+    orbit_tier: 3,
+    orbit_angle: 238,
+    theme_key: 'sky-blossom',
+    accent_color: '#0EA5E9',
+    tagline: '晴空樱花日记星 · 夏日汽水般的元气宇宙',
+    bio: '牛牛传媒 CS2 主播，元气清澈、直播间互动感满满。欢迎爽儿们来补课名场面切片、逛表情包库和留下应援留言。',
+    schedule_text: '晚间不定期开播',
+    announcement: '晴空万里！欢迎来到小爽的夏日樱花日记星球，留下一句气泡应援吧！',
+    tags: ['晴空樱花日记', '爽儿', 'CS2'],
+  },
+];
+
+export const STAR_BY_SLUG = new Map(STAR_ROSTER.map((s) => [s.slug, s]));
+export const STAR_BY_ROOM = new Map(STAR_ROSTER.map((s) => [s.room_id, s]));
+
+const MAX_JSON_BODY = 12 * 1024 * 1024; // 12MB（支持最大 8MB 图片 base64 上传）
+const MAX_UPLOAD_BYTES = 8 * 1024 * 1024;
+const SESSION_TTL_MS = 14 * 24 * 3600 * 1000;
+
+function hashPassword(plain) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(String(plain), salt, 64).toString('hex');
+  return `scrypt$${salt}$${derived}`;
+}
+
+function verifyPassword(plain, stored) {
+  const parts = String(stored || '').split('$');
+  if (parts.length !== 3 || parts[0] !== 'scrypt') return false;
+  const [, salt, hex] = parts;
+  try {
+    const derived = crypto.scryptSync(String(plain), salt, 64);
+    const target = Buffer.from(hex, 'hex');
+    if (derived.length !== target.length) return false;
+    return crypto.timingSafeEqual(derived, target);
+  } catch {
+    return false;
+  }
+}
+
+function detectImageType(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 12) return null;
+  // PNG
+  if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4E && buf[3] === 0x47) {
+    return { ext: '.png', ct: 'image/png' };
+  }
+  // JPEG
+  if (buf[0] === 0xFF && buf[1] === 0xD8 && buf[2] === 0xFF) {
+    return { ext: '.jpg', ct: 'image/jpeg' };
+  }
+  // GIF
+  if (buf[0] === 0x47 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x38) {
+    return { ext: '.gif', ct: 'image/gif' };
+  }
+  // WebP
+  if (
+    buf[0] === 0x52 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x46 &&
+    buf[8] === 0x57 && buf[9] === 0x45 && buf[10] === 0x42 && buf[11] === 0x50
+  ) {
+    return { ext: '.webp', ct: 'image/webp' };
+  }
+  return null;
+}
+
+function safeStr(v, maxLen = 200) {
+  return Array.from(String(v == null ? '' : v).trim()).slice(0, maxLen).join('');
+}
+
+function safeHttpUrl(raw) {
+  const s = String(raw == null ? '' : raw).trim();
+  if (!s) return '';
+  try {
+    const u = new URL(s);
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return '';
+    return u.toString().slice(0, 800);
+  } catch {
+    return '';
+  }
+}
+
+function safeClipUrl(raw) {
+  const s = String(raw == null ? '' : raw).trim();
+  if (!s) return '';
+  if (s.startsWith('/uploads/') && !s.includes('..') && !s.includes('\\') && /\.(?:mp4|webm)$/i.test(s)) return s.slice(0, 200);
+  return safeHttpUrl(s);
+}
+
+function safeImageUrl(raw) {
+  const s = String(raw == null ? '' : raw).trim();
+  if (!s) return '';
+  if (s.startsWith('/uploads/') && !s.includes('..') && !s.includes('\\')) return s.slice(0, 200);
+  if (s.startsWith('/assets/') && !s.includes('..') && !s.includes('\\')) return s.slice(0, 200);
+  return safeHttpUrl(s);
+}
+
+function parseCookies(req) {
+  const out = {};
+  const raw = String(req.headers.cookie || '');
+  for (const part of raw.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const k = part.slice(0, idx).trim();
+    const v = part.slice(idx + 1).trim();
+    if (k) out[k] = decodeURIComponent(v);
+  }
+  return out;
+}
+
+function readJsonBody(req, maxBytes = MAX_JSON_BODY) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let total = 0;
+    req.on('data', (chunk) => {
+      total += chunk.length;
+      if (total > maxBytes) {
+        reject(new Error('PAYLOAD_TOO_LARGE'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      if (!chunks.length) { resolve({}); return; }
+      try {
+        resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+      } catch {
+        reject(new Error('INVALID_JSON'));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+function safeJsonParse(raw, fallback) {
+  try { return JSON.parse(raw); } catch { return fallback; }
+}
+
+function detectPlatform(urlStr) {
+  const s = String(urlStr || '').toLowerCase();
+  if (s.includes('bilibili.com') || s.includes('b23.tv')) return 'bilibili';
+  if (s.includes('douyin.com') || s.includes('iesdouyin.com')) return 'douyin';
+  if (s.includes('huya.com')) return 'huya';
+  if (s.includes('xiaohongshu.com') || s.includes('xhslink.com')) return 'xhs';
+  return 'other';
+}
+
+export function createCosmosService({ dataDir, log, getLiveOverviewToday, getLivePulse, getUserChatCountInRoom, checkRateLimit, getClientIp }) {
+  const dbPath = process.env.COSMOS_DB || path.join(dataDir, 'cosmos.db');
+  const uploadsDir = path.join(dataDir, 'uploads');
+  fs.mkdirSync(dataDir, { recursive: true });
+  fs.mkdirSync(uploadsDir, { recursive: true });
+
+  const cdb = new DatabaseSync(dbPath);
+  cdb.exec('PRAGMA journal_mode = WAL;');
+  cdb.exec('PRAGMA synchronous = NORMAL;');
+  cdb.exec('PRAGMA busy_timeout = 5000;');
+  cdb.exec('PRAGMA temp_store = MEMORY;');
+
+  cdb.exec(`
+    CREATE TABLE IF NOT EXISTS admin_users (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      username TEXT NOT NULL UNIQUE,
+      display_name TEXT NOT NULL,
+      password_hash TEXT NOT NULL,
+      role TEXT NOT NULL DEFAULT 'editor',
+      allowed_stars TEXT NOT NULL DEFAULT '[]',
+      disabled INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL,
+      last_login_at INTEGER DEFAULT 0
+    );
+
+    CREATE TABLE IF NOT EXISTS admin_sessions (
+      token TEXT PRIMARY KEY,
+      admin_id INTEGER NOT NULL,
+      expires_at INTEGER NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_admin_sessions_exp ON admin_sessions(expires_at);
+
+    CREATE TABLE IF NOT EXISTS star_profiles (
+      slug TEXT PRIMARY KEY,
+      room_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      badge_name TEXT NOT NULL DEFAULT '',
+      role TEXT NOT NULL DEFAULT '',
+      category TEXT NOT NULL DEFAULT '',
+      is_core INTEGER NOT NULL DEFAULT 0,
+      orbit_tier INTEGER NOT NULL DEFAULT 1,
+      orbit_angle REAL NOT NULL DEFAULT 0,
+      theme_key TEXT NOT NULL DEFAULT 'film-zine',
+      accent_color TEXT NOT NULL DEFAULT '#FF6A1A',
+      tagline TEXT NOT NULL DEFAULT '',
+      bio TEXT NOT NULL DEFAULT '',
+      schedule_text TEXT NOT NULL DEFAULT '',
+      announcement TEXT NOT NULL DEFAULT '',
+      tags_json TEXT NOT NULL DEFAULT '[]',
+      cover_url TEXT NOT NULL DEFAULT '',
+      updated_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS memes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      star_slug TEXT NOT NULL,
+      term TEXT NOT NULL,
+      meaning TEXT NOT NULL,
+      category TEXT NOT NULL DEFAULT '弹幕黑话',
+      example TEXT NOT NULL DEFAULT '',
+      author_nick TEXT NOT NULL DEFAULT '站长整理',
+      status TEXT NOT NULL DEFAULT 'approved',
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_memes_star_status ON memes(star_slug, status, created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS clips (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      star_slug TEXT NOT NULL,
+      title TEXT NOT NULL,
+      platform TEXT NOT NULL DEFAULT 'bilibili',
+      url TEXT NOT NULL,
+      cover_url TEXT NOT NULL DEFAULT '',
+      duration TEXT NOT NULL DEFAULT '',
+      tags TEXT NOT NULL DEFAULT '',
+      featured INTEGER NOT NULL DEFAULT 0,
+      author_nick TEXT NOT NULL DEFAULT '站长推荐',
+      status TEXT NOT NULL DEFAULT 'approved',
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_clips_star_status ON clips(star_slug, status, featured DESC, created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS gallery_items (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      star_slug TEXT NOT NULL,
+      kind TEXT NOT NULL DEFAULT 'wallpaper',
+      title TEXT NOT NULL,
+      image_url TEXT NOT NULL,
+      aspect TEXT NOT NULL DEFAULT 'desktop',
+      tags TEXT NOT NULL DEFAULT '',
+      author_nick TEXT NOT NULL DEFAULT '水友分享',
+      source_url TEXT NOT NULL DEFAULT '',
+      downloads INTEGER NOT NULL DEFAULT 0,
+      likes INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'approved',
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_gallery_star_kind_status ON gallery_items(star_slug, kind, status, created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS wall_notes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      star_slug TEXT NOT NULL,
+      nick TEXT NOT NULL,
+      huya_uid TEXT NOT NULL DEFAULT '',
+      content TEXT NOT NULL,
+      pinned INTEGER NOT NULL DEFAULT 0,
+      likes INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'pending',
+      ip_hash TEXT NOT NULL DEFAULT '',
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_wall_star_status ON wall_notes(star_slug, status, pinned DESC, created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS audit_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      admin_id INTEGER NOT NULL,
+      admin_name TEXT NOT NULL,
+      action TEXT NOT NULL,
+      target_type TEXT NOT NULL DEFAULT '',
+      target_id TEXT NOT NULL DEFAULT '',
+      detail TEXT NOT NULL DEFAULT '',
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs(created_at DESC);
+  `);
+
+  // 0. 安全增量迁移：为 star_profiles 补充排班、公告时间线、人设标签卡、高光里程碑字段
+  const starCols = new Set(cdb.prepare('PRAGMA table_info(star_profiles)').all().map((c) => String(c.name)));
+  for (const col of ['schedule_json', 'notices_json', 'persona_json', 'milestones_json']) {
+    if (!starCols.has(col)) {
+      cdb.exec(`ALTER TABLE star_profiles ADD COLUMN ${col} TEXT NOT NULL DEFAULT ''`);
+    }
+  }
+
+  // 0.1 安全增量迁移：为 clips 补充 B站 BV号、简介、播放量、发布时间、来源字段 + 屏蔽表
+  const clipCols = new Set(cdb.prepare('PRAGMA table_info(clips)').all().map((c) => String(c.name)));
+  for (const [col, def] of [
+    ['bvid', "TEXT NOT NULL DEFAULT ''"],
+    ['description', "TEXT NOT NULL DEFAULT ''"],
+    ['play_count', 'INTEGER NOT NULL DEFAULT 0'],
+    ['pub_ts', 'INTEGER NOT NULL DEFAULT 0'],
+    ['source', "TEXT NOT NULL DEFAULT 'manual'"],
+  ]) {
+    if (!clipCols.has(col)) {
+      cdb.exec(`ALTER TABLE clips ADD COLUMN ${col} ${def}`);
+    }
+  }
+  cdb.exec(`
+    CREATE INDEX IF NOT EXISTS idx_clips_bvid ON clips(star_slug, bvid);
+    CREATE TABLE IF NOT EXISTS bili_blocked (
+      star_slug TEXT NOT NULL,
+      bvid TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      PRIMARY KEY (star_slug, bvid)
+    );
+  `);
+
+  const biliCacheDir = path.join(uploadsDir, 'bili_cache');
+  fs.mkdirSync(biliCacheDir, { recursive: true });
+
+  function defaultModulesFor(row) {
+    const cleanName = String(row.name || '').replace(/【牛牛】/g, '');
+    const cat = row.category || 'CS2';
+    const badge = row.badge_name || '水友';
+    const schedule = [
+      { day: '周一', time: '20:00 - 23:30', content: `${cat} 日常排位 / 互动`, off: false },
+      { day: '周二', time: '20:00 - 23:30', content: `${cat} 娱乐开黑 / 弹幕整活`, off: false },
+      { day: '周三', time: '20:00 - 23:30', content: `${cat} 上分冲刺`, off: false },
+      { day: '周四', time: '休', content: '固定休息（以公告为准）', off: true },
+      { day: '周五', time: '20:00 - 24:00', content: '周末狂欢场 / 组排连麦', off: false },
+      { day: '周六', time: '19:30 - 24:00', content: `${cat} 水友赛 / 节目效果`, off: false },
+      { day: '周日', time: '20:00 - 23:30', content: '轻松聊天局 / 复盘总结', off: false },
+    ];
+    const notices = [
+      { date: '置顶', kind: '活动', text: row.announcement || `欢迎来到 ${cleanName} 主页！名场面切片、高清写真与表情包持续征集中。`, link: '#/submit', link_text: '去投稿' },
+      { date: '常驻', kind: '公告', text: `${row.schedule_text || '晚间常驻开播'}，临时请假或加播将第一时间更新在这里。`, link: '#/wall', link_text: '去留言' },
+    ];
+    const persona = [
+      { title: `${cat} 实力担当`, desc: `牛牛传媒 ${cat} 频道核心主播，日常操作与直播间互动节奏感十足。`, quote: `「欢迎来到 ${cleanName} 直播间！」` },
+      { title: `粉丝牌 · ${badge}`, desc: `弹幕氛围融洽又爱整活，新来的朋友刷几句就能快速融入 ${badge} 大家庭。`, quote: `「${badge} 集合，今天不准提前下班！」` },
+      { title: '高能节目效果', desc: '无论是逆风翻盘还是欢乐整活，名场面切片和表情包都持续更新在站点里。', quote: '「这波切片素材有了！」' },
+    ];
+    const milestones = [
+      { year: '2025', date: '加入牛牛', title: '加入牛牛传媒', desc: `正式亮相虎牙 ${row.room_id} 直播间，开启 ${cat} 直播之旅。`, stamp: 'ORIGIN' },
+      { year: '2025', date: '粉丝集结', title: `${badge} 粉丝牌成长`, desc: '直播间弹幕活跃度持续攀升，形成独具特色的黑话与互动文化。', stamp: 'GROWING' },
+      { year: '2026', date: '主页上线', title: '牛牛宇宙专属主页上线', desc: '实时接入虎牙数据看板，名场面放映室、写真画廊与应援墙正式开放。', stamp: 'LIVE NOW' },
+    ];
+    return { schedule, notices, persona, milestones };
+  }
+
+  // 1. 初始化 10 位主播默认档案（幂等，不覆盖管理员已修改内容）
+  const now = Date.now();
+  const insStar = cdb.prepare(`
+    INSERT OR IGNORE INTO star_profiles (
+      slug, room_id, name, badge_name, role, category, is_core, orbit_tier, orbit_angle,
+      theme_key, accent_color, tagline, bio, schedule_text, announcement, tags_json, cover_url, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?)
+  `);
+  for (const s of STAR_ROSTER) {
+    insStar.run(
+      s.slug, s.room_id, s.name, s.badge_name, s.role, s.category, s.is_core, s.orbit_tier, s.orbit_angle,
+      s.theme_key, s.accent_color, s.tagline, s.bio, s.schedule_text, s.announcement,
+      JSON.stringify(s.tags || []), now
+    );
+  }
+
+  // 2. 初始化总站长账号（仅当 admin_users 为空时创建一次）
+  const adminCountRow = cdb.prepare('SELECT COUNT(*) AS c FROM admin_users').get();
+  if (!adminCountRow || Number(adminCountRow.c) === 0) {
+    const initUser = safeStr(process.env.COSMOS_ADMIN_USER || 'admin', 32) || 'admin';
+    const initPass = String(process.env.COSMOS_ADMIN_PASSWORD || '').trim() || crypto.randomBytes(9).toString('base64url');
+    cdb.prepare(`
+      INSERT INTO admin_users (username, display_name, password_hash, role, allowed_stars, disabled, created_at)
+      VALUES (?, ?, ?, 'super_admin', '["*"]', 0, ?)
+    `).run(initUser, '牛牛宇宙总站长', hashPassword(initPass), now);
+    const credFile = path.join(dataDir, '.cosmos_init_admin.txt');
+    try {
+      fs.writeFileSync(credFile, `username=${initUser}\npassword=${initPass}\ncreated_at=${new Date(now).toISOString()}\n`, { mode: 0o600 });
+    } catch {}
+    log(`[cosmos] initialized super_admin account "${initUser}" (credentials saved to ${credFile})`);
+  }
+
+  // 3. 首发示例应援留言（仅当 wall_notes 为空时写入 3 条欢迎语，避免空页冷启动）
+  const noteCountRow = cdb.prepare('SELECT COUNT(*) AS c FROM wall_notes').get();
+  if (!noteCountRow || Number(noteCountRow.c) === 0) {
+    const insNote = cdb.prepare(`
+      INSERT INTO wall_notes (star_slug, nick, huya_uid, content, pinned, likes, status, created_at)
+      VALUES (?, ?, '', ?, 1, ?, 'approved', ?)
+    `);
+    insNote.run('liaoliao', '牛牛宇宙值班员', '欢迎来到「了了」的法式胶片画报星球！名场面切片、高清壁纸和表情包正在火热征集中，快来留下你的第一张应援信签吧！', 12, now - 600000);
+    insNote.run('qiaoqiao', '牛牛宇宙值班员', '欢迎光临乔乔乔大王的奶油猫咖星球！ihu 们可以在这里翻梗、收表情包，也可以直接免注册留一句话上墙！', 9, now - 540000);
+    insNote.run('huashengmi', '牛牛宇宙值班员', '米崽集合！花生米的暖阳手账星球开张啦，欢迎贴便签、分享可爱壁纸和名场面！', 8, now - 480000);
+  }
+
+  // ---------- 辅助函数 ----------
+  function addAudit(admin, action, targetType, targetId, detail) {
+    try {
+      cdb.prepare(`
+        INSERT INTO audit_logs (admin_id, admin_name, action, target_type, target_id, detail, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `).run(admin.id, admin.display_name || admin.username, action, targetType, String(targetId || ''), safeStr(detail, 240), Date.now());
+    } catch {}
+  }
+
+  function getAdminFromReq(req) {
+    const cookies = parseCookies(req);
+    const token = String(cookies.nn_admin_sid || '').trim();
+    if (!token || token.length < 20) return null;
+    const row = cdb.prepare(`
+      SELECT s.token, s.expires_at, u.id, u.username, u.display_name, u.role, u.allowed_stars, u.disabled
+      FROM admin_sessions s
+      JOIN admin_users u ON u.id = s.admin_id
+      WHERE s.token = ?
+    `).get(token);
+    if (!row) return null;
+    if (Number(row.disabled) || Number(row.expires_at) < Date.now()) {
+      try { cdb.prepare('DELETE FROM admin_sessions WHERE token = ?').run(token); } catch {}
+      return null;
+    }
+    const allowed = safeJsonParse(row.allowed_stars, []);
+    return {
+      id: Number(row.id),
+      username: String(row.username),
+      display_name: String(row.display_name),
+      role: String(row.role),
+      allowed_stars: Array.isArray(allowed) ? allowed : [],
+      token: String(row.token),
+    };
+  }
+
+  function canManageStar(admin, slug) {
+    if (!admin) return false;
+    if (admin.role === 'super_admin') return true;
+    if (admin.allowed_stars.includes('*')) return true;
+    return admin.allowed_stars.includes(String(slug));
+  }
+
+  function saveUploadedImage(dataUrl) {
+    const raw = String(dataUrl || '').trim();
+    const m = /^data:image\/(?:png|jpeg|jpg|gif|webp);base64,([A-Za-z0-9+/=\s]+)$/i.exec(raw);
+    if (!m) return { error: '仅支持 PNG / JPG / WebP / GIF 格式图片' };
+    const buf = Buffer.from(m[1].replace(/\s+/g, ''), 'base64');
+    if (!buf.length || buf.length > MAX_UPLOAD_BYTES) {
+      return { error: '图片大小不能超过 8MB' };
+    }
+    const info = detectImageType(buf);
+    if (!info) return { error: '无效的图片文件内容' };
+    const fname = `${Date.now().toString(36)}-${crypto.randomBytes(6).toString('hex')}${info.ext}`;
+    fs.writeFileSync(path.join(uploadsDir, fname), buf);
+    return { url: `/uploads/${fname}`, bytes: buf.length, ct: info.ct };
+  }
+
+  function serializeStarProfile(row, liveRoom) {
+    const roster = STAR_BY_SLUG.get(row.slug) || {};
+    const lr = liveRoom || null;
+    const isCore = Number(row.is_core) === 1;
+    const defaultCover = isCore ? '' : `/stars/${encodeURIComponent(row.slug)}/cover.jpg`;
+    const customCover = row.cover_url || '';
+    const defs = defaultModulesFor(row);
+    const parsedSchedule = safeJsonParse(row.schedule_json, null);
+    const parsedNotices = safeJsonParse(row.notices_json, null);
+    const parsedPersona = safeJsonParse(row.persona_json, null);
+    const parsedMilestones = safeJsonParse(row.milestones_json, null);
+    return {
+      slug: row.slug,
+      room_id: row.room_id,
+      name: row.name,
+      badge_name: row.badge_name || (lr && lr.badge_name) || '',
+      role: row.role,
+      category: row.category || (lr && lr.category) || '',
+      is_core: isCore,
+      orbit_tier: Number(row.orbit_tier) || 0,
+      orbit_angle: Number(row.orbit_angle) || 0,
+      theme_key: row.theme_key,
+      accent_color: row.accent_color,
+      tagline: row.tagline,
+      bio: row.bio,
+      schedule_text: row.schedule_text,
+      announcement: row.announcement,
+      tags: safeJsonParse(row.tags_json, roster.tags || []),
+      schedule: Array.isArray(parsedSchedule) && parsedSchedule.length ? parsedSchedule : defs.schedule,
+      notices: Array.isArray(parsedNotices) && parsedNotices.length ? parsedNotices : defs.notices,
+      persona: Array.isArray(parsedPersona) && parsedPersona.length ? parsedPersona : defs.persona,
+      milestones: Array.isArray(parsedMilestones) && parsedMilestones.length ? parsedMilestones : defs.milestones,
+      cover_url: customCover || defaultCover,
+      default_cover_url: defaultCover,
+      has_custom_cover: !!customCover,
+      avatar_proxy: `/api/room-avatar/${encodeURIComponent(row.room_id)}`,
+      huya_url: `https://www.huya.com/${encodeURIComponent(row.room_id)}`,
+      live: lr ? {
+        live_status: lr.live_status || 'OFF',
+        online_now: Number(lr.online_now) || 0,
+        fans: Number(lr.fans) || 0,
+        revenue: Number(lr.revenue) || 0,
+        gift_revenue: lr.gift_revenue != null ? Number(lr.gift_revenue) : Number(lr.revenue) || 0,
+        revenue_source: lr.revenue_source || 'gift',
+        chats: Number(lr.chats) || 0,
+        title: lr.title || '',
+      } : {
+        live_status: 'OFF',
+        online_now: 0,
+        fans: 0,
+        revenue: 0,
+        gift_revenue: 0,
+        revenue_source: 'gift',
+        chats: 0,
+        title: '',
+      },
+    };
+  }
+
+  function getLiveMap() {
+    try {
+      const ov = getLiveOverviewToday();
+      const map = new Map();
+      if (ov && Array.isArray(ov.rooms)) {
+        for (const r of ov.rooms) map.set(String(r.room_id), r);
+      }
+      return { overview: ov, byRoom: map };
+    } catch {
+      return { overview: null, byRoom: new Map() };
+    }
+  }
+
+  function buildCosmosHome() {
+    const { overview, byRoom } = getLiveMap();
+    const rows = cdb.prepare('SELECT * FROM star_profiles ORDER BY is_core DESC, orbit_tier ASC, orbit_angle ASC').all();
+    const countMap = new Map();
+    for (const t of [
+      ['memes', "SELECT star_slug, COUNT(*) AS c FROM memes WHERE status='approved' GROUP BY star_slug"],
+      ['clips', "SELECT star_slug, COUNT(*) AS c FROM clips WHERE status='approved' GROUP BY star_slug"],
+      ['gallery', "SELECT star_slug, COUNT(*) AS c FROM gallery_items WHERE status='approved' GROUP BY star_slug"],
+      ['notes', "SELECT star_slug, COUNT(*) AS c FROM wall_notes WHERE status='approved' GROUP BY star_slug"],
+    ]) {
+      for (const r of cdb.prepare(t[1]).all()) {
+        const cur = countMap.get(r.star_slug) || { memes: 0, clips: 0, gallery: 0, notes: 0 };
+        cur[t[0]] = Number(r.c) || 0;
+        countMap.set(r.star_slug, cur);
+      }
+    }
+
+    const stars = rows.map((row) => ({
+      ...serializeStarProfile(row, byRoom.get(String(row.room_id))),
+      counts: countMap.get(row.slug) || { memes: 0, clips: 0, gallery: 0, notes: 0 },
+    }));
+
+    const starNameMap = new Map(stars.map((s) => [s.slug, { name: s.name, accent_color: s.accent_color, avatar_proxy: s.avatar_proxy }]));
+    const allApprovedClips = cdb.prepare(`
+      SELECT id, star_slug, title, platform, url, cover_url, duration, tags, featured, author_nick,
+             bvid, description, play_count, pub_ts, source, created_at
+      FROM clips WHERE status = 'approved'
+      ORDER BY featured DESC, COALESCE(NULLIF(pub_ts, 0), created_at) DESC, play_count DESC LIMIT 360
+    `).all();
+    const totalClipsCount = Number((cdb.prepare("SELECT COUNT(*) AS c FROM clips WHERE status = 'approved'").get() || {}).c) || allApprovedClips.length;
+    // 保证每位主播在首页都有最多 6 条精选卡片，同时全部精选按最新排序
+    const perStarCount = new Map();
+    const latestClips = [];
+    for (const r of allApprovedClips) {
+      const c = perStarCount.get(r.star_slug) || 0;
+      if (c >= 6) continue;
+      perStarCount.set(r.star_slug, c + 1);
+      latestClips.push({ ...r, star: starNameMap.get(r.star_slug) || null });
+    }
+
+    const latestGallery = cdb.prepare(`
+      SELECT id, star_slug, kind, title, image_url, aspect, tags, author_nick, downloads, likes, created_at
+      FROM gallery_items WHERE status = 'approved'
+      ORDER BY created_at DESC LIMIT 9
+    `).all().map((r) => ({ ...r, star: starNameMap.get(r.star_slug) || null }));
+
+    const latestNotes = cdb.prepare(`
+      SELECT id, star_slug, nick, huya_uid, content, pinned, likes, created_at
+      FROM wall_notes WHERE status = 'approved'
+      ORDER BY pinned DESC, created_at DESC LIMIT 12
+    `).all().map((r) => ({ ...r, star: starNameMap.get(r.star_slug) || null }));
+
+    const T = (overview && overview.totals) || {};
+    const topRoom = (overview && Array.isArray(overview.rooms) && overview.rooms.length && Number(overview.rooms[0].revenue) > 0)
+      ? { nick: overview.rooms[0].nick, revenue: overview.rooms[0].revenue, slug: (STAR_BY_ROOM.get(String(overview.rooms[0].room_id)) || {}).slug || '' }
+      : null;
+
+    // 老板 vs 牛牛全员实时 KPI 战报
+    const duelBehind = { slug: 'dank1ng', name: 'DANK1NG', role: '黑心大老板', rev: 0, chats: 0, live: 0 };
+    const duelBoss = { slug: 'sudi', name: 'Karsamzing苏弟', role: '牛牛老板', rev: 0, chats: 0, live: 0 };
+    const duelStaff = { rev: 0, chats: 0, live: 0, count: 0, top: null };
+    for (const st of stars) {
+      const rev = Number(st.live && st.live.revenue) || 0;
+      const chats = Number(st.live && st.live.chats) || 0;
+      const isLive = st.live && st.live.live_status === 'ON' ? 1 : 0;
+      if (st.slug === 'dank1ng') {
+        duelBehind.rev = rev; duelBehind.chats = chats; duelBehind.live = isLive;
+      } else if (st.slug === 'sudi') {
+        duelBoss.rev = rev; duelBoss.chats = chats; duelBoss.live = isLive;
+      } else {
+        duelStaff.rev += rev; duelStaff.chats += chats; duelStaff.live += isLive; duelStaff.count++;
+        if (!duelStaff.top || rev > duelStaff.top.rev) {
+          duelStaff.top = { slug: st.slug, name: st.name.replace(/【牛牛】/g, ''), rev };
+        }
+      }
+    }
+    let duelHeadline = '牛牛全员齐心营业中，今天谁能拿下榜一？';
+    if (duelBehind.rev > duelBoss.rev + duelStaff.rev && duelBehind.rev > 0) {
+      duelHeadline = '黑心大老板降维打击，全员瑟瑟发抖';
+    } else if (duelStaff.rev > duelBoss.rev && duelStaff.rev >= duelBehind.rev && duelStaff.rev > 0) {
+      duelHeadline = duelStaff.top && duelStaff.top.rev > 0
+        ? `牛牛员工倒反天罡，${duelStaff.top.name} 带头反向养老板！`
+        : '牛牛员工倒反天罡，正在反向养老板！';
+    } else if (duelBoss.live === 0 && duelBehind.live === 0 && duelStaff.live > 0) {
+      duelHeadline = '两位老板带薪摸鱼中，全靠员工苦苦支撑';
+    } else if (duelBoss.rev >= duelStaff.rev && duelBoss.rev > 0) {
+      duelHeadline = '苏老板亲自下场扛 KPI，带头冲锋中';
+    } else if (duelBoss.live === 0 && duelBehind.live === 0 && duelStaff.live === 0) {
+      duelHeadline = '全员休整蓄力中，晚间黄金档见分晓';
+    }
+
+    // 实时弹幕气泡 & 高能礼物快讯
+    const rawPulse = typeof getLivePulse === 'function' ? (getLivePulse() || { chats: [], gifts: [] }) : { chats: [], gifts: [] };
+    const enrichPulse = (item) => {
+      const meta = STAR_BY_ROOM.get(String(item.room_id));
+      return {
+        ...item,
+        star_slug: meta ? meta.slug : '',
+        star_name: meta ? meta.name.replace(/【牛牛】/g, '') : '',
+        accent_color: meta ? meta.accent_color : '#FF6A1A',
+      };
+    };
+
+    return {
+      generated_at: Date.now(),
+      telemetry: {
+        revenue: Number(T.revenue) || 0,
+        gift_revenue: T.gift_revenue != null ? Number(T.gift_revenue) : (Number(T.revenue) || 0),
+        revenue_source: T.revenue_source || 'gift',
+        chats: Number(T.chats) || 0,
+        live_rooms: Number(T.live_rooms) || 0,
+        total_rooms: stars.length,
+        active_users: Number(T.active_users) || 0,
+        top_room: topRoom,
+      },
+      boss_duel: {
+        behind: duelBehind,
+        boss: duelBoss,
+        staff: duelStaff,
+        total_rev: duelBehind.rev + duelBoss.rev + duelStaff.rev,
+        headline: duelHeadline,
+      },
+      pulse: {
+        chats: (rawPulse.chats || []).map(enrichPulse),
+        gifts: (rawPulse.gifts || []).map(enrichPulse),
+      },
+      stars,
+      highlights: {
+        clips: latestClips,
+        clips_total: totalClipsCount,
+        gallery: latestGallery,
+        notes: latestNotes,
+      },
+    };
+  }
+
+  function buildStarDetail(slug) {
+    const cleanSlug = String(slug || '').trim().toLowerCase();
+    const row = cdb.prepare('SELECT * FROM star_profiles WHERE slug = ?').get(cleanSlug);
+    if (!row) return null;
+    const { byRoom } = getLiveMap();
+    const star = serializeStarProfile(row, byRoom.get(String(row.room_id)));
+
+    const memes = cdb.prepare(`
+      SELECT id, term, meaning, category, example, author_nick, created_at
+      FROM memes WHERE star_slug = ? AND status = 'approved'
+      ORDER BY id DESC LIMIT 100
+    `).all(cleanSlug);
+
+    const clips = cdb.prepare(`
+      SELECT id, title, platform, url, cover_url, duration, tags, featured, author_nick,
+             bvid, description, play_count, pub_ts, source, created_at
+      FROM clips WHERE star_slug = ? AND status = 'approved'
+      ORDER BY featured DESC, COALESCE(NULLIF(pub_ts, 0), created_at) DESC, play_count DESC LIMIT 200
+    `).all(cleanSlug);
+
+    const gallery = cdb.prepare(`
+      SELECT id, kind, title, image_url, aspect, tags, author_nick, source_url, downloads, likes, created_at
+      FROM gallery_items WHERE star_slug = ? AND status = 'approved'
+      ORDER BY created_at DESC LIMIT 120
+    `).all(cleanSlug);
+
+    const rawNotes = cdb.prepare(`
+      SELECT id, nick, huya_uid, content, pinned, likes, created_at
+      FROM wall_notes WHERE star_slug = ? AND status = 'approved'
+      ORDER BY pinned DESC, created_at DESC LIMIT 100
+    `).all(cleanSlug);
+
+    const notes = rawNotes.map((n) => {
+      let chatCount = 0;
+      if (n.huya_uid && getUserChatCountInRoom) {
+        try { chatCount = Number(getUserChatCountInRoom(String(n.huya_uid), String(row.room_id))) || 0; } catch {}
+      }
+      return { ...n, verified_chats: chatCount };
+    });
+
+    const allStars = cdb.prepare('SELECT slug, room_id, name, badge_name, is_core, theme_key, accent_color FROM star_profiles ORDER BY is_core DESC, orbit_tier ASC, orbit_angle ASC').all()
+      .map((s) => ({
+        ...s,
+        is_core: Number(s.is_core) === 1,
+        avatar_proxy: `/api/room-avatar/${encodeURIComponent(s.room_id)}`,
+        live_status: (byRoom.get(String(s.room_id)) || {}).live_status || 'OFF',
+      }));
+
+    return {
+      star,
+      memes,
+      clips,
+      wallpapers: gallery.filter((g) => g.kind === 'wallpaper'),
+      stickers: gallery.filter((g) => g.kind === 'sticker'),
+      fanart: gallery.filter((g) => g.kind === 'fanart'),
+      notes,
+      siblings: allStars,
+    };
+  }
+
+  // ---------- 静态上传文件出流（支持图片与 MP4/WebM HTTP Range 流式播放） ----------
+  function serveUpload(req, res, filename) {
+    const clean = String(filename || '').trim();
+    if (!/^[a-z0-9_-]+\.(?:png|jpg|gif|webp|mp4|webm)$/i.test(clean)) {
+      res.writeHead(404, { 'Cache-Control': 'no-store' });
+      res.end();
+      return;
+    }
+    const full = path.join(uploadsDir, clean);
+    let st;
+    try { st = fs.statSync(full); } catch {
+      res.writeHead(404, { 'Cache-Control': 'no-store' });
+      res.end();
+      return;
+    }
+    if (!st.isFile()) {
+      res.writeHead(404, { 'Cache-Control': 'no-store' });
+      res.end();
+      return;
+    }
+    const ext = path.extname(clean).toLowerCase();
+    const ctMap = {
+      '.png': 'image/png',
+      '.jpg': 'image/jpeg',
+      '.gif': 'image/gif',
+      '.webp': 'image/webp',
+      '.mp4': 'video/mp4',
+      '.webm': 'video/webm',
+    };
+    const ct = ctMap[ext] || 'application/octet-stream';
+    const total = st.size;
+    const rangeHdr = req.headers.range;
+    if (rangeHdr && (ext === '.mp4' || ext === '.webm')) {
+      const m = String(rangeHdr).match(/^bytes=(\d*)-(\d*)$/);
+      if (m) {
+        const start = m[1] ? parseInt(m[1], 10) : 0;
+        const end = m[2] ? Math.min(parseInt(m[2], 10), total - 1) : total - 1;
+        if (start >= 0 && start <= end && end < total) {
+          res.writeHead(206, {
+            'Content-Type': ct,
+            'Content-Range': `bytes ${start}-${end}/${total}`,
+            'Accept-Ranges': 'bytes',
+            'Content-Length': end - start + 1,
+            'Cache-Control': 'public, max-age=31536000, immutable',
+          });
+          if (req.method === 'HEAD') { res.end(); return; }
+          fs.createReadStream(full, { start, end }).pipe(res);
+          return;
+        }
+      }
+    }
+    res.writeHead(200, {
+      'Content-Type': ct,
+      'Accept-Ranges': 'bytes',
+      'Cache-Control': 'public, max-age=31536000, immutable',
+      'Content-Length': total,
+    });
+    if (req.method === 'HEAD') { res.end(); return; }
+    fs.createReadStream(full).pipe(res);
+  }
+
+  // ---------- B站切片全自动同步引擎 + SSRF 安全封面代理 ----------
+  const BILI_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+  const BILI_ALLOWED_HOSTS = new Set(['i0.hdslb.com', 'i1.hdslb.com', 'i2.hdslb.com', 'archive.biliimg.com', 's1.hdslb.com', 's2.hdslb.com']);
+  const BILI_CONTEXT_RE = /牛牛|苏弟|苏哥|danking|蛋神|蛋总|蛋肯|虎牙|团播|解说杯|花生米|鲤鱼炫|乔乔乔大王|扎啤|邦邦|小唯|小爽|电饭煲|豆奶|米崽|护苏宝|冷库冻蛋|自游切片|瓦片君|橙留香|璀璨星光|鸭鸭蛋|牛人|egg|瓦解说/i;
+  const BILI_VOD_RE = /直播回放|全程录播|弹幕版\]|\[202\d-\d{2}-\d{2}/i;
+
+  const BILI_STAR_RULES = {
+    liaoliao:   { queries: ['牛牛传媒', '无畏契约护苏宝', '自游切片', '冷库冻蛋', '你似那璀璨星光', 'FPS蛋舰长', '了了牛牛', '怪人协会 面试'], match: /(?<![不完死得算疯哭笑跑走])了了/ },
+    liyuxuan:   { queries: ['鲤鱼炫', '牛牛 鲤鱼炫'], match: /鲤鱼炫|炫姐/ },
+    qiaoqiao:   { queries: ['乔乔乔大王', '乔乔 牛牛', '乔乔 虎牙'], match: /乔乔/ },
+    huashengmi: { queries: ['牛牛 花生米', '花生米 虎牙'], match: /花生米/ },
+    xiaowei:    { queries: ['牛牛 小唯', '小唯 虎牙'], match: /小唯/ },
+    bangbang:   { queries: ['牛牛 邦邦', '邦邦 虎牙'], match: /邦邦/ },
+    kevin:      { queries: ['扎啤哥 凯文', '牛牛 凯文'], match: /凯文|扎啤/ },
+    xiaoshuang: { queries: ['牛牛 小爽', '小爽 虎牙', '小爽 跑路'], match: /小爽/ },
+  };
+
+  function stripBiliHtml(str) {
+    return String(str || '')
+      .replace(/<[^>]+>/g, '')
+      .replace(/&amp;/g, '&')
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;/g, "'")
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function parseBiliDurSec(durStr) {
+    const parts = String(durStr || '').split(':').map((x) => parseInt(x, 10) || 0);
+    if (parts.length === 2) return parts[0] * 60 + parts[1];
+    if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+    return 0;
+  }
+
+  function fmtBiliDur(durStr) {
+    const sec = parseBiliDurSec(durStr);
+    if (!sec) return String(durStr || '');
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  }
+
+  function normalizeBiliCover(rawPic) {
+    let u = String(rawPic || '').trim();
+    if (!u) return '';
+    if (u.startsWith('//')) u = 'https:' + u;
+    if (u.startsWith('http://')) u = 'https://' + u.slice(7);
+    try {
+      const parsed = new URL(u);
+      if (!BILI_ALLOWED_HOSTS.has(parsed.hostname.toLowerCase())) return '';
+      return '/api/bili-cover?url=' + encodeURIComponent(u);
+    } catch {
+      return '';
+    }
+  }
+
+  async function serveBiliCover(req, res, rawUrl) {
+    let target;
+    try {
+      target = new URL(String(rawUrl || '').trim());
+    } catch {
+      res.writeHead(400, { 'Cache-Control': 'no-store' });
+      res.end();
+      return;
+    }
+    if ((target.protocol !== 'https:' && target.protocol !== 'http:') || !BILI_ALLOWED_HOSTS.has(target.hostname.toLowerCase())) {
+      res.writeHead(403, { 'Cache-Control': 'no-store' });
+      res.end();
+      return;
+    }
+    const fetchUrl = target.toString().includes('@') ? target.toString() : `${target.toString()}@640w_400h_1c.webp`;
+    const key = crypto.createHash('sha1').update(fetchUrl).digest('hex');
+    const cachedPath = path.join(biliCacheDir, `${key}.img`);
+    try {
+      const st = fs.statSync(cachedPath);
+      if (st.isFile() && st.size > 100) {
+        res.writeHead(200, {
+          'Content-Type': 'image/webp',
+          'Content-Length': st.size,
+          'Cache-Control': 'public, max-age=604800, immutable',
+        });
+        if (req.method === 'HEAD') { res.end(); return; }
+        fs.createReadStream(cachedPath).pipe(res);
+        return;
+      }
+    } catch {}
+
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 8000);
+      const upstream = await fetch(fetchUrl, {
+        signal: ctrl.signal,
+        headers: { 'User-Agent': BILI_UA, 'Referer': 'https://www.bilibili.com/' },
+      });
+      clearTimeout(timer);
+      if (!upstream.ok) {
+        res.writeHead(502, { 'Cache-Control': 'public, max-age=60' });
+        res.end();
+        return;
+      }
+      const ct = upstream.headers.get('content-type') || 'image/webp';
+      const buf = Buffer.from(await upstream.arrayBuffer());
+      if (buf.length > 100 && buf.length < 3 * 1024 * 1024) {
+        try { fs.writeFileSync(cachedPath, buf); } catch {}
+      }
+      res.writeHead(200, {
+        'Content-Type': ct,
+        'Content-Length': buf.length,
+        'Cache-Control': 'public, max-age=604800, immutable',
+      });
+      if (req.method === 'HEAD') { res.end(); return; }
+      res.end(buf);
+    } catch {
+      res.writeHead(504, { 'Cache-Control': 'no-store' });
+      res.end();
+    }
+  }
+
+  let biliSyncRunning = false;
+  let lastBiliSyncAt = 0;
+
+  async function syncBiliClips(targetSlug = '') {
+    if (biliSyncRunning) return { ok: false, error: '同步正在进行中，请稍候' };
+    biliSyncRunning = true;
+    try {
+      const spiRes = await fetch('https://api.bilibili.com/x/frontend/finger/spi', {
+        headers: { 'User-Agent': BILI_UA },
+      });
+      const spiJson = await spiRes.json().catch(() => null);
+      const b3 = spiJson && spiJson.data && spiJson.data.b_3;
+      const b4 = spiJson && spiJson.data && spiJson.data.b_4;
+      if (!b3) return { ok: false, error: '无法初始化 B站公开检索会话' };
+      const cookie = `buvid3=${b3}; buvid4=${b4 || ''}`;
+
+      const slugs = targetSlug && BILI_STAR_RULES[targetSlug] ? [targetSlug] : Object.keys(BILI_STAR_RULES);
+      const queryCache = new Map();
+
+      async function searchBili(kw, order = 'pubdate', page = 1) {
+        const ck = `${kw}|${order}|${page}`;
+        if (queryCache.has(ck)) return queryCache.get(ck);
+        const url = `https://api.bilibili.com/x/web-interface/search/type?search_type=video&keyword=${encodeURIComponent(kw)}&order=${order}&page=${page}&page_size=25`;
+        const r = await fetch(url, {
+          headers: { 'User-Agent': BILI_UA, 'Referer': 'https://search.bilibili.com/', 'Cookie': cookie },
+        });
+        const j = await r.json().catch(() => null);
+        const list = (j && j.code === 0 && j.data && Array.isArray(j.data.result)) ? j.data.result : [];
+        queryCache.set(ck, list);
+        await new Promise((res) => setTimeout(res, 220));
+        return list;
+      }
+
+      let added = 0;
+      let updated = 0;
+      const perStar = {};
+
+      // 兼顾「最新发布」与「高播放经典名场面」，并汇总为共享候选池（绕过 B站对“了”字的停用词忽略）
+      const allPool = new Map();
+      const deepKws = new Set(['牛牛传媒', '无畏契约护苏宝', '自游切片', '冷库冻蛋', '你似那璀璨星光', 'FPS蛋舰长']);
+      for (const slug of slugs) {
+        const qList = BILI_STAR_RULES[slug].queries;
+        for (let qi = 0; qi < qList.length; qi++) {
+          const kw = qList[qi];
+          const modes = deepKws.has(kw)
+            ? [['pubdate', 1], ['pubdate', 2], ['click', 1], ['click', 2]]
+            : (qi === 0 ? [['pubdate', 1], ['pubdate', 2], ['click', 1]] : [['pubdate', 1], ['click', 1]]);
+          for (const [ord, pg] of modes) {
+            const items = await searchBili(kw, ord, pg);
+            for (const x of items) {
+              const bvid = String(x.bvid || '').trim();
+              if (bvid && !allPool.has(bvid)) allPool.set(bvid, x);
+            }
+          }
+        }
+      }
+      const poolItems = Array.from(allPool.values());
+
+      for (const slug of slugs) {
+        const rule = BILI_STAR_RULES[slug];
+        const blocked = new Set(cdb.prepare('SELECT bvid FROM bili_blocked WHERE star_slug = ?').all(slug).map((x) => x.bvid));
+        const byBvid = new Map();
+
+        for (const x of poolItems) {
+          const bvid = String(x.bvid || '').trim();
+          if (!bvid || blocked.has(bvid) || byBvid.has(bvid)) continue;
+          const title = stripBiliHtml(x.title);
+          const rawDesc = stripBiliHtml(x.description);
+          const author = stripBiliHtml(x.author);
+          const tag = stripBiliHtml(x.tag);
+          const hay = `${title} ${rawDesc} ${author} ${tag}`;
+          if (!rule.match.test(`${title} ${rawDesc}`)) continue;
+          if (!BILI_CONTEXT_RE.test(hay)) continue;
+          const durSec = parseBiliDurSec(x.duration);
+          if (durSec > 40 * 60 || BILI_VOD_RE.test(title)) continue;
+          const cover = normalizeBiliCover(x.pic);
+          if (!cover) continue;
+          const cleanDesc = (rawDesc && rawDesc !== '-' && rawDesc.toLowerCase() !== 'none')
+            ? rawDesc.slice(0, 140)
+            : `UP主 ${author} 分享的 B站精选切片${tag ? ' · ' + tag.split(',').slice(0, 3).join(' / ') : ''}`;
+          byBvid.set(bvid, {
+            bvid,
+            title: title.slice(0, 88),
+            description: cleanDesc,
+            url: `https://www.bilibili.com/video/${bvid}`,
+            cover_url: cover,
+            duration: fmtBiliDur(x.duration),
+            tags: tag.split(',').filter(Boolean).slice(0, 4).join(','),
+            author_nick: author.slice(0, 28) || 'B站UP主',
+            play_count: Number(x.play) || 0,
+            pub_ts: (Number(x.pubdate) || 0) * 1000,
+          });
+        }
+
+        const picked = Array.from(byBvid.values())
+          .sort((a, b) => (b.pub_ts - a.pub_ts) || (b.play_count - a.play_count))
+          .slice(0, 60);
+
+        let starAdded = 0;
+        for (const c of picked) {
+          const exists = cdb.prepare('SELECT id FROM clips WHERE star_slug = ? AND bvid = ?').get(slug, c.bvid);
+          if (exists) {
+            cdb.prepare(`
+              UPDATE clips SET title = ?, description = ?, cover_url = ?, duration = ?, tags = ?, author_nick = ?, play_count = ?, pub_ts = ?
+              WHERE id = ?
+            `).run(c.title, c.description, c.cover_url, c.duration, c.tags, c.author_nick, c.play_count, c.pub_ts, exists.id);
+            updated++;
+          } else {
+            cdb.prepare(`
+              INSERT INTO clips (star_slug, title, platform, url, cover_url, duration, tags, featured, author_nick, status, bvid, description, play_count, pub_ts, source, created_at)
+              VALUES (?, ?, 'bilibili', ?, ?, ?, ?, 0, ?, 'approved', ?, ?, ?, ?, 'bili_auto', ?)
+            `).run(slug, c.title, c.url, c.cover_url, c.duration, c.tags, c.author_nick, c.bvid, c.description, c.play_count, c.pub_ts, c.pub_ts || Date.now());
+            added++;
+            starAdded++;
+          }
+        }
+        perStar[slug] = { matched: picked.length, added: starAdded };
+      }
+
+      lastBiliSyncAt = Date.now();
+      if (log) log('info', `bili sync done: added=${added} updated=${updated}`);
+      return { ok: true, added, updated, per_star: perStar, synced_at: lastBiliSyncAt };
+    } catch (e) {
+      if (log) log('warn', `bili sync error: ${e.message}`);
+      return { ok: false, error: String(e.message || e) };
+    } finally {
+      biliSyncRunning = false;
+    }
+  }
+
+  // 启动 6 秒后若站内暂无 B站切片则自动补齐，之后每 2 小时静默增量同步
+  const biliBootTimer = setTimeout(() => {
+    try {
+      const cnt = Number((cdb.prepare("SELECT COUNT(*) AS c FROM clips WHERE source = 'bili_auto' AND status = 'approved'").get() || {}).c) || 0;
+      if (cnt < 6) syncBiliClips();
+    } catch {}
+  }, 6000);
+  const biliSyncTimer = setInterval(() => { syncBiliClips(); }, 2 * 3600 * 1000);
+
+  // ---------- HTTP 路由分发（返回 true 表示已处理） ----------
+  async function handleRequest(req, res, url, pathname, sendJson) {
+    if (pathname === '/api/bili-cover') {
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        sendJson(res, 405, { error: 'method not allowed' });
+        return true;
+      }
+      await serveBiliCover(req, res, url.searchParams.get('url') || '');
+      return true;
+    }
+
+    if (pathname.startsWith('/uploads/')) {
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        sendJson(res, 405, { error: 'method not allowed' });
+        return true;
+      }
+      serveUpload(req, res, pathname.slice('/uploads/'.length));
+      return true;
+    }
+
+    if (!pathname.startsWith('/api/cosmos') && !pathname.startsWith('/api/admin')) {
+      return false;
+    }
+
+    const ip = getClientIp(req);
+
+    // ===== 公开接口 =====
+    if (pathname === '/api/cosmos/home' && req.method === 'GET') {
+      sendJson(res, 200, buildCosmosHome());
+      return true;
+    }
+
+    const ms = pathname.match(/^\/api\/cosmos\/star\/([a-z0-9_-]+)$/i);
+    if (ms && req.method === 'GET') {
+      const detail = buildStarDetail(ms[1]);
+      if (!detail) { sendJson(res, 404, { error: 'star not found' }); return true; }
+      sendJson(res, 200, detail);
+      return true;
+    }
+
+    // 轻量免注册水友投稿（全量先审后发 + 限流）
+    if (pathname === '/api/cosmos/submit/wall' && req.method === 'POST') {
+      if (!checkRateLimit(ip, 'cosmos_submit', 8, 10 * 60 * 1000)) {
+        sendJson(res, 429, { error: '提交太频繁啦，请过几分钟再试' });
+        return true;
+      }
+      const body = await readJsonBody(req, 64 * 1024);
+      const slug = safeStr(body.star_slug, 32).toLowerCase();
+      const nick = safeStr(body.nick, 24);
+      const huyaUid = safeStr(body.huya_uid, 32).replace(/[^\d]/g, '');
+      const content = safeStr(body.content, 240);
+      if (!STAR_BY_SLUG.has(slug)) { sendJson(res, 400, { error: '无效的主播星球' }); return true; }
+      if (!nick || nick.length < 1) { sendJson(res, 400, { error: '请填写你的昵称' }); return true; }
+      if (!content || content.length < 2) { sendJson(res, 400, { error: '应援留言至少写 2 个字哦' }); return true; }
+      const ipHash = crypto.createHash('sha1').update(String(ip)).digest('hex').slice(0, 12);
+      const info = cdb.prepare(`
+        INSERT INTO wall_notes (star_slug, nick, huya_uid, content, pinned, likes, status, ip_hash, created_at)
+        VALUES (?, ?, ?, ?, 0, 0, 'pending', ?, ?)
+      `).run(slug, nick, huyaUid, content, ipHash, Date.now());
+      sendJson(res, 201, { ok: true, id: Number(info.lastInsertRowid), status: 'pending', message: '留言已收到！管理员审核通过后就会挂上应援墙。' });
+      return true;
+    }
+
+    if (pathname === '/api/cosmos/submit/meme' && req.method === 'POST') {
+      if (!checkRateLimit(ip, 'cosmos_submit', 8, 10 * 60 * 1000)) {
+        sendJson(res, 429, { error: '投稿太频繁啦，请稍后再试' });
+        return true;
+      }
+      const body = await readJsonBody(req, 64 * 1024);
+      const slug = safeStr(body.star_slug, 32).toLowerCase();
+      const term = safeStr(body.term, 40);
+      const meaning = safeStr(body.meaning, 260);
+      const category = safeStr(body.category || '弹幕黑话', 20) || '弹幕黑话';
+      const example = safeStr(body.example, 160);
+      const authorNick = safeStr(body.author_nick || '匿名水友', 24) || '匿名水友';
+      if (!STAR_BY_SLUG.has(slug)) { sendJson(res, 400, { error: '无效的主播星球' }); return true; }
+      if (!term || !meaning) { sendJson(res, 400, { error: '请填写梗名和解释' }); return true; }
+      const info = cdb.prepare(`
+        INSERT INTO memes (star_slug, term, meaning, category, example, author_nick, status, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, 'pending', ?)
+      `).run(slug, term, meaning, category, example, authorNick, Date.now());
+      sendJson(res, 201, { ok: true, id: Number(info.lastInsertRowid), status: 'pending', message: '新梗已投稿，审核通过后将收录到梗百科！' });
+      return true;
+    }
+
+    if (pathname === '/api/cosmos/submit/clip' && req.method === 'POST') {
+      if (!checkRateLimit(ip, 'cosmos_submit', 8, 10 * 60 * 1000)) {
+        sendJson(res, 429, { error: '投稿太频繁啦，请稍后再试' });
+        return true;
+      }
+      const body = await readJsonBody(req, MAX_JSON_BODY);
+      const slug = safeStr(body.star_slug, 32).toLowerCase();
+      const title = safeStr(body.title, 80);
+      const clipUrl = safeHttpUrl(body.url);
+      const duration = safeStr(body.duration, 16);
+      const tags = safeStr(body.tags, 60);
+      const authorNick = safeStr(body.author_nick || '匿名水友', 24) || '匿名水友';
+      if (!STAR_BY_SLUG.has(slug)) { sendJson(res, 400, { error: '无效的主播星球' }); return true; }
+      if (!title || !clipUrl) { sendJson(res, 400, { error: '请填写切片标题与有效的 B站/抖音/虎牙 链接' }); return true; }
+      let coverUrl = safeImageUrl(body.cover_url);
+      if (!coverUrl && body.cover_data) {
+        const up = saveUploadedImage(body.cover_data);
+        if (up.error) { sendJson(res, 400, { error: up.error }); return true; }
+        coverUrl = up.url;
+      }
+      const platform = safeStr(body.platform, 20) || detectPlatform(clipUrl);
+      const info = cdb.prepare(`
+        INSERT INTO clips (star_slug, title, platform, url, cover_url, duration, tags, featured, author_nick, status, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, 'pending', ?)
+      `).run(slug, title, platform, clipUrl, coverUrl, duration, tags, authorNick, Date.now());
+      sendJson(res, 201, { ok: true, id: Number(info.lastInsertRowid), status: 'pending', message: '名场面切片已投稿，审核通过后就会上架！' });
+      return true;
+    }
+
+    if (pathname === '/api/cosmos/submit/gallery' && req.method === 'POST') {
+      if (!checkRateLimit(ip, 'cosmos_upload', 6, 10 * 60 * 1000)) {
+        sendJson(res, 429, { error: '图片上传太频繁啦，请稍后再试' });
+        return true;
+      }
+      const body = await readJsonBody(req, MAX_JSON_BODY);
+      const slug = safeStr(body.star_slug, 32).toLowerCase();
+      const kindRaw = safeStr(body.kind, 20);
+      const kind = ['wallpaper', 'sticker', 'fanart'].includes(kindRaw) ? kindRaw : 'wallpaper';
+      const title = safeStr(body.title, 60);
+      const aspectRaw = safeStr(body.aspect, 16);
+      const aspect = ['desktop', 'mobile', 'square'].includes(aspectRaw) ? aspectRaw : (kind === 'sticker' ? 'square' : 'desktop');
+      const tags = safeStr(body.tags, 60);
+      const authorNick = safeStr(body.author_nick || '水友投稿', 24) || '水友投稿';
+      const sourceUrl = safeHttpUrl(body.source_url);
+      if (!STAR_BY_SLUG.has(slug)) { sendJson(res, 400, { error: '无效的主播星球' }); return true; }
+      if (!title) { sendJson(res, 400, { error: '请给作品起个名字' }); return true; }
+      let imageUrl = '';
+      if (body.image_data) {
+        const up = saveUploadedImage(body.image_data);
+        if (up.error) { sendJson(res, 400, { error: up.error }); return true; }
+        imageUrl = up.url;
+      } else {
+        imageUrl = safeImageUrl(body.image_url);
+      }
+      if (!imageUrl) { sendJson(res, 400, { error: '请上传图片文件' }); return true; }
+      const info = cdb.prepare(`
+        INSERT INTO gallery_items (star_slug, kind, title, image_url, aspect, tags, author_nick, source_url, status, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)
+      `).run(slug, kind, title, imageUrl, aspect, tags, authorNick, sourceUrl, Date.now());
+      sendJson(res, 201, { ok: true, id: Number(info.lastInsertRowid), status: 'pending', message: '图片投稿成功，管理员审核通过后就会公开展示！' });
+      return true;
+    }
+
+    const ml = pathname.match(/^\/api\/cosmos\/wall\/(\d+)\/like$/);
+    if (ml && req.method === 'POST') {
+      if (!checkRateLimit(ip, 'cosmos_like', 40, 60 * 1000)) {
+        sendJson(res, 429, { error: 'too many likes' });
+        return true;
+      }
+      const id = Number(ml[1]);
+      cdb.prepare("UPDATE wall_notes SET likes = likes + 1 WHERE id = ? AND status = 'approved'").run(id);
+      const r = cdb.prepare('SELECT likes FROM wall_notes WHERE id = ?').get(id);
+      sendJson(res, 200, { ok: true, likes: Number(r && r.likes) || 0 });
+      return true;
+    }
+
+    const md = pathname.match(/^\/api\/cosmos\/gallery\/(\d+)\/(download|like)$/);
+    if (md && req.method === 'POST') {
+      if (!checkRateLimit(ip, 'cosmos_like', 60, 60 * 1000)) {
+        sendJson(res, 429, { error: 'too many requests' });
+        return true;
+      }
+      const id = Number(md[1]);
+      const col = md[2] === 'download' ? 'downloads' : 'likes';
+      cdb.prepare(`UPDATE gallery_items SET ${col} = ${col} + 1 WHERE id = ? AND status = 'approved'`).run(id);
+      const r = cdb.prepare(`SELECT ${col} AS v FROM gallery_items WHERE id = ?`).get(id);
+      sendJson(res, 200, { ok: true, value: Number(r && r.v) || 0 });
+      return true;
+    }
+
+    // ===== 管理员认证接口 =====
+    if (pathname === '/api/admin/login' && req.method === 'POST') {
+      if (!checkRateLimit(ip, 'admin_login', 12, 10 * 60 * 1000)) {
+        sendJson(res, 429, { error: '登录尝试过多，请 10 分钟后再试' });
+        return true;
+      }
+      const body = await readJsonBody(req, 16 * 1024);
+      const username = safeStr(body.username, 32);
+      const password = String(body.password || '');
+      const user = cdb.prepare('SELECT * FROM admin_users WHERE username = ?').get(username);
+      if (!user || Number(user.disabled) || !verifyPassword(password, user.password_hash)) {
+        sendJson(res, 401, { error: '账号或密码错误' });
+        return true;
+      }
+      const token = crypto.randomBytes(32).toString('hex');
+      const nowMs = Date.now();
+      cdb.prepare('INSERT INTO admin_sessions (token, admin_id, expires_at, created_at) VALUES (?, ?, ?, ?)')
+        .run(token, user.id, nowMs + SESSION_TTL_MS, nowMs);
+      cdb.prepare('UPDATE admin_users SET last_login_at = ? WHERE id = ?').run(nowMs, user.id);
+      cdb.prepare('DELETE FROM admin_sessions WHERE expires_at < ?').run(nowMs);
+      const isHttps = String(req.headers['x-forwarded-proto'] || '').includes('https');
+      const cookie = `nn_admin_sid=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}${isHttps ? '; Secure' : ''}`;
+      sendJson(res, 200, {
+        ok: true,
+        admin: {
+          id: Number(user.id),
+          username: user.username,
+          display_name: user.display_name,
+          role: user.role,
+          allowed_stars: safeJsonParse(user.allowed_stars, []),
+        },
+      }, { 'Set-Cookie': cookie });
+      return true;
+    }
+
+    if (pathname === '/api/admin/logout' && req.method === 'POST') {
+      const admin = getAdminFromReq(req);
+      if (admin) {
+        cdb.prepare('DELETE FROM admin_sessions WHERE token = ?').run(admin.token);
+      }
+      sendJson(res, 200, { ok: true }, { 'Set-Cookie': 'nn_admin_sid=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0' });
+      return true;
+    }
+
+    if (pathname === '/api/admin/me' && req.method === 'GET') {
+      const admin = getAdminFromReq(req);
+      if (!admin) { sendJson(res, 401, { error: '未登录' }); return true; }
+      const stars = cdb.prepare('SELECT slug, room_id, name, badge_name, is_core, theme_key, accent_color FROM star_profiles ORDER BY is_core DESC, orbit_tier ASC, orbit_angle ASC').all()
+        .filter((s) => canManageStar(admin, s.slug))
+        .map((s) => ({ ...s, is_core: Number(s.is_core) === 1, avatar_proxy: `/api/room-avatar/${encodeURIComponent(s.room_id)}` }));
+      sendJson(res, 200, {
+        admin: {
+          id: admin.id,
+          username: admin.username,
+          display_name: admin.display_name,
+          role: admin.role,
+          allowed_stars: admin.allowed_stars,
+        },
+        manageable_stars: stars,
+      });
+      return true;
+    }
+
+    // 以下全部需要管理员登录态
+    const admin = getAdminFromReq(req);
+    if (!admin) {
+      sendJson(res, 401, { error: '请先登录管理员账号' });
+      return true;
+    }
+
+    // 上传图片（管理员直传）
+    if (pathname === '/api/admin/upload' && req.method === 'POST') {
+      const body = await readJsonBody(req, MAX_JSON_BODY);
+      const up = saveUploadedImage(body.image_data);
+      if (up.error) { sendJson(res, 400, { error: up.error }); return true; }
+      sendJson(res, 201, { ok: true, url: up.url, bytes: up.bytes });
+      return true;
+    }
+
+    // 待审核收件箱（按管理员权限过滤）
+    if (pathname === '/api/admin/pending' && req.method === 'GET') {
+      const filt = (rows) => rows.filter((r) => canManageStar(admin, r.star_slug));
+      const notes = filt(cdb.prepare("SELECT * FROM wall_notes WHERE status = 'pending' ORDER BY created_at DESC LIMIT 100").all());
+      const memes = filt(cdb.prepare("SELECT * FROM memes WHERE status = 'pending' ORDER BY created_at DESC LIMIT 100").all());
+      const clips = filt(cdb.prepare("SELECT * FROM clips WHERE status = 'pending' ORDER BY created_at DESC LIMIT 100").all());
+      const gallery = filt(cdb.prepare("SELECT * FROM gallery_items WHERE status = 'pending' ORDER BY created_at DESC LIMIT 100").all());
+      const approvedCount =
+        filt(cdb.prepare("SELECT star_slug FROM wall_notes WHERE status = 'approved'").all()).length +
+        filt(cdb.prepare("SELECT star_slug FROM memes WHERE status = 'approved'").all()).length +
+        filt(cdb.prepare("SELECT star_slug FROM clips WHERE status = 'approved'").all()).length +
+        filt(cdb.prepare("SELECT star_slug FROM gallery_items WHERE status = 'approved'").all()).length;
+      sendJson(res, 200, {
+        total: notes.length + memes.length + clips.length + gallery.length,
+        approved_total: approvedCount,
+        notes, memes, clips, gallery,
+      });
+      return true;
+    }
+
+    // 审核动作（通过 / 驳回 / 置顶 / 取消置顶 / 删除）
+    if (pathname === '/api/admin/moderate' && req.method === 'POST') {
+      const body = await readJsonBody(req, 32 * 1024);
+      const type = String(body.type || '');
+      const id = Number(body.id || 0);
+      const action = String(body.action || '');
+      const tableMap = { wall: 'wall_notes', meme: 'memes', clip: 'clips', gallery: 'gallery_items' };
+      const tbl = tableMap[type];
+      if (!tbl || !(id > 0)) { sendJson(res, 400, { error: '参数错误' }); return true; }
+      const item = cdb.prepare(`SELECT * FROM ${tbl} WHERE id = ?`).get(id);
+      if (!item) { sendJson(res, 404, { error: '记录不存在' }); return true; }
+      if (!canManageStar(admin, item.star_slug)) { sendJson(res, 403, { error: '无权管理该主播内容' }); return true; }
+
+      if (action === 'approve') {
+        cdb.prepare(`UPDATE ${tbl} SET status = 'approved' WHERE id = ?`).run(id);
+      } else if (action === 'reject') {
+        cdb.prepare(`UPDATE ${tbl} SET status = 'rejected' WHERE id = ?`).run(id);
+        if (tbl === 'clips' && item.bvid) {
+          cdb.prepare('INSERT OR IGNORE INTO bili_blocked (star_slug, bvid, created_at) VALUES (?, ?, ?)').run(item.star_slug, item.bvid, Date.now());
+        }
+      } else if (action === 'delete') {
+        cdb.prepare(`DELETE FROM ${tbl} WHERE id = ?`).run(id);
+        if (tbl === 'clips' && item.bvid) {
+          cdb.prepare('INSERT OR IGNORE INTO bili_blocked (star_slug, bvid, created_at) VALUES (?, ?, ?)').run(item.star_slug, item.bvid, Date.now());
+        }
+      } else if (action === 'pin' && tbl === 'wall_notes') {
+        cdb.prepare('UPDATE wall_notes SET pinned = 1 WHERE id = ?').run(id);
+      } else if (action === 'unpin' && tbl === 'wall_notes') {
+        cdb.prepare('UPDATE wall_notes SET pinned = 0 WHERE id = ?').run(id);
+      } else if (action === 'feature' && tbl === 'clips') {
+        cdb.prepare('UPDATE clips SET featured = 1 WHERE id = ?').run(id);
+      } else if (action === 'unfeature' && tbl === 'clips') {
+        cdb.prepare('UPDATE clips SET featured = 0 WHERE id = ?').run(id);
+      } else {
+        sendJson(res, 400, { error: '不支持的操作' });
+        return true;
+      }
+      addAudit(admin, `moderate:${action}`, type, id, `${item.star_slug}: ${item.title || item.term || item.content || ''}`);
+      sendJson(res, 200, { ok: true });
+      return true;
+    }
+
+    // 管理员查看单个主播完整内容（含已上架、待审核）
+    const mas = pathname.match(/^\/api\/admin\/star\/([a-z0-9_-]+)$/i);
+    if (mas && req.method === 'GET') {
+      const slug = mas[1].toLowerCase();
+      if (!canManageStar(admin, slug)) { sendJson(res, 403, { error: '无权查看该主播后台' }); return true; }
+      const profile = cdb.prepare('SELECT * FROM star_profiles WHERE slug = ?').get(slug);
+      if (!profile) { sendJson(res, 404, { error: 'star not found' }); return true; }
+      const isCore = Number(profile.is_core) === 1;
+      const defaultCover = isCore ? '' : `/stars/${encodeURIComponent(profile.slug)}/cover.jpg`;
+      const defs = defaultModulesFor(profile);
+      const parsedSchedule = safeJsonParse(profile.schedule_json, null);
+      const parsedNotices = safeJsonParse(profile.notices_json, null);
+      const parsedPersona = safeJsonParse(profile.persona_json, null);
+      const parsedMilestones = safeJsonParse(profile.milestones_json, null);
+      sendJson(res, 200, {
+        profile: {
+          ...profile,
+          tags: safeJsonParse(profile.tags_json, []),
+          schedule: Array.isArray(parsedSchedule) && parsedSchedule.length ? parsedSchedule : defs.schedule,
+          notices: Array.isArray(parsedNotices) && parsedNotices.length ? parsedNotices : defs.notices,
+          persona: Array.isArray(parsedPersona) && parsedPersona.length ? parsedPersona : defs.persona,
+          milestones: Array.isArray(parsedMilestones) && parsedMilestones.length ? parsedMilestones : defs.milestones,
+          is_core: isCore,
+          avatar_proxy: `/api/room-avatar/${encodeURIComponent(profile.room_id)}`,
+          default_cover_url: defaultCover,
+          effective_cover_url: profile.cover_url || defaultCover,
+          has_custom_cover: !!profile.cover_url,
+        },
+        memes: cdb.prepare("SELECT * FROM memes WHERE star_slug = ? AND status != 'rejected' ORDER BY id DESC LIMIT 120").all(slug),
+        clips: cdb.prepare("SELECT * FROM clips WHERE star_slug = ? AND status != 'rejected' ORDER BY featured DESC, id DESC LIMIT 120").all(slug),
+        gallery: cdb.prepare("SELECT * FROM gallery_items WHERE star_slug = ? AND status != 'rejected' ORDER BY id DESC LIMIT 150").all(slug),
+        notes: cdb.prepare("SELECT * FROM wall_notes WHERE star_slug = ? AND status != 'rejected' ORDER BY pinned DESC, id DESC LIMIT 120").all(slug),
+      });
+      return true;
+    }
+
+    // 管理员保存结构化模块（每周排班 / 公告请假时间线 / 人设标签卡 / 高光里程碑）
+    const mamod = pathname.match(/^\/api\/admin\/star\/([a-z0-9_-]+)\/modules$/i);
+    if (mamod && req.method === 'POST') {
+      const slug = mamod[1].toLowerCase();
+      if (!canManageStar(admin, slug)) { sendJson(res, 403, { error: '无权编辑该主播模块' }); return true; }
+      const existing = cdb.prepare('SELECT schedule_json, notices_json, persona_json, milestones_json FROM star_profiles WHERE slug = ?').get(slug);
+      if (!existing) { sendJson(res, 404, { error: 'star not found' }); return true; }
+      const body = await readJsonBody(req, 512 * 1024);
+      let nextSched = existing.schedule_json || '';
+      let nextNotices = existing.notices_json || '';
+      let nextPersona = existing.persona_json || '';
+      let nextMiles = existing.milestones_json || '';
+
+      if (Array.isArray(body.schedule)) {
+        const clean = body.schedule.slice(0, 7).map((it, idx) => ({
+          day: safeStr(it && it.day, 12) || ['周一','周二','周三','周四','周五','周六','周日'][idx],
+          time: safeStr(it && it.time, 24) || '休',
+          content: safeStr(it && it.content, 48) || '',
+          off: !!(it && it.off),
+        }));
+        nextSched = JSON.stringify(clean);
+      }
+      if (Array.isArray(body.notices)) {
+        const clean = body.notices.slice(0, 12).map((it) => ({
+          date: safeStr(it && it.date, 16) || '最新',
+          kind: ['活动', '请假', '公告'].includes(String(it && it.kind)) ? String(it.kind) : '公告',
+          text: safeStr(it && it.text, 160),
+          link: safeStr(it && it.link, 120),
+          link_text: safeStr(it && it.link_text, 20),
+        })).filter((x) => x.text);
+        nextNotices = JSON.stringify(clean);
+      }
+      if (Array.isArray(body.persona)) {
+        const clean = body.persona.slice(0, 4).map((it) => ({
+          title: safeStr(it && it.title, 24),
+          desc: safeStr(it && it.desc, 120),
+          quote: safeStr(it && it.quote, 60),
+        })).filter((x) => x.title);
+        nextPersona = JSON.stringify(clean);
+      }
+      if (Array.isArray(body.milestones)) {
+        const clean = body.milestones.slice(0, 12).map((it) => ({
+          year: safeStr(it && it.year, 8) || '2026',
+          date: safeStr(it && it.date, 16),
+          title: safeStr(it && it.title, 36),
+          desc: safeStr(it && it.desc, 140),
+          stamp: safeStr(it && it.stamp, 16) || 'HIGHLIGHT',
+        })).filter((x) => x.title);
+        nextMiles = JSON.stringify(clean);
+      }
+      cdb.prepare(`
+        UPDATE star_profiles
+        SET schedule_json = ?, notices_json = ?, persona_json = ?, milestones_json = ?, updated_at = ?
+        WHERE slug = ?
+      `).run(nextSched, nextNotices, nextPersona, nextMiles, Date.now(), slug);
+      addAudit(admin, 'update_modules', 'star', slug, Object.keys(body).join(','));
+      sendJson(res, 200, { ok: true });
+      return true;
+    }
+
+    // 管理员上传/替换/恢复主播封面照片（覆盖首页卡片与独立站主视觉）
+    const macov = pathname.match(/^\/api\/admin\/star\/([a-z0-9_-]+)\/cover$/i);
+    if (macov && req.method === 'POST') {
+      const slug = macov[1].toLowerCase();
+      if (!canManageStar(admin, slug)) { sendJson(res, 403, { error: '无权修改该主播封面' }); return true; }
+      const profile = cdb.prepare('SELECT slug, is_core FROM star_profiles WHERE slug = ?').get(slug);
+      if (!profile) { sendJson(res, 404, { error: 'star not found' }); return true; }
+      const body = await readJsonBody(req, MAX_JSON_BODY);
+      const defaultCover = Number(profile.is_core) === 1 ? '' : `/stars/${encodeURIComponent(slug)}/cover.jpg`;
+      if (body.reset === true) {
+        cdb.prepare('UPDATE star_profiles SET cover_url = ?, updated_at = ? WHERE slug = ?').run('', Date.now(), slug);
+        addAudit(admin, 'reset_cover', 'star', slug, '恢复默认封面');
+        sendJson(res, 200, { ok: true, cover_url: defaultCover, has_custom_cover: false });
+        return true;
+      }
+      let nextUrl = '';
+      if (body.cover_data) {
+        const up = saveUploadedImage(body.cover_data);
+        if (up.error) { sendJson(res, 400, { error: up.error }); return true; }
+        nextUrl = up.url;
+      } else if (body.cover_url) {
+        nextUrl = safeImageUrl(body.cover_url);
+      }
+      if (!nextUrl) { sendJson(res, 400, { error: '请选择一张有效的图片文件' }); return true; }
+      cdb.prepare('UPDATE star_profiles SET cover_url = ?, updated_at = ? WHERE slug = ?').run(nextUrl, Date.now(), slug);
+      addAudit(admin, 'update_cover', 'star', slug, nextUrl);
+      sendJson(res, 200, { ok: true, cover_url: nextUrl, has_custom_cover: true });
+      return true;
+    }
+
+    // 管理员更新主播档案
+    const maprof = pathname.match(/^\/api\/admin\/star\/([a-z0-9_-]+)\/profile$/i);
+    if (maprof && req.method === 'POST') {
+      const slug = maprof[1].toLowerCase();
+      if (!canManageStar(admin, slug)) { sendJson(res, 403, { error: '无权编辑该主播档案' }); return true; }
+      const existing = cdb.prepare('SELECT cover_url FROM star_profiles WHERE slug = ?').get(slug);
+      const body = await readJsonBody(req, MAX_JSON_BODY);
+      const tagline = safeStr(body.tagline, 120);
+      const bio = safeStr(body.bio, 500);
+      const scheduleText = safeStr(body.schedule_text, 120);
+      const announcement = safeStr(body.announcement, 240);
+      const tagsArr = Array.isArray(body.tags)
+        ? body.tags.map((x) => safeStr(x, 20)).filter(Boolean).slice(0, 6)
+        : String(body.tags || '').split(/[,，\s]+/).map((x) => safeStr(x, 20)).filter(Boolean).slice(0, 6);
+      let coverUrl = existing ? (existing.cover_url || '') : '';
+      if (body.reset_cover === true) {
+        coverUrl = '';
+      } else if (body.cover_data) {
+        const up = saveUploadedImage(body.cover_data);
+        if (up.error) { sendJson(res, 400, { error: up.error }); return true; }
+        coverUrl = up.url;
+      } else if (body.cover_url !== undefined) {
+        coverUrl = safeImageUrl(body.cover_url);
+      }
+      cdb.prepare(`
+        UPDATE star_profiles
+        SET tagline = ?, bio = ?, schedule_text = ?, announcement = ?, tags_json = ?, cover_url = ?, updated_at = ?
+        WHERE slug = ?
+      `).run(tagline, bio, scheduleText, announcement, JSON.stringify(tagsArr), coverUrl, Date.now(), slug);
+      addAudit(admin, 'update_profile', 'star', slug, tagline);
+      sendJson(res, 200, { ok: true });
+      return true;
+    }
+
+    // 管理员直发梗 / 切片 / 图片壁纸表情包二创（直接 approved 上架）
+    const macreate = pathname.match(/^\/api\/admin\/star\/([a-z0-9_-]+)\/(memes|clips|gallery)$/i);
+    if (macreate && req.method === 'POST') {
+      const slug = macreate[1].toLowerCase();
+      const kindRoute = macreate[2].toLowerCase();
+      if (!canManageStar(admin, slug)) { sendJson(res, 403, { error: '无权发布该主播内容' }); return true; }
+      const body = await readJsonBody(req, MAX_JSON_BODY);
+      const tsNow = Date.now();
+
+      if (kindRoute === 'memes') {
+        const term = safeStr(body.term, 40);
+        const meaning = safeStr(body.meaning, 260);
+        const category = safeStr(body.category || '弹幕黑话', 20) || '弹幕黑话';
+        const example = safeStr(body.example, 160);
+        if (!term || !meaning) { sendJson(res, 400, { error: '请填写梗名和解释' }); return true; }
+        const info = cdb.prepare(`
+          INSERT INTO memes (star_slug, term, meaning, category, example, author_nick, status, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, 'approved', ?)
+        `).run(slug, term, meaning, category, example, admin.display_name || admin.username, tsNow);
+        addAudit(admin, 'create_meme', 'meme', info.lastInsertRowid, `${slug}: ${term}`);
+        sendJson(res, 201, { ok: true, id: Number(info.lastInsertRowid) });
+        return true;
+      }
+
+      if (kindRoute === 'clips') {
+        const title = safeStr(body.title, 80);
+        const clipUrl = safeClipUrl(body.url);
+        const duration = safeStr(body.duration, 16);
+        const tags = safeStr(body.tags, 60);
+        const featured = body.featured ? 1 : 0;
+        if (!title || !clipUrl) { sendJson(res, 400, { error: '请填写切片标题与有效链接' }); return true; }
+        let coverUrl = safeImageUrl(body.cover_url);
+        if (body.cover_data) {
+          const up = saveUploadedImage(body.cover_data);
+          if (up.error) { sendJson(res, 400, { error: up.error }); return true; }
+          coverUrl = up.url;
+        }
+        const platform = safeStr(body.platform, 20) || detectPlatform(clipUrl);
+        const info = cdb.prepare(`
+          INSERT INTO clips (star_slug, title, platform, url, cover_url, duration, tags, featured, author_nick, status, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'approved', ?)
+        `).run(slug, title, platform, clipUrl, coverUrl, duration, tags, featured, admin.display_name || admin.username, tsNow);
+        addAudit(admin, 'create_clip', 'clip', info.lastInsertRowid, `${slug}: ${title}`);
+        sendJson(res, 201, { ok: true, id: Number(info.lastInsertRowid) });
+        return true;
+      }
+
+      if (kindRoute === 'gallery') {
+        const kindRaw = safeStr(body.kind, 20);
+        const kind = ['wallpaper', 'sticker', 'fanart'].includes(kindRaw) ? kindRaw : 'wallpaper';
+        const title = safeStr(body.title, 60);
+        const aspectRaw = safeStr(body.aspect, 16);
+        const aspect = ['desktop', 'mobile', 'square'].includes(aspectRaw) ? aspectRaw : (kind === 'sticker' ? 'square' : 'desktop');
+        const tags = safeStr(body.tags, 60);
+        const authorNick = safeStr(body.author_nick || admin.display_name || admin.username, 24);
+        const sourceUrl = safeHttpUrl(body.source_url);
+        if (!title) { sendJson(res, 400, { error: '请填写标题' }); return true; }
+        let imageUrl = safeImageUrl(body.image_url);
+        if (body.image_data) {
+          const up = saveUploadedImage(body.image_data);
+          if (up.error) { sendJson(res, 400, { error: up.error }); return true; }
+          imageUrl = up.url;
+        }
+        if (!imageUrl) { sendJson(res, 400, { error: '请上传图片' }); return true; }
+        const info = cdb.prepare(`
+          INSERT INTO gallery_items (star_slug, kind, title, image_url, aspect, tags, author_nick, source_url, status, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'approved', ?)
+        `).run(slug, kind, title, imageUrl, aspect, tags, authorNick, sourceUrl, tsNow);
+        addAudit(admin, 'create_gallery', 'gallery', info.lastInsertRowid, `${slug} [${kind}]: ${title}`);
+        sendJson(res, 201, { ok: true, id: Number(info.lastInsertRowid), image_url: imageUrl });
+        return true;
+      }
+    }
+
+    // 修改本人密码
+    if (pathname === '/api/admin/password' && req.method === 'POST') {
+      const body = await readJsonBody(req, 16 * 1024);
+      const oldPw = String(body.old_password || '');
+      const newPw = String(body.new_password || '');
+      if (newPw.length < 6) { sendJson(res, 400, { error: '新密码至少 6 位' }); return true; }
+      const row = cdb.prepare('SELECT password_hash FROM admin_users WHERE id = ?').get(admin.id);
+      if (!row || !verifyPassword(oldPw, row.password_hash)) {
+        sendJson(res, 400, { error: '原密码不正确' });
+        return true;
+      }
+      cdb.prepare('UPDATE admin_users SET password_hash = ? WHERE id = ?').run(hashPassword(newPw), admin.id);
+      addAudit(admin, 'change_password', 'admin_user', admin.id, '修改个人密码');
+      sendJson(res, 200, { ok: true });
+      return true;
+    }
+
+    // 总站长专属：多水友管理员账号管理
+    if (pathname === '/api/admin/users' && req.method === 'GET') {
+      if (admin.role !== 'super_admin') { sendJson(res, 403, { error: '仅总站长可管理账号' }); return true; }
+      const users = cdb.prepare('SELECT id, username, display_name, role, allowed_stars, disabled, created_at, last_login_at FROM admin_users ORDER BY id ASC').all()
+        .map((u) => ({ ...u, allowed_stars: safeJsonParse(u.allowed_stars, []), disabled: Number(u.disabled) === 1 }));
+      sendJson(res, 200, { users });
+      return true;
+    }
+
+    if (pathname === '/api/admin/users' && req.method === 'POST') {
+      if (admin.role !== 'super_admin') { sendJson(res, 403, { error: '仅总站长可创建管理员账号' }); return true; }
+      const body = await readJsonBody(req, 16 * 1024);
+      const username = safeStr(body.username, 32).replace(/[^a-zA-Z0-9_-]/g, '');
+      const displayName = safeStr(body.display_name || username, 32);
+      const password = String(body.password || '');
+      const role = body.role === 'super_admin' ? 'super_admin' : 'editor';
+      const allowed = Array.isArray(body.allowed_stars)
+        ? body.allowed_stars.filter((s) => s === '*' || STAR_BY_SLUG.has(String(s)))
+        : [];
+      if (!username || username.length < 3) { sendJson(res, 400, { error: '用户名至少 3 位英文或数字' }); return true; }
+      if (password.length < 6) { sendJson(res, 400, { error: '初始密码至少 6 位' }); return true; }
+      try {
+        const info = cdb.prepare(`
+          INSERT INTO admin_users (username, display_name, password_hash, role, allowed_stars, disabled, created_at)
+          VALUES (?, ?, ?, ?, ?, 0, ?)
+        `).run(username, displayName, hashPassword(password), role, JSON.stringify(role === 'super_admin' ? ['*'] : allowed), Date.now());
+        addAudit(admin, 'create_admin', 'admin_user', info.lastInsertRowid, `${username} (${role})`);
+        sendJson(res, 201, { ok: true, id: Number(info.lastInsertRowid) });
+      } catch (e) {
+        sendJson(res, 409, { error: '该用户名已存在' });
+      }
+      return true;
+    }
+
+    const mau = pathname.match(/^\/api\/admin\/users\/(\d+)$/);
+    if (mau && req.method === 'POST') {
+      if (admin.role !== 'super_admin') { sendJson(res, 403, { error: '仅总站长可编辑账号' }); return true; }
+      const targetId = Number(mau[1]);
+      const target = cdb.prepare('SELECT * FROM admin_users WHERE id = ?').get(targetId);
+      if (!target) { sendJson(res, 404, { error: '账号不存在' }); return true; }
+      const body = await readJsonBody(req, 16 * 1024);
+      if (body.display_name != null) {
+        cdb.prepare('UPDATE admin_users SET display_name = ? WHERE id = ?').run(safeStr(body.display_name, 32) || target.username, targetId);
+      }
+      if (Array.isArray(body.allowed_stars) && target.role !== 'super_admin') {
+        const allowed = body.allowed_stars.filter((s) => s === '*' || STAR_BY_SLUG.has(String(s)));
+        cdb.prepare('UPDATE admin_users SET allowed_stars = ? WHERE id = ?').run(JSON.stringify(allowed), targetId);
+      }
+      if (typeof body.disabled === 'boolean' && targetId !== admin.id) {
+        cdb.prepare('UPDATE admin_users SET disabled = ? WHERE id = ?').run(body.disabled ? 1 : 0, targetId);
+        if (body.disabled) cdb.prepare('DELETE FROM admin_sessions WHERE admin_id = ?').run(targetId);
+      }
+      if (body.reset_password && String(body.reset_password).length >= 6) {
+        cdb.prepare('UPDATE admin_users SET password_hash = ? WHERE id = ?').run(hashPassword(String(body.reset_password)), targetId);
+        cdb.prepare('DELETE FROM admin_sessions WHERE admin_id = ?').run(targetId);
+      }
+      addAudit(admin, 'update_admin', 'admin_user', targetId, target.username);
+      sendJson(res, 200, { ok: true });
+      return true;
+    }
+
+    // 管理员手动触发 B站切片同步
+    if (pathname === '/api/admin/bili/sync' && req.method === 'POST') {
+      const body = await readJsonBody(req, 16 * 1024).catch(() => ({}));
+      const targetSlug = safeStr(body.star_slug, 32).toLowerCase();
+      if (targetSlug && !canManageStar(admin, targetSlug)) {
+        sendJson(res, 403, { error: '无权同步该主播切片' });
+        return true;
+      }
+      const result = await syncBiliClips(targetSlug);
+      if (result.ok) {
+        addAudit(admin, 'sync_bili', 'clips', targetSlug || 'all', `added=${result.added} updated=${result.updated}`);
+      }
+      sendJson(res, result.ok ? 200 : 500, result);
+      return true;
+    }
+
+    if (pathname === '/api/admin/logs' && req.method === 'GET') {
+      const rows = admin.role === 'super_admin'
+        ? cdb.prepare('SELECT * FROM audit_logs ORDER BY id DESC LIMIT 60').all()
+        : cdb.prepare('SELECT * FROM audit_logs WHERE admin_id = ? ORDER BY id DESC LIMIT 40').all(admin.id);
+      sendJson(res, 200, { logs: rows });
+      return true;
+    }
+
+    sendJson(res, 404, { error: 'not found' });
+    return true;
+  }
+
+  function close() {
+    clearTimeout(biliBootTimer);
+    clearInterval(biliSyncTimer);
+    try { cdb.close(); } catch {}
+  }
+
+  return { handleRequest, close, syncBiliClips };
+}

@@ -1,0 +1,22 @@
+# Dependencies & Runtime Data
+node_modules/
+data/
+*.db
+*.db-wal
+*.db-shm
+.env
+data-board/deploy/.env
+data-board/data/
+
+# Local private assets & agent tooling
+sucai/
+SUCAI/
+.agents/
+_shots/
+
+# OS & Editor files
+.DS_Store
+Thumbs.db
+*.log
+.vscode/
+.idea/

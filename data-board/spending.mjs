@@ -1,0 +1,720 @@
+// 虎牙大哥消费与活动盲盒归因引擎（零外部依赖，热加载 lottery_catalog.json）
+// 口径：
+//   - direct（普通直刷礼物）：spend = fen, output = fen, pnl = 0
+//   - ticket（活动门票）：spend = fen, output = 0
+//   - prize（活动开奖产出）：spend = 0, output = fen
+// 判定策略：
+//   1. 门票按 item_id / item_name 精确匹配；
+//   2. 专属奖品按 item_id / item_name 直接归属对应活动产出；
+//   3. 伴生奖品仅在同用户同房 ±5s（或同 pay_id）存在对应门票时归为该活动产出，否则按普通直刷处理（盈亏=0）；
+//   4. 未知非白名单付费礼物在同用户同房 ±1.5s 紧跟某张门票出现时，自动配对为该门票的开奖产出（自动兼容抽铁/打鸟/新活动奖品）。
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const DEFAULT_CATALOG_PATH = path.join(__dirname, 'lottery_catalog.json');
+
+const num = (v) => (v == null ? 0 : Number(v) || 0);
+const round1 = (n) => Math.round((Number(n) || 0) * 10) / 10;
+const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+
+let cachedCatalog = { path: '', mtimeMs: 0, compiled: null };
+
+export function loadLotteryCatalog(catalogPath = DEFAULT_CATALOG_PATH) {
+  let mtimeMs = 0;
+  try {
+    mtimeMs = fs.statSync(catalogPath).mtimeMs;
+  } catch {
+    if (!cachedCatalog.compiled) cachedCatalog.compiled = compileCatalog({});
+    return cachedCatalog.compiled;
+  }
+  if (cachedCatalog.compiled && cachedCatalog.path === catalogPath && cachedCatalog.mtimeMs === mtimeMs) {
+    return cachedCatalog.compiled;
+  }
+  try {
+    const raw = JSON.parse(fs.readFileSync(catalogPath, 'utf8'));
+    cachedCatalog = { path: catalogPath, mtimeMs, compiled: compileCatalog(raw) };
+  } catch {
+    if (!cachedCatalog.compiled) cachedCatalog.compiled = compileCatalog({});
+  }
+  return cachedCatalog.compiled;
+}
+
+function compileCatalog(raw) {
+  const windowMs = Math.max(1000, Number(raw && raw.attribution_window_ms) || 5000);
+  const autoPairWindowMs = Math.max(500, Number(raw && raw.auto_pair_window_ms) || 1500);
+  const directWhitelistIds = new Set((raw && Array.isArray(raw.direct_whitelist_ids) ? raw.direct_whitelist_ids : []).map(Number));
+  const activities = [];
+  const activityById = new Map();
+  const ticketById = new Map();
+  const ticketByName = new Map();
+  const exclById = new Map();
+  const exclByName = new Map();
+  const compById = new Map();
+  const compByName = new Map();
+
+  for (const act of (raw && Array.isArray(raw.activities) ? raw.activities : [])) {
+    if (!act || !act.id) continue;
+    const def = {
+      id: String(act.id),
+      name: String(act.name || act.id),
+      desc: String(act.desc || ''),
+    };
+    activities.push(def);
+    activityById.set(def.id, def);
+    for (const id of (act.ticket_ids || [])) ticketById.set(Number(id), def.id);
+    for (const nm of (act.ticket_names || [])) ticketByName.set(String(nm).trim(), def.id);
+    for (const id of (act.exclusive_prize_ids || [])) exclById.set(Number(id), def.id);
+    for (const nm of (act.exclusive_prize_names || [])) exclByName.set(String(nm).trim(), def.id);
+    for (const id of (act.companion_prize_ids || [])) compById.set(Number(id), def.id);
+    for (const nm of (act.companion_prize_names || [])) compByName.set(String(nm).trim(), def.id);
+  }
+
+  return {
+    windowMs,
+    autoPairWindowMs,
+    directWhitelistIds,
+    activities,
+    activityById,
+    ticketById,
+    ticketByName,
+    exclById,
+    exclByName,
+    compById,
+    compByName,
+  };
+}
+
+function isAlwaysDirect(cat, itemId) {
+  const id = Number(itemId) || 0;
+  if (id < 0) return true; // 守护 / 贵族开通续费（合成 item_id）
+  if (id >= 30000000) return true; // 主播定制专属直刷礼物
+  return cat.directWhitelistIds.has(id);
+}
+
+// 虎牙系统派发盲盒开奖礼物的 pay_id 固定渠道码特征（第 15~16 位为 "00"）
+function isServerPrizePayId(payId) {
+  const s = String(payId || '').trim();
+  return s.length >= 16 && s[14] === '0' && s[15] === '0';
+}
+
+/**
+ * 对一组礼物行执行三层上下文归因（支持任意顺序输入，内部按 uid/room_id/ts 排序扫描）。
+ * 1. 静态配置表（lottery_catalog.json）精确匹配；
+ * 2. 零配置动态自学习：若任意未知非白名单客户端直购道具在同人同房 [-300ms, +3500ms] 内触发了
+ *    虎牙系统派发奖品（pay_id[14..16] === '00'），自动将该道具识别为新活动盲盒门票（防新活动 0 点上线双算）；
+ * 3. 伴生奖品与未知奖品上下文配对。
+ * 输入行字段：{ id, ts, room_id, uid, item_id, item_name, count, amount_fen, pay_id? }
+ * 输出对象数组：{ row, kind: 'direct'|'ticket'|'prize', activityId: string|null, activityName?: string, spendFen, outputFen }
+ */
+export function attributeGifts(rows, catalogPath = DEFAULT_CATALOG_PATH) {
+  const cat = loadLotteryCatalog(catalogPath);
+  if (!Array.isArray(rows) || !rows.length) return [];
+
+  // 预扫描：基于虎牙系统派奖 pay_id 渠道码 "00" 动态识别未收录的新活动盲盒门票
+  const autoTickets = new Map(); // itemId -> activityName
+  const byUR = new Map();
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
+    if (num(r.amount_fen) <= 0) continue;
+    const uid = String(r.uid || '');
+    const rid = String(r.room_id || '');
+    if (!uid) continue;
+    const k = `${uid}|${rid}`;
+    if (!byUR.has(k)) byUR.set(k, []);
+    byUR.get(k).push(r);
+  }
+  for (const arr of byUR.values()) {
+    arr.sort((a, b) => (num(a.ts) - num(b.ts)) || (num(a.id) - num(b.id)));
+    for (let i = 0; i < arr.length; i++) {
+      const a = arr[i];
+      const aId = num(a.item_id);
+      const aName = String(a.item_name || '').trim();
+      if (isAlwaysDirect(cat, aId)) continue;
+      if (isServerPrizePayId(a.pay_id)) continue;
+      if (cat.ticketById.has(aId) || cat.ticketByName.has(aName)) continue;
+      if (cat.exclById.has(aId) || cat.exclByName.has(aName)) continue;
+      if (cat.compById.has(aId) || cat.compByName.has(aName)) continue;
+      // 检查 [-300ms, +3500ms] 内是否有系统派发（code=00）的开奖礼物，且没有更近的已知门票抢占
+      let hasSysPrize = false;
+      let hasKnownTicketNearby = false;
+      for (let j = Math.max(0, i - 4); j < arr.length; j++) {
+        if (j === i) continue;
+        const b = arr[j];
+        const dt = num(b.ts) - num(a.ts);
+        if (dt > 3500) break;
+        if (dt < -300) continue;
+        const bId = num(b.item_id);
+        const bName = String(b.item_name || '').trim();
+        if (cat.ticketById.has(bId) || cat.ticketByName.has(bName)) {
+          hasKnownTicketNearby = true;
+        }
+        if (bId !== aId && isServerPrizePayId(b.pay_id)) {
+          hasSysPrize = true;
+        }
+      }
+      if (hasSysPrize && !hasKnownTicketNearby) {
+        if (!autoTickets.has(aId)) autoTickets.set(aId, aName || `活动盲盒#${aId}`);
+      }
+    }
+  }
+
+  // 第一遍：找出全部门票事件（配置表 + 动态识别），按 uid|room_id 建时间索引，并建 pay_id -> activityId 映射
+  const ticketsByKey = new Map();
+  const ticketByPayId = new Map();
+  const initialKind = new Array(rows.length);
+
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
+    const itemId = num(r.item_id);
+    const name = String(r.item_name || '').trim();
+    let tAct = cat.ticketById.get(itemId) || cat.ticketByName.get(name) || null;
+    if (!tAct && autoTickets.has(itemId)) {
+      tAct = `auto:${itemId}`;
+    }
+    if (tAct) {
+      initialKind[i] = { role: 'ticket', actId: tAct, actName: autoTickets.get(itemId) || '' };
+      const uid = String(r.uid || '');
+      const rid = String(r.room_id || '');
+      if (uid) {
+        const k = `${uid}|${rid}`;
+        if (!ticketsByKey.has(k)) ticketsByKey.set(k, []);
+        ticketsByKey.get(k).push({ ts: num(r.ts), actId: tAct, actName: autoTickets.get(itemId) || '' });
+      }
+      const pid = String(r.pay_id || '').trim();
+      if (pid) ticketByPayId.set(pid, tAct);
+    } else {
+      const eAct = cat.exclById.get(itemId) || cat.exclByName.get(name) || null;
+      if (eAct) {
+        initialKind[i] = { role: 'exclusive_prize', actId: eAct };
+      } else {
+        const cAct = cat.compById.get(itemId) || cat.compByName.get(name) || null;
+        if (cAct) initialKind[i] = { role: 'companion_prize', actId: cAct };
+        else initialKind[i] = { role: 'unknown', actId: null };
+      }
+    }
+  }
+
+  // 对每个 uid|room 的门票时间数组排序以便二分查找
+  for (const arr of ticketsByKey.values()) {
+    arr.sort((a, b) => a.ts - b.ts);
+  }
+
+  function findNearbyTicket(uid, rid, ts, maxWinMs, requiredActId) {
+    if (!uid) return null;
+    const arr = ticketsByKey.get(`${uid}|${rid}`);
+    if (!arr || !arr.length) return null;
+    // 二分找第一个 >= ts - maxWinMs
+    let lo = 0;
+    let hi = arr.length - 1;
+    const target = ts - maxWinMs;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (arr[mid].ts < target) lo = mid + 1;
+      else hi = mid;
+    }
+    let bestAct = null;
+    let bestDist = Infinity;
+    for (let j = lo; j < arr.length; j++) {
+      const diff = arr[j].ts - ts;
+      if (diff > maxWinMs) break;
+      const dist = Math.abs(diff);
+      if (dist <= maxWinMs) {
+        if (!requiredActId || arr[j].actId === requiredActId) {
+          if (dist < bestDist) {
+            bestDist = dist;
+            bestAct = arr[j].actId;
+          }
+        }
+      }
+    }
+    return bestAct;
+  }
+
+  // 第二遍：最终归因
+  const out = new Array(rows.length);
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
+    const fen = num(r.amount_fen);
+    const meta = initialKind[i];
+    const uid = String(r.uid || '');
+    const rid = String(r.room_id || '');
+    const ts = num(r.ts);
+    const pid = String(r.pay_id || '').trim();
+
+    if (meta.role === 'ticket') {
+      out[i] = { row: r, kind: 'ticket', activityId: meta.actId, activityName: meta.actName || '', spendFen: fen, outputFen: 0 };
+      continue;
+    }
+    if (meta.role === 'exclusive_prize') {
+      out[i] = { row: r, kind: 'prize', activityId: meta.actId, spendFen: 0, outputFen: fen };
+      continue;
+    }
+    if (meta.role === 'companion_prize') {
+      const samePayAct = pid ? ticketByPayId.get(pid) : null;
+      const nearAct = samePayAct === meta.actId
+        ? meta.actId
+        : findNearbyTicket(uid, rid, ts, cat.windowMs, meta.actId);
+      if (nearAct) {
+        out[i] = { row: r, kind: 'prize', activityId: nearAct, spendFen: 0, outputFen: fen };
+      } else {
+        // 单独直刷的伴生小礼物：消费 = 产出，盈亏 = 0
+        out[i] = { row: r, kind: 'direct', activityId: null, spendFen: fen, outputFen: fen };
+      }
+      continue;
+    }
+    // 未知付费礼物：若非基础直刷白名单，且在系统派奖（code=00）或 ±1.5s 内同人同房有门票（或同 pay_id），自动归为该门票开奖产出
+    if (fen > 0 && !isAlwaysDirect(cat, r.item_id)) {
+      const samePayAct = pid ? ticketByPayId.get(pid) : null;
+      const win = isServerPrizePayId(pid) ? cat.windowMs : cat.autoPairWindowMs;
+      const nearAct = samePayAct || findNearbyTicket(uid, rid, ts, win, null);
+      if (nearAct) {
+        const autoNm = nearAct.startsWith('auto:') ? (autoTickets.get(Number(nearAct.slice(5))) || '') : '';
+        out[i] = { row: r, kind: 'prize', activityId: nearAct, activityName: autoNm, spendFen: 0, outputFen: fen };
+        continue;
+      }
+    }
+    out[i] = { row: r, kind: 'direct', activityId: null, spendFen: fen, outputFen: fen };
+  }
+  return out;
+}
+
+/**
+ * 计算按房间的有效产出流水（用于修正总览/主播页/晚报的门票+奖品双算）。
+ * 返回 Map<room_id, { outputFen, spendFen, ticketFen, prizeFen, directFen }>
+ */
+export function computeRoomOutputMap(giftRows, catalogPath = DEFAULT_CATALOG_PATH) {
+  const attributed = attributeGifts(giftRows, catalogPath);
+  const byRoom = new Map();
+  for (const a of attributed) {
+    const rid = String(a.row.room_id);
+    let st = byRoom.get(rid);
+    if (!st) {
+      st = { outputFen: 0, spendFen: 0, ticketFen: 0, prizeFen: 0, directFen: 0 };
+      byRoom.set(rid, st);
+    }
+    st.outputFen += a.outputFen;
+    st.spendFen += a.spendFen;
+    if (a.kind === 'ticket') st.ticketFen += a.spendFen;
+    else if (a.kind === 'prize') st.prizeFen += a.outputFen;
+    else st.directFen += a.spendFen;
+  }
+  return byRoom;
+}
+
+/**
+ * 聚合「大哥消费总榜」数据。
+ */
+export function aggregateConsumers(giftRows, opts = {}) {
+  const cat = loadLotteryCatalog(opts.catalogPath);
+  const attributed = attributeGifts(giftRows, opts.catalogPath);
+  const nickMap = opts.roomNickMap || new Map();
+
+  const byUser = new Map();
+  let totalSpendFen = 0;
+  let totalOutputFen = 0;
+  let totalTicketFen = 0;
+  let totalPrizeFen = 0;
+
+  for (const a of attributed) {
+    const r = a.row;
+    const uid = String(r.uid || '').trim();
+    if (!uid) continue;
+    totalSpendFen += a.spendFen;
+    totalOutputFen += a.outputFen;
+    if (a.kind === 'ticket') totalTicketFen += a.spendFen;
+    else if (a.kind === 'prize') totalPrizeFen += a.outputFen;
+
+    let u = byUser.get(uid);
+    if (!u) {
+      u = {
+        uid,
+        nick: String(r.nick || '匿名'),
+        avatar: String(r.avatar || ''),
+        spendFen: 0,
+        outputFen: 0,
+        ticketFen: 0,
+        prizeFen: 0,
+        count: 0,
+        rooms: new Map(),
+      };
+      byUser.set(uid, u);
+    } else {
+      if (r.nick && r.nick !== '匿名' && (!u.nick || u.nick === '匿名')) u.nick = String(r.nick);
+      if (r.avatar && !u.avatar) u.avatar = String(r.avatar);
+    }
+    u.spendFen += a.spendFen;
+    u.outputFen += a.outputFen;
+    if (a.kind === 'ticket') u.ticketFen += a.spendFen;
+    else if (a.kind === 'prize') u.prizeFen += a.outputFen;
+    u.count += 1;
+
+    const rid = String(r.room_id || '');
+    let rm = u.rooms.get(rid);
+    if (!rm) {
+      rm = { room_id: rid, nick: nickMap.get(rid) || rid, spendFen: 0, outputFen: 0 };
+      u.rooms.set(rid, rm);
+    }
+    rm.spendFen += a.spendFen;
+    rm.outputFen += a.outputFen;
+  }
+
+  let list = [...byUser.values()]
+    .filter((u) => u.spendFen > 0 || u.outputFen > 0)
+    .map((u) => {
+      const pnlFen = u.outputFen - u.spendFen;
+      const roomsArr = [...u.rooms.values()]
+        .sort((a, b) => (b.spendFen - a.spendFen) || (b.outputFen - a.outputFen))
+        .slice(0, 3)
+        .map((rm) => ({
+          room_id: rm.room_id,
+          nick: rm.nick,
+          spend: round2(rm.spendFen / 100),
+          output: round2(rm.outputFen / 100),
+        }));
+      return {
+        uid: u.uid,
+        nick: u.nick || '匿名',
+        avatar: u.avatar,
+        spend: round2(u.spendFen / 100),
+        output: round2(u.outputFen / 100),
+        pnl: round2(pnlFen / 100),
+        ticket_spend: round2(u.ticketFen / 100),
+        prize_output: round2(u.prizeFen / 100),
+        roi_pct: u.ticketFen > 0 ? round1((u.prizeFen / u.ticketFen) * 100) : null,
+        count: u.count,
+        room_count: u.rooms.size,
+        rooms: roomsArr,
+        _spendFen: u.spendFen,
+        _outputFen: u.outputFen,
+        _pnlFen: pnlFen,
+      };
+    });
+
+  // 全站最欧 / 最非（在未受昵称过滤前统计）
+  let luckiest = null;
+  let unluckiest = null;
+  for (const u of list) {
+    if (u._pnlFen > 0 && (!luckiest || u._pnlFen > luckiest._pnlFen)) luckiest = u;
+    if (u._pnlFen < 0 && (!unluckiest || u._pnlFen < unluckiest._pnlFen)) unluckiest = u;
+  }
+
+  // 昵称 / UID 搜索过滤
+  const q = String(opts.q || '').trim().toLowerCase();
+  if (q) {
+    list = list.filter((u) => u.nick.toLowerCase().includes(q) || u.uid.toLowerCase().includes(q));
+  }
+
+  const sort = String(opts.sort || 'spend');
+  if (sort === 'output') {
+    list.sort((a, b) => (b._outputFen - a._outputFen) || (b._spendFen - a._spendFen));
+  } else if (sort === 'profit') {
+    list.sort((a, b) => (b._pnlFen - a._pnlFen) || (b._outputFen - a._outputFen));
+  } else if (sort === 'loss') {
+    list.sort((a, b) => (a._pnlFen - b._pnlFen) || (b._spendFen - a._spendFen));
+  } else {
+    list.sort((a, b) => (b._spendFen - a._spendFen) || (b._outputFen - a._outputFen));
+  }
+
+  const total = list.length;
+  const pageSize = Math.max(1, Math.min(100, Number(opts.pageSize) || 50));
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const page = Math.max(1, Math.min(totalPages, Number(opts.page) || 1));
+  const startIdx = (page - 1) * pageSize;
+  const strip = (u) => {
+    if (!u) return null;
+    const { _spendFen, _outputFen, _pnlFen, ...clean } = u;
+    return clean;
+  };
+  const items = list.slice(startIdx, startIdx + pageSize).map(strip);
+
+  return {
+    summary: {
+      total_spend: round2(totalSpendFen / 100),
+      total_output: round2(totalOutputFen / 100),
+      total_pnl: round2((totalOutputFen - totalSpendFen) / 100),
+      ticket_spend: round2(totalTicketFen / 100),
+      prize_output: round2(totalPrizeFen / 100),
+      overall_roi_pct: totalTicketFen > 0 ? round1((totalPrizeFen / totalTicketFen) * 100) : null,
+      spender_count: byUser.size,
+      luckiest: strip(luckiest),
+      unluckiest: strip(unluckiest),
+    },
+    pagination: { page, page_size: pageSize, total, total_pages: totalPages },
+    catalog_activities: cat.activities.map((a) => ({ id: a.id, name: a.name })),
+    items,
+  };
+}
+
+/**
+ * 聚合单个大哥的完整消费档案：
+ *   - 顶部汇总（spend / output / pnl / ticket_spend / prize_output / roi_pct）
+ *   - rooms：跨主播消费列表，每位主播内含 spend_items（消费明细聚合）与 output_items（产出明细聚合）
+ *   - ticket_roi：按活动门票分类的 5 列回报率表（投入/产出/回报率/净盈亏）
+ *   - daily：按北京时间自然日聚合的逐日消费与产出趋势
+ *   - recent：最近 60 条精确到秒的送礼/开奖流水（带 kind 标签）
+ */
+export function aggregateConsumerDetail(giftRows, opts = {}) {
+  const cat = loadLotteryCatalog(opts.catalogPath);
+  const attributed = attributeGifts(giftRows, opts.catalogPath);
+  const roomInfoMap = opts.roomInfoMap || new Map();
+
+  let totalSpendFen = 0;
+  let totalOutputFen = 0;
+  let totalTicketFen = 0;
+  let totalPrizeFen = 0;
+
+  const byRoom = new Map();
+  const byActivity = new Map();
+  const byDay = new Map();
+
+  const SH_OFFSET_MS = 8 * 3600 * 1000;
+  const pad2 = (n) => String(n).padStart(2, '0');
+  const shYmd = (ts) => {
+    const d = new Date(ts + SH_OFFSET_MS);
+    return `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}`;
+  };
+
+  for (const a of attributed) {
+    const r = a.row;
+    const rid = String(r.room_id || '');
+    const itemName = String(r.item_name || '礼物');
+    const itemId = num(r.item_id);
+    const cnt = num(r.count);
+
+    totalSpendFen += a.spendFen;
+    totalOutputFen += a.outputFen;
+    if (a.kind === 'ticket') totalTicketFen += a.spendFen;
+    else if (a.kind === 'prize') totalPrizeFen += a.outputFen;
+
+    // 按主播聚合
+    let rm = byRoom.get(rid);
+    if (!rm) {
+      const info = roomInfoMap.get(rid) || {};
+      rm = {
+        room_id: rid,
+        nick: info.nick || rid,
+        avatar_proxy: info.avatar_proxy || '',
+        group: info.group || 'niuniu',
+        group_label: info.group_label || '牛牛传媒',
+        role: info.role || '',
+        spendFen: 0,
+        outputFen: 0,
+        count: 0,
+        spendItems: new Map(),
+        outputItems: new Map(),
+      };
+      byRoom.set(rid, rm);
+    }
+    rm.spendFen += a.spendFen;
+    rm.outputFen += a.outputFen;
+    rm.count += 1;
+
+    if (a.spendFen > 0) {
+      const k = `${itemId}:${itemName}`;
+      const prev = rm.spendItems.get(k) || { item_id: itemId, item_name: itemName, count: 0, fen: 0, kind: a.kind };
+      prev.count += cnt;
+      prev.fen += a.spendFen;
+      rm.spendItems.set(k, prev);
+    }
+    if (a.outputFen > 0) {
+      const k = `${itemId}:${itemName}`;
+      const prev = rm.outputItems.get(k) || { item_id: itemId, item_name: itemName, count: 0, fen: 0, kind: a.kind };
+      prev.count += cnt;
+      prev.fen += a.outputFen;
+      rm.outputItems.set(k, prev);
+    }
+
+    // 按活动门票聚合回报率
+    if (a.activityId) {
+      const actDef = cat.activityById.get(a.activityId) || { id: a.activityId, name: a.activityName || a.activityId, desc: '自动识别活动盲盒' };
+      let act = byActivity.get(a.activityId);
+      if (!act) {
+        act = {
+          id: actDef.id,
+          name: actDef.name,
+          desc: actDef.desc,
+          ticketCount: 0,
+          spendFen: 0,
+          outputFen: 0,
+          prizes: new Map(),
+        };
+        byActivity.set(a.activityId, act);
+      }
+      if (a.kind === 'ticket') {
+        act.ticketCount += cnt;
+        act.spendFen += a.spendFen;
+      } else if (a.kind === 'prize') {
+        act.outputFen += a.outputFen;
+        const pk = `${itemId}:${itemName}`;
+        const prev = act.prizes.get(pk) || { item_name: itemName, count: 0, fen: 0 };
+        prev.count += cnt;
+        prev.fen += a.outputFen;
+        act.prizes.set(pk, prev);
+      }
+    }
+
+    // 按天聚合
+    const ymd = shYmd(num(r.ts));
+    const dPrev = byDay.get(ymd) || { day: ymd, spendFen: 0, outputFen: 0, count: 0 };
+    dPrev.spendFen += a.spendFen;
+    dPrev.outputFen += a.outputFen;
+    dPrev.count += 1;
+    byDay.set(ymd, dPrev);
+  }
+
+  const fmtItemMap = (m) =>
+    [...m.values()]
+      .sort((a, b) => (b.fen - a.fen) || (b.count - a.count))
+      .map((x) => ({
+        item_id: x.item_id,
+        item_name: x.item_name,
+        count: x.count,
+        amount: round2(x.fen / 100),
+        kind: x.kind,
+      }));
+
+  const sortRooms = opts.sort === 'output'
+    ? (a, b) => (b.outputFen - a.outputFen) || (b.spendFen - a.spendFen)
+    : (a, b) => (b.spendFen - a.spendFen) || (b.outputFen - a.outputFen);
+
+  const rooms = [...byRoom.values()]
+    .filter((rm) => rm.spendFen > 0 || rm.outputFen > 0)
+    .sort(sortRooms)
+    .map((rm) => ({
+      room_id: rm.room_id,
+      nick: rm.nick,
+      avatar_proxy: rm.avatar_proxy,
+      group: rm.group,
+      group_label: rm.group_label,
+      role: rm.role,
+      spend: round2(rm.spendFen / 100),
+      output: round2(rm.outputFen / 100),
+      pnl: round2((rm.outputFen - rm.spendFen) / 100),
+      count: rm.count,
+      spend_items: fmtItemMap(rm.spendItems),
+      output_items: fmtItemMap(rm.outputItems),
+    }));
+
+  const ticket_roi = [...byActivity.values()]
+    .sort((a, b) => (b.spendFen - a.spendFen) || (b.outputFen - a.outputFen))
+    .map((act) => ({
+      id: act.id,
+      name: act.name,
+      desc: act.desc,
+      ticket_count: act.ticketCount,
+      spend: round2(act.spendFen / 100),
+      output: round2(act.outputFen / 100),
+      roi_pct: act.spendFen > 0 ? round2((act.outputFen / act.spendFen) * 100) : null,
+      pnl: round2((act.outputFen - act.spendFen) / 100),
+      top_prizes: [...act.prizes.values()]
+        .sort((a, b) => b.fen - a.fen)
+        .slice(0, 5)
+        .map((p) => ({ item_name: p.item_name, count: p.count, amount: round2(p.fen / 100) })),
+    }));
+
+  const daily = [...byDay.values()]
+    .sort((a, b) => a.day.localeCompare(b.day))
+    .map((d) => ({
+      day: d.day,
+      spend: round2(d.spendFen / 100),
+      output: round2(d.outputFen / 100),
+      pnl: round2((d.outputFen - d.spendFen) / 100),
+      count: d.count,
+    }));
+
+  const recent = attributed
+    .slice(-60)
+    .reverse()
+    .map((a) => {
+      const r = a.row;
+      const info = roomInfoMap.get(String(r.room_id)) || {};
+      const actDef = a.activityId ? (cat.activityById.get(a.activityId) || (a.activityName ? { name: a.activityName } : null)) : null;
+      return {
+        id: num(r.id),
+        ts: num(r.ts),
+        room_id: String(r.room_id),
+        room_nick: info.nick || String(r.room_id),
+        item_id: num(r.item_id),
+        item_name: String(r.item_name || '礼物'),
+        count: num(r.count),
+        amount: round2(num(r.amount_fen) / 100),
+        kind: a.kind,
+        activity_name: actDef ? actDef.name : '',
+      };
+    });
+
+  return {
+    summary: {
+      spend: round2(totalSpendFen / 100),
+      output: round2(totalOutputFen / 100),
+      pnl: round2((totalOutputFen - totalSpendFen) / 100),
+      ticket_spend: round2(totalTicketFen / 100),
+      prize_output: round2(totalPrizeFen / 100),
+      roi_pct: totalTicketFen > 0 ? round2((totalPrizeFen / totalTicketFen) * 100) : null,
+      gift_events: attributed.length,
+      room_count: rooms.length,
+    },
+    rooms,
+    ticket_roi,
+    daily,
+    recent,
+  };
+}
+
+/**
+ * 自动嗅探同人同房 ±2 秒高频共现的未收录付费礼物对，便于及时补充虎牙新活动。
+ */
+export function discoverUncatalogedPairs(giftRows, catalogPath = DEFAULT_CATALOG_PATH) {
+  const cat = loadLotteryCatalog(catalogPath);
+  const byGroup = new Map();
+  for (const r of giftRows) {
+    if (num(r.amount_fen) <= 0 || !r.uid) continue;
+    const itemId = num(r.item_id);
+    if (isAlwaysDirect(cat, itemId)) continue;
+    const k = `${r.uid}|${r.room_id}`;
+    if (!byGroup.has(k)) byGroup.set(k, []);
+    byGroup.get(k).push(r);
+  }
+
+  const pairStats = new Map();
+  for (const arr of byGroup.values()) {
+    arr.sort((a, b) => num(a.ts) - num(b.ts));
+    for (let i = 0; i < arr.length; i++) {
+      const a = arr[i];
+      for (let j = i + 1; j < arr.length; j++) {
+        const b = arr[j];
+        if (num(b.ts) - num(a.ts) > 2000) break;
+        const idA = num(a.item_id);
+        const idB = num(b.item_id);
+        if (idA === idB) continue;
+        const [x, y] = idA < idB ? [a, b] : [b, a];
+        const xId = num(x.item_id);
+        const yId = num(y.item_id);
+        const xNm = String(x.item_name || '').trim();
+        const yNm = String(y.item_name || '').trim();
+        const xKnown = cat.ticketById.has(xId) || cat.ticketByName.has(xNm) || cat.exclById.has(xId) || cat.compById.has(xId);
+        const yKnown = cat.ticketById.has(yId) || cat.ticketByName.has(yNm) || cat.exclById.has(yId) || cat.compById.has(yId);
+        if (xKnown && yKnown) continue;
+        const pk = `${xId}:${yId}`;
+        const prev = pairStats.get(pk) || {
+          a_id: xId,
+          a_name: xNm,
+          a_unit: round2((num(x.amount_fen) / Math.max(1, num(x.count))) / 100),
+          b_id: yId,
+          b_name: yNm,
+          b_unit: round2((num(y.amount_fen) / Math.max(1, num(y.count))) / 100),
+          pairs: 0,
+        };
+        prev.pairs++;
+        pairStats.set(pk, prev);
+      }
+    }
+  }
+
+  return [...pairStats.values()]
+    .filter((p) => p.pairs >= 2)
+    .sort((a, b) => b.pairs - a.pairs)
+    .slice(0, 30);
+}

@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta name="theme-color" content="#FDF8F1">
+<title>鲤鱼炫 · 电饭煲暖调生活志 — 独立专属网站</title>
+<meta name="description" content="鲤鱼炫【牛牛】独立专属网站：日系书脊竖排导览 × 暖调烟火生活志，含卷首、烟火放映厅、图鉴壁纸、表情包匣、电饭煲词话与锦鲤祈福签墙。">
+<link rel="icon" type="image/png" href="/assets/logo.png?v=__V_LOGO__">
+<link rel="stylesheet" href="/assets/star-modules.css?v=20261219c">
+<link rel="stylesheet" href="/stars/liyuxuan/style.css?v=__V_CSS__">
+</head>
+<body>
+
+<div class="kz-shell">
+  <!-- 左侧固定日系书脊导览栏（与了了的顶部刊头完全不同的网站架构！） -->
+  <aside class="kz-rail" aria-label="鲤鱼炫生活志导览">
+    <div class="kr-top">
+      <a class="kr-back" href="/"><svg class="ni-ico ni-ico-l" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.5 8H3.5"/><path d="M7.5 4L3.5 8l4 4"/></svg>返回牛牛宇宙</a>
+      <div class="kr-seal-row">
+        <div class="kr-brand">
+          <span class="kr-name">鲤鱼炫</span>
+          <span class="kr-sub">暖调生活志 · № 02</span>
+        </div>
+        <span class="kr-stamp" aria-label="粉丝牌 电饭煲">电饭煲</span>
+      </div>
+      <div class="kr-live" id="krLive"><i></i><span>连接直播间…</span></div>
+    </div>
+
+    <nav class="kr-nav" id="krNav">
+      <a class="kr-link is-on" href="#/home" data-route="home"><span class="kn-ch">卷首</span><span class="kn-en">HOME</span></a>
+      <a class="kr-link" href="#/archive" data-route="archive"><span class="kn-ch">档案入坑</span><span class="kn-en">ARCHIVE</span></a>
+      <a class="kr-link" href="#/clips" data-route="clips"><span class="kn-ch">切片与表情</span><span class="kn-en">CLIPS</span></a>
+      <a class="kr-link" href="#/gallery" data-route="gallery"><span class="kn-ch">写真图鉴</span><span class="kn-en">GALLERY</span></a>
+      <a class="kr-link" href="#/wall" data-route="wall"><span class="kn-ch">锦鲤应援墙</span><span class="kn-en">WALL</span></a>
+      <a class="kr-link" href="#/submit" data-route="submit"><span class="kn-ch">水友投稿</span><span class="kn-en">SUBMIT</span></a>
+    </nav>
+
+    <div class="kr-bottom">
+      <a class="kr-cta" href="https://www.huya.com/25294100" target="_blank" rel="noopener noreferrer">
+        <span>去虎牙开饭</span>
+        <span class="kr-cta-orb" aria-hidden="true"><svg class="ni-ico ni-ico-ur" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.8 11.2L11.2 4.8"/><path d="M5.8 4.8h5.4v5.4"/></svg></span>
+      </a>
+      <div class="kr-mini-links">
+        <a href="/data#/room/25294100">实时数据</a>
+        <span>·</span>
+        <a href="/admin">后台</a>
+      </div>
+    </div>
+  </aside>
+
+  <!-- 移动端顶部精简切换条 -->
+  <header class="kz-mob-bar">
+    <a class="km-back" href="/"><svg class="ni-ico ni-ico-l" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.5 8H3.5"/><path d="M7.5 4L3.5 8l4 4"/></svg>星图</a>
+    <span class="km-title">鲤鱼炫 · 电饭煲生活志</span>
+    <a class="km-live" href="https://www.huya.com/25294100" target="_blank" rel="noopener noreferrer">虎牙<svg class="ni-ico ni-ico-ur" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.8 11.2L11.2 4.8"/><path d="M5.8 4.8h5.4v5.4"/></svg></a>
+  </header>
+  <nav class="kz-mob-tabs" id="krMobNav" aria-label="移动端栏目">
+    <a href="#/home" data-route="home">卷首</a>
+    <a href="#/archive" data-route="archive">档案</a>
+    <a href="#/clips" data-route="clips">切片</a>
+    <a href="#/gallery" data-route="gallery">图鉴</a>
+    <a href="#/wall" data-route="wall">应援墙</a>
+    <a href="#/submit" data-route="submit">投稿</a>
+  </nav>
+
+  <!-- 右侧宽幅生活志主画布 -->
+  <main class="kz-main" id="kzView" aria-live="polite">
+    <div class="kz-loading">正在温热电饭煲，翻开本期生活志…</div>
+  </main>
+</div>
+
+<!-- 原生 <dialog> 投稿箱 & 原图灯箱 -->
+<dialog class="k-dialog" id="submitDialog" closedby="any" aria-labelledby="sdTitle">
+  <div class="kd-head">
+    <h1 class="kd-title" id="sdTitle">投喂电饭煲编辑部</h1>
+    <button type="button" class="kd-close" id="sdClose" aria-label="关闭">✕</button>
+  </div>
+  <form class="kd-body" id="submitForm"></form>
+</dialog>
+
+<dialog class="k-dialog k-lightbox" id="lightboxDialog" closedby="any" aria-labelledby="lbTitle">
+  <div class="kd-head">
+    <h1 class="kd-title" id="lbTitle">原图鉴赏</h1>
+    <button type="button" class="kd-close" id="lbClose" aria-label="关闭">✕</button>
+  </div>
+  <div class="kl-body" id="lbBody"></div>
+</dialog>
+
+<div class="k-toast" id="kzToast" role="status" aria-live="polite" hidden></div>
+
+<script defer src="/assets/star-modules.js?v=20261219c"></script>
+<script defer src="/stars/liyuxuan/app.js?v=__V_JS__"></script>
+</body>
+</html>

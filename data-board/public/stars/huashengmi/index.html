@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>花生米 · 日系毛绒手账活页站 | 牛牛宇宙</title>
+  <meta name="description" content="花生米独立多页日系毛绒手账站 — 米崽名场面剪报、毛绒贴纸口袋、高清壁纸与软木板暖心便签墙。">
+  <link rel="icon" type="image/png" href="/assets/niuniu-logo.png">
+  <link rel="stylesheet" href="/assets/star-modules.css?v=20261219c">
+  <link rel="stylesheet" href="/stars/huashengmi/style.css">
+</head>
+<body>
+  <div class="desk-shell">
+    <div class="desk-meta">
+      <a class="desk-back" href="/"><svg class="ni-ico ni-ico-l" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.5 8H3.5"/><path d="M7.5 4L3.5 8l4 4"/></svg>返回牛牛宇宙</a>
+      <div class="desk-status" id="hmLive"><i></i>正在翻开手账…</div>
+      <div class="desk-links">
+        <a href="https://www.huya.com/31456621" target="_blank" rel="noopener noreferrer">虎牙 31456621<svg class="ni-ico ni-ico-ur" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.8 11.2L11.2 4.8"/><path d="M5.8 4.8h5.4v5.4"/></svg></a>
+        <a href="/data">数据看板</a>
+        <a href="/admin">后台</a>
+      </div>
+    </div>
+
+    <!-- Physical Folder-Tab Binder Navigation -->
+    <nav class="binder-tabs" aria-label="手账活页索引">
+      <a class="bt-tab bt-1" href="#/home" data-route="home">01 手账首页</a>
+      <a class="bt-tab bt-2" href="#/archive" data-route="archive">02 档案入坑</a>
+      <a class="bt-tab bt-3" href="#/clips" data-route="clips">03 切片与表情</a>
+      <a class="bt-tab bt-4" href="#/gallery" data-route="gallery">04 相册图库</a>
+      <a class="bt-tab bt-5" href="#/wall" data-route="wall">05 应援便签墙</a>
+      <a class="bt-tab bt-6" href="#/submit" data-route="submit">06 水友投稿</a>
+    </nav>
+
+    <div class="binder-sheet">
+      <aside class="binder-rings" aria-hidden="true">
+        <span></span><span></span><span></span><span></span><span></span><span></span>
+      </aside>
+      <main class="binder-page" id="hmView">
+        <div class="hm-loading">正在整理花生米的活页手账…</div>
+      </main>
+    </div>
+  </div>
+
+  <dialog class="hm-dialog" id="submitDialog">
+    <div class="hd-head">
+      <h3 id="sdTitle">往手账里贴新内容</h3>
+      <button type="button" class="hd-x" id="sdClose" aria-label="关闭">✕</button>
+    </div>
+    <form class="hd-body" id="submitForm"></form>
+  </dialog>
+
+  <dialog class="hm-dialog hm-dialog-wide" id="lightboxDialog">
+    <div class="hd-head">
+      <h3 id="lbTitle">相片预览</h3>
+      <button type="button" class="hd-x" id="lbClose" aria-label="关闭">✕</button>
+    </div>
+    <div class="hd-lb" id="lbBody"></div>
+  </dialog>
+
+  <div class="hm-toast" id="hmToast" hidden></div>
+  <script src="/assets/star-modules.js?v=20261219c" defer></script>
+  <script src="/stars/huashengmi/app.js" defer></script>
+</body>
+</html>

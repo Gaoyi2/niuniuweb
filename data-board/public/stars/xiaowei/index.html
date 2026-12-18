@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>小唯 · 樱粉豆奶云朵美术馆 | 牛牛宇宙</title>
+  <meta name="description" content="小唯独立多页樱粉豆奶云朵美术馆 — 极简云朵画廊、名场面放映室、豆奶表情包、展厅词典与云朵应援墙。">
+  <link rel="icon" type="image/png" href="/assets/niuniu-logo.png">
+  <link rel="stylesheet" href="/assets/star-modules.css?v=20261219c">
+  <link rel="stylesheet" href="/stars/xiaowei/style.css">
+</head>
+<body>
+  <header class="xw-top">
+    <a class="xw-back" href="/"><svg class="ni-ico ni-ico-l" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.5 8H3.5"/><path d="M7.5 4L3.5 8l4 4"/></svg>牛牛宇宙</a>
+    <div class="xw-center-mark">
+      <span>SAKURA CLOUD MUSEUM</span>
+      <strong>小唯 · 豆奶云朵馆</strong>
+    </div>
+    <div class="xw-right">
+      <span class="xw-live" id="xwLive"><i></i>状态读取中</span>
+      <a class="xw-huya" href="https://www.huya.com/31461014" target="_blank" rel="noopener noreferrer">虎牙 31461014<svg class="ni-ico ni-ico-ur" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.8 11.2L11.2 4.8"/><path d="M5.8 4.8h5.4v5.4"/></svg></a>
+    </div>
+  </header>
+
+  <main class="xw-main" id="xwView">
+    <div class="xw-loading">正在步入小唯的樱粉云朵展厅…</div>
+  </main>
+
+  <footer class="xw-foot">
+    <span>小唯 · 樱粉豆奶云朵美术馆</span>
+    <span><a href="/data">数据观测台</a> · <a href="/admin">后台管理</a> · <a href="/">返回双星主宇宙</a></span>
+  </footer>
+
+  <!-- Bottom Floating Frosted Glass Museum Dock -->
+  <nav class="xw-dock" aria-label="云朵展厅导航">
+    <a href="#/home" data-route="home">首页</a>
+    <a href="#/archive" data-route="archive">档案</a>
+    <a href="#/clips" data-route="clips">切片</a>
+    <a href="#/gallery" data-route="gallery">图库</a>
+    <a href="#/wall" data-route="wall">应援墙</a>
+    <a href="#/submit" data-route="submit">投稿</a>
+  </nav>
+
+  <dialog class="xw-dialog" id="submitDialog">
+    <div class="xd-head">
+      <h3 id="sdTitle">向云朵美术馆投稿</h3>
+      <button type="button" class="xd-x" id="sdClose" aria-label="关闭">✕</button>
+    </div>
+    <form class="xd-body" id="submitForm"></form>
+  </dialog>
+
+  <dialog class="xw-dialog xw-dialog-wide" id="lightboxDialog">
+    <div class="xd-head">
+      <h3 id="lbTitle">展品原图</h3>
+      <button type="button" class="xd-x" id="lbClose" aria-label="关闭">✕</button>
+    </div>
+    <div class="xd-lb" id="lbBody"></div>
+  </dialog>
+
+  <div class="xw-toast" id="xwToast" hidden></div>
+  <script src="/assets/star-modules.js?v=20261219c" defer></script>
+  <script src="/stars/xiaowei/app.js" defer></script>
+</body>
+</html>

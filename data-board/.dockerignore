@@ -1,0 +1,10 @@
+node_modules
+*.db*
+deploy/.env
+.git
+*.log
+MIGRATION.md
+README.md
+deploy/ops-README.md
+deploy/*.sh
+test*

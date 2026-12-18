@@ -1,0 +1,18 @@
+{
+  "name": "niuniu-data-board",
+  "version": "1.0.0",
+  "private": true,
+  "description": "虎牙弹幕礼物数据看板（采集 + API + 页面）",
+  "main": "collector.mjs",
+  "scripts": {
+    "collector": "node collector.mjs",
+    "server": "node server.mjs",
+    "start:api": "node server.mjs",
+    "start:collector": "node collector.mjs"
+  },
+  "dependencies": {
+    "huya-danma-listener": "0.1.6",
+    "to-arraybuffer": "1.0.1",
+    "ws": "8.23.3"
+  }
+}

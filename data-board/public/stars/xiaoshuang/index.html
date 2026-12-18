@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>小爽 · 晴空樱花拍立得日记 | 牛牛宇宙</title>
+  <meta name="description" content="小爽独立多页晴空樱花拍立得日记 — 夏日汽水放映机、拍立得相册墙、气泡表情包乐园、爽儿词典与气泡应援墙。">
+  <link rel="icon" type="image/png" href="/assets/niuniu-logo.png">
+  <link rel="stylesheet" href="/assets/star-modules.css?v=20261219c">
+  <link rel="stylesheet" href="/stars/xiaoshuang/style.css">
+</head>
+<body>
+  <!-- Floating Sky-Capsule Brand + Bubble Rail -->
+  <header class="xs-header">
+    <div class="xs-capsule-left">
+      <a class="xs-home-dot" href="/" title="返回牛牛宇宙"><svg class="ni-ico ni-ico-l" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.5 8H3.5"/><path d="M7.5 4L3.5 8l4 4"/></svg>宇宙</a>
+      <span class="xs-sep"></span>
+      <strong class="xs-brand">小爽 · 晴空日记</strong>
+      <span class="xs-live" id="xsLive"><i></i>晴空连接中</span>
+    </div>
+    <nav class="xs-bubble-nav" aria-label="晴空日记导航">
+      <a href="#/home" data-route="home">首页</a>
+      <a href="#/archive" data-route="archive">档案入坑</a>
+      <a href="#/clips" data-route="clips">切片与表情</a>
+      <a href="#/gallery" data-route="gallery">拍立得墙</a>
+      <a href="#/wall" data-route="wall">应援墙</a>
+      <a href="#/submit" data-route="submit">水友投稿</a>
+      <a class="xs-huya-pill" href="https://www.huya.com/31460449" target="_blank" rel="noopener noreferrer">虎牙<svg class="ni-ico ni-ico-ur" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.8 11.2L11.2 4.8"/><path d="M5.8 4.8h5.4v5.4"/></svg></a>
+    </nav>
+  </header>
+
+  <main class="xs-main" id="xsView">
+    <div class="xs-loading">正在翻开小爽的晴空樱花日记…</div>
+  </main>
+
+  <footer class="xs-foot">
+    <span>小爽 · 晴空樱花拍立得日记独立站</span>
+    <span><a href="/data">数据观测台</a> · <a href="/admin">星域后台</a> · <a href="/">双星主宇宙</a></span>
+  </footer>
+
+  <dialog class="xs-dialog" id="submitDialog">
+    <div class="sd-head">
+      <h3 id="sdTitle">往晴空日记里投稿</h3>
+      <button type="button" class="sd-x" id="sdClose" aria-label="关闭">✕</button>
+    </div>
+    <form class="sd-body" id="submitForm"></form>
+  </dialog>
+
+  <dialog class="xs-dialog xs-dialog-wide" id="lightboxDialog">
+    <div class="sd-head">
+      <h3 id="lbTitle">拍立得大图</h3>
+      <button type="button" class="sd-x" id="lbClose" aria-label="关闭">✕</button>
+    </div>
+    <div class="sd-lb" id="lbBody"></div>
+  </dialog>
+
+  <div class="xs-toast" id="xsToast" hidden></div>
+  <script src="/assets/star-modules.js?v=20261219c" defer></script>
+  <script src="/stars/xiaoshuang/app.js" defer></script>
+</body>
+</html>

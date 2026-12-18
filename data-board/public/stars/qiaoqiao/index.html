@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>乔乔乔大王 · 奶油猫咖漫画站 | 牛牛宇宙</title>
+  <meta name="description" content="乔乔乔大王独立多页奶油猫咖漫画站 — 无畏契约高能切片、高清壁纸、猫咖贴纸册、ihu 词典与猫咖应援墙。">
+  <link rel="icon" type="image/png" href="/assets/niuniu-logo.png">
+  <link rel="stylesheet" href="/assets/star-modules.css?v=20261219c">
+  <link rel="stylesheet" href="/stars/qiaoqiao/style.css">
+</head>
+<body>
+  <div class="cc-topbar">
+    <div class="cc-topbar-inner">
+      <a class="cc-back" href="/"><svg class="ni-ico ni-ico-l" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.5 8H3.5"/><path d="M7.5 4L3.5 8l4 4"/></svg>牛牛宇宙</a>
+      <div class="cc-brand">
+        <span class="cc-issue">VOL.03 · CAT CAFÉ COMIC</span>
+        <strong class="cc-logo">乔乔乔大王</strong>
+      </div>
+      <div class="cc-top-right">
+        <span class="cc-live-badge" id="ccLive"><i></i>读取直播状态…</span>
+        <a class="cc-huya" href="https://www.huya.com/31442620" target="_blank" rel="noopener noreferrer">虎牙 31442620<svg class="ni-ico ni-ico-ur" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.8 11.2L11.2 4.8"/><path d="M5.8 4.8h5.4v5.4"/></svg></a>
+      </div>
+    </div>
+  </div>
+
+  <header class="cc-nav-wrap">
+    <nav class="cc-nav" aria-label="分镜频道导航">
+      <a href="#/home" data-route="home"><span>EP.01</span>首页</a>
+      <a href="#/archive" data-route="archive"><span>EP.02</span>档案入坑</a>
+      <a href="#/clips" data-route="clips"><span>EP.03</span>切片与表情</a>
+      <a href="#/gallery" data-route="gallery"><span>EP.04</span>写真画廊</a>
+      <a href="#/wall" data-route="wall"><span>EP.05</span>应援留言墙</a>
+      <a href="#/submit" data-route="submit"><span>EP.06</span>水友投稿</a>
+    </nav>
+  </header>
+
+  <main class="cc-stage" id="ccView">
+    <div class="cc-loading">正在翻开乔乔的奶油猫咖分镜册…</div>
+  </main>
+
+  <footer class="cc-footer">
+    <span>乔乔乔大王 · 独立猫咖漫画站</span>
+    <span><a href="/data">数据观测台</a> · <a href="/admin">星域后台</a> · <a href="/">返回双星主宇宙</a></span>
+  </footer>
+
+  <dialog class="cc-dialog" id="submitDialog">
+    <div class="cd-head">
+      <h3 id="sdTitle">投稿到猫咖漫画站</h3>
+      <button type="button" class="cd-x" id="sdClose" aria-label="关闭">✕</button>
+    </div>
+    <form class="cd-body" id="submitForm"></form>
+  </dialog>
+
+  <dialog class="cc-dialog cc-dialog-wide" id="lightboxDialog">
+    <div class="cd-head">
+      <h3 id="lbTitle">大图预览</h3>
+      <button type="button" class="cd-x" id="lbClose" aria-label="关闭">✕</button>
+    </div>
+    <div class="cd-lb" id="lbBody"></div>
+  </dialog>
+
+  <div class="cc-toast" id="ccToast" hidden></div>
+  <script src="/assets/star-modules.js?v=20261219c" defer></script>
+  <script src="/stars/qiaoqiao/app.js" defer></script>
+</body>
+</html>
