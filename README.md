@@ -6,6 +6,30 @@
 
 ---
 
+## 界面预览
+
+### 全屏 60fps 动态星环主舞台（桌面端）
+
+![牛牛宇宙全屏动态星环首页](assets/screenshots/01-hero-desktop.png)
+
+### 核心模块一览
+
+| 战报总览与全家福策展（Bento × New Swiss） | B站微信风格切片分享卡 × 实时应援墙 |
+| :---: | :---: |
+| ![战报总览与全家福](assets/screenshots/02-hub-bento.png) | ![B站切片分享卡与应援墙](assets/screenshots/03-bili-clips.png) |
+
+| 主播独立多页内容站（法式胶片画报风格示例） | 实时数据中心（`/data`） |
+| :---: | :---: |
+| ![主播独立多页分站](assets/screenshots/04-star-site.png) | ![虎牙实时数据中心](assets/screenshots/05-data-board.png) |
+
+### 移动端竖屏全幅动态星环（微信 / iPhone 适配）
+
+<p align="center">
+  <img src="assets/screenshots/06-hero-mobile.png" alt="牛牛宇宙手机端竖版动态星环首页" width="320" />
+</p>
+
+---
+
 ## 核心特性
 
 ### 1. 牛牛宇宙旗舰首页（`/`）
