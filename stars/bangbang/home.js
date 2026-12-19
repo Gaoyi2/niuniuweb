@@ -70,20 +70,31 @@ window.BangbangHome = (() => {
   }
 
   // 照片随滚动轻轻错位
+  const nativeDrift = CSS.supports('(animation-timeline:view()) and (animation-range:0px 100svh)');
   let queued = 0;
+  const sceneLayer = document.querySelector('#home .scene');
   function drift() {
     queued = 0;
     if (reduced.matches || document.body.classList.contains('inside')) return;
     const h = innerHeight;
-    document.documentElement.style.setProperty('--scrolled', Math.min(1, scrollY / h).toFixed(3));
-    document.querySelectorAll('[data-drift]').forEach(img => {
+    // Read every visible frame before writing transforms. Keep scroll state off :root.
+    const photos = [];
+    for (const img of document.querySelectorAll('[data-drift]')) {
       const box = img.parentNode.getBoundingClientRect();
-      if (box.bottom < -60 || box.top > h + 60) return;
-      img.style.setProperty('--drift', ((box.top + box.height / 2) / h - .5).toFixed(3));
-    });
+      if (box.bottom >= -60 && box.top <= h + 60) photos.push([img, (box.top + box.height / 2) / h - .5]);
+    }
+    sceneLayer.style.setProperty('--scrolled', Math.min(1, scrollY / h).toFixed(3));
+    for (const [img, value] of photos) img.style.setProperty('--drift', value.toFixed(3));
   }
-  addEventListener('scroll', () => { queued ||= requestAnimationFrame(drift); }, {passive: true});
-  addEventListener('resize', () => { queued ||= requestAnimationFrame(drift); });
+  function queueDrift() {
+    if (!nativeDrift && !reduced.matches && !document.body.classList.contains('inside')) {
+      queued ||= requestAnimationFrame(drift);
+    }
+  }
+  if (!nativeDrift) {
+    addEventListener('scroll', queueDrift, {passive:true});
+    addEventListener('resize', queueDrift);
+  }
 
   // 只换了景就只换写真那一段，别的内容不重新入场
   function paint(view, html, openLightbox) {
@@ -99,12 +110,12 @@ window.BangbangHome = (() => {
 
     enter(view);
     // 便签在首屏底边露个头，提示下面还有内容，所以不等滚动就入场
-    requestAnimationFrame(() => view.querySelector('.m-today').classList.add('is-in'));
+    requestAnimationFrame(() => view.querySelector('.m-today')?.classList.add('is-in'));
     const shots = [...view.querySelectorAll('[data-photo]')];
     const list = shots.map(b => ({title: photos[b.dataset.photo].text, image_url: full(b.dataset.photo)}));
     shots.forEach((b, i) => b.onclick = () => openLightbox(list[i], list));
     today();
-    drift();
+    queueDrift();
   }
   return {home, paint, today};
 })();

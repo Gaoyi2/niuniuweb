@@ -6,6 +6,7 @@
     summer: {name:'晨风与鸟鸣', low:420, high:2300, period:6, gain:.085},
     sea: {name:'海浪拍岸', low:120, high:2600, period:8, gain:.16},
     sunset: {name:'黄昏潮汐', low:95, high:1050, period:11, gain:.145},
+    christmas: {name:'冬夜松林', low:180, high:1250, period:10, gain:.055},
     night: {name:'窗边细雨', low:480, high:6500, period:4, gain:.075}
   };
   let context, noise, current, enabled = false;

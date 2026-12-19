@@ -4,6 +4,14 @@
 @media(min-width:1377px){#companion{--size:clamp(138px,calc((50vw - 612px)/.68),222px)}}
 #companion button{display:block}
 .pet-actor{position:relative;width:100%;height:var(--size);touch-action:none;cursor:grab;-webkit-tap-highlight-color:transparent}
+/* 让衣摆、头发和上跳区域也能接到点击，不挡底栏菜单。 */
+.pet-actor::after{content:"";position:absolute;inset:-8px -20% 0}
+.pet-combo{position:absolute;top:3%;left:0;pointer-events:none;padding:2px 8px;border-radius:16px;font:700 14px/1.5 var(--sans);font-variant-numeric:tabular-nums;background:var(--shade);color:var(--on-photo)}
+.pet-combo:empty{display:none}
+@media(max-width:860px){
+ .pet-actor::after{inset:-8px 0 0 -5px}
+ .pet-combo{top:-10px;left:-3px;font-size:12px;padding:1px 5px}
+}
 .pet-actor:active{cursor:grabbing}
 .pet-art{position:absolute;top:0;left:50%;width:var(--size);aspect-ratio:1;margin-left:calc(var(--size)*-.5);background-repeat:no-repeat;background-size:300% 200%;pointer-events:none;filter:drop-shadow(0 5px 5px color-mix(in srgb,var(--veil) 27%,transparent))}
 /* 深夜给它一圈暖光 */
@@ -38,7 +46,7 @@
 .mini.is-live .pet-menu{animation:breathe 2.4s ease-in-out infinite}
 
 @media(max-width:860px){
- #companion{--size:64px;right:2px;bottom:env(safe-area-inset-bottom,0px);width:80px;height:64px;display:grid;grid-template-columns:50px 30px;align-items:center}
+ #companion{--size:clamp(80px,22.5vw,92px);right:2px;bottom:env(safe-area-inset-bottom,0px);width:80px;height:var(--size);display:grid;grid-template-columns:50px 30px;align-items:end}
  .pet-actor{width:50px}
  .pet-keys{flex-direction:column;gap:0;margin:0}
  .pet-menu,.pet-fold{width:30px;min-height:32px;padding:0;border-radius:9px;background:none;color:var(--accent-strong)}
@@ -46,7 +54,7 @@
  .pet-menu span{font-size:0}
  .pet-menu span::after{content:"⋯";margin:0;font-size:19px;line-height:1}
  :is(.pet-menu,.pet-fold):hover{background:var(--accent-soft)}
- #companion.mini{width:80px;right:2px;display:grid;grid-template-columns:1fr;justify-items:center}
+ #companion.mini{width:80px;height:64px;align-items:center;right:2px;display:grid;grid-template-columns:1fr;justify-items:center}
  .mini .pet-menu{width:46px;height:46px}
 }
 
