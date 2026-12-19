@@ -187,7 +187,11 @@
   setInterval(() => {
     if (!document.hidden && (state.route === 'home' || ++ticks % 3 === 0)) load();
   }, 60000);
-  const onScroll = () => document.body.classList.toggle('scrolled', scrollY > 24);
+  const hero = home.querySelector('figure');
+  const onScroll = () => {
+    document.body.classList.toggle('scrolled', scrollY > 24);
+    document.body.classList.toggle('past', !home.hidden && scrollY > hero.offsetHeight * .82 - 64);
+  };
   addEventListener('scroll', onScroll, {passive: true});
   onScroll();
 })();

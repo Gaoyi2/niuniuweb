@@ -2,17 +2,35 @@
    这套风格是全站基准：大标题用衬线体配手绘下划线，手写体只给照片说明和便签。 */
 
 /* 胶片颗粒 */
-body::after{content:"";position:fixed;inset:0;z-index:60;pointer-events:none;background:url("/stars/bangbang/assets/grain.webp") 0 0/180px;opacity:.17}
+body::after{content:"";position:fixed;inset:0;z-index:60;pointer-events:none;background:url("/stars/bangbang/assets/grain.webp?v=2") 0 0/180px;opacity:.17}
 
-/* ---- 首屏：照片直接化进页面底色，不再有深色底和分界线 ---- */
+/* ---- 首屏：深色电影感。深色是当前景的 --shade，照片从右边亮起来，底部整块化进下面的浅色手账 ---- */
 main{overflow-x:clip}
+/* 微信会按用户的字体设置给 body 写行内样式，把整页文字放大，这里压回去 */
+html,body{-webkit-text-size-adjust:100%!important;text-size-adjust:100%!important}
+/* 首屏里的字和按钮换成一套深底配色，其余规则照旧引用这些变量 */
+#home,body:not(.inside):not(.past) :is(.brand,.chapter,.site-links){
+  --ink:var(--on-photo);--ink-dim:color-mix(in srgb,var(--on-photo) 82%,var(--shade));
+  --accent:var(--light);--accent-strong:var(--light);--on-accent:var(--shade);--bg:var(--shade);--surface:var(--shade);color:var(--ink)}
 #home{overflow:visible;background:none;height:83svh;--up:27svh}
-.scene{bottom:calc(var(--up) * -1);transform:translateY(calc(var(--scrolled,0) * 7svh));
-  --side:linear-gradient(90deg,transparent 0,rgb(0 0 0/.06) 7%,rgb(0 0 0/.3) 17%,rgb(0 0 0/.72) 29%,#000 42%);
-  --foot:linear-gradient(#000 52%,rgb(0 0 0/.8) 64%,rgb(0 0 0/.4) 78%,rgb(0 0 0/.12) 90%,transparent);
-  -webkit-mask-image:var(--side),var(--foot);mask-image:var(--side),var(--foot);-webkit-mask-composite:source-in;mask-composite:intersect}
-figure::after,.intro::before{display:none}
-.atmosphere{color:var(--accent)}
+#home[hidden]{display:none!important}
+figure{bottom:calc(var(--up) * -1);background:var(--shade);
+  --foot:linear-gradient(#000 64%,rgb(0 0 0/.9) 71%,rgb(0 0 0/.66) 79%,rgb(0 0 0/.34) 88%,rgb(0 0 0/.1) 95%,transparent);
+  -webkit-mask-image:var(--foot);mask-image:var(--foot)}
+/* 左边的暗处不是死黑：垫一层虚化的同一张照片 */
+figure::before{content:"";position:absolute;inset:-40px;background:center/cover;filter:blur(34px);opacity:.3}
+figure::after{content:"";background:linear-gradient(90deg,color-mix(in srgb,var(--shade) 92%,transparent),color-mix(in srgb,var(--shade) 88%,transparent) 27%,color-mix(in srgb,var(--shade) 66%,transparent) 40%,color-mix(in srgb,var(--shade) 34%,transparent) 50%,transparent 62%),
+  linear-gradient(color-mix(in srgb,var(--shade) 90%,transparent),color-mix(in srgb,var(--shade) 76%,transparent) 6%,transparent 22%),
+  radial-gradient(90% 80% at 68% 38%,transparent 58%,color-mix(in srgb,var(--veil) 46%,transparent))}
+.scene{transform:translateY(calc(var(--scrolled,0) * 7svh))}
+@media(min-width:861px){
+ [data-scene=dawn] figure::before{background-image:url(/stars/bangbang/assets/hero-summer-thumb.webp)}
+ [data-scene=noon] figure::before{background-image:url(/stars/bangbang/assets/hero-sea-thumb.webp)}
+ [data-scene=dusk] figure::before{background-image:url(/stars/bangbang/assets/hero-sunset-thumb.webp)}
+ [data-scene=night] figure::before{background-image:url(/stars/bangbang/assets/hero-night-thumb.webp)}
+}
+.intro::before{display:none}
+#home .atmosphere{color:var(--light)}
 body :is(header,.intro,.pager,.scroll-hint,.site-links){color:var(--ink);text-shadow:none}
 body header{border:0;background:none;backdrop-filter:none;-webkit-backdrop-filter:none}
 body header::before{content:"";position:absolute;z-index:-1;inset:0 0 -46px;pointer-events:none;background:linear-gradient(color-mix(in srgb,var(--bg) 94%,transparent),color-mix(in srgb,var(--bg) 78%,transparent) 62%,transparent)}
@@ -77,28 +95,35 @@ body:not(.inside) #bbView{position:relative;z-index:3;margin-top:0}
 @media(prefers-reduced-motion:reduce){.m-scribble path{stroke-dashoffset:0}.scene{transform:none}}
 
 @media(max-width:860px){
- #home{height:88svh;--up:0px}
- .scene{bottom:26%;--side:linear-gradient(#000,#000);--foot:linear-gradient(#000 44%,rgb(0 0 0/.76) 57%,rgb(0 0 0/.3) 73%,rgb(0 0 0/.08) 88%,transparent)}
- .intro{bottom:calc(20px + 17vw)}
- .reel{bottom:0}
- body .site-links{background:color-mix(in srgb,var(--bg) 84%,transparent)}
+ /* 照片按屏宽铺在最上面，四张图的下巴都在 68vw 以上；文字从 74vw 往下排，字再大也只会往下长，碰不到脸 */
+ #home{display:flex;flex-direction:column;justify-content:flex-end;height:auto;min-height:min(100svh - 92px,74vw + 620px);max-height:none;padding-top:calc(74vw + 10px);--up:110px}
+ figure{--foot:linear-gradient(#000 calc(100% - 236px),rgb(0 0 0/.8) calc(100% - 180px),rgb(0 0 0/.42) calc(100% - 100px),rgb(0 0 0/.12) calc(100% - 36px),transparent)}
+ figure::before{display:none}
+ figure::after{background:radial-gradient(64vw 17vw at 0 calc(77vw + 14px),color-mix(in srgb,var(--shade) 86%,transparent) 30%,color-mix(in srgb,var(--shade) 60%,transparent) 62%,transparent),
+  linear-gradient(color-mix(in srgb,var(--shade) 78%,transparent),color-mix(in srgb,var(--shade) 30%,transparent) 70px,transparent 130px)}
+ .scene{top:18px;bottom:auto;height:133.3vw;transform:translateY(calc(var(--scrolled,0) * 3svh));--fade:linear-gradient(transparent,#000 11%,#000 48%,rgb(0 0 0/.74) 55%,rgb(0 0 0/.34) 65%,rgb(0 0 0/.12) 78%,transparent 92%);-webkit-mask-image:var(--fade);mask-image:var(--fade)}
+ .scene .portrait{--focus:0%;object-position:50% 0}
+ .intro{position:relative;inset:auto;width:auto;max-width:none;padding-inline:var(--pad);transform:none}
+ .reel{position:relative;inset:auto;margin-top:24px;padding-inline:var(--pad)}
+ body .site-links{top:calc(100% + 4px);white-space:nowrap;background:color-mix(in srgb,var(--bg) 70%,transparent)}
  .scroll-hint{display:none}
 }
 @media(max-width:680px){
- .intro{bottom:118px}
  .eyebrow{font-size:13px}
- #home{min-height:640px;max-height:820px}
 }
 
 /* ================= 首屏 ================= */
 h1{font-size:clamp(110px,12.4vw,208px);line-height:1.08;letter-spacing:.01em;margin:14px 0 22px}
-h1 em{font-size:.32em;transform:rotate(-7deg) translate(-.7em,.1em)}
+h1 em{font-size:.42em;transform:rotate(-7deg) translate(-.5em,.12em)}
 .greeting{font-weight:500;letter-spacing:.1em}
 .intro .button{border-radius:3px}
 .intro .button:not(.primary){background:none;padding-inline:8px;text-decoration:underline;text-decoration-color:var(--accent);text-underline-offset:7px;text-decoration-thickness:1px}
 @media(min-width:861px){h1{font-size:clamp(96px,min(12vw,20svh),208px)}}
 @media(max-width:680px){
- h1{font-size:clamp(88px,27vw,118px);margin:6px 0 10px}
+}
+@media(max-width:860px){
+ h1{display:flex;flex-wrap:wrap;align-items:flex-end;max-width:100%;font-size:clamp(58px,20vw,92px);margin:8px 0 16px}
+ h1 em{font-size:.46em;margin:0 0 .1em .08em;transform:rotate(-7deg)}
 }
 
 /* ================= 首屏以下：拍立得、胶带、手绘线、便签纸 ================= */
@@ -196,11 +221,10 @@ body #bbView{width:min(90%,1160px)}
 
 .m-letter::before{background-image:radial-gradient(circle,color-mix(in srgb,var(--accent) 30%,var(--bg)) 5.5px,transparent 6.5px)}
 @media(max-width:860px){
- .eyebrow{color:var(--ink);width:fit-content;gap:7px;padding:3px 13px 3px 8px;border-radius:20px;background:color-mix(in srgb,var(--bg) 84%,transparent)}
+ .eyebrow{width:fit-content;gap:7px}
 }
 @media(max-width:680px){
  .m-head .m-h2{grid-column:1/-1}
- .intro{bottom:134px}
 }
 .m-today i{font-style:normal}
 /* 手机上一行放不下，分隔点换成换行 */
@@ -236,7 +260,10 @@ body header{position:fixed;z-index:20;transition:height .3s}
 body header::before{transition:opacity .3s}
 body header::after{content:"";position:absolute;z-index:-1;inset:0;pointer-events:none;background:color-mix(in srgb,var(--bg) 74%,transparent);backdrop-filter:blur(16px) saturate(1.3);-webkit-backdrop-filter:blur(16px) saturate(1.3);box-shadow:0 1px 0 color-mix(in srgb,var(--line) 70%,transparent);opacity:0;transition:opacity .3s}
 .scrolled header{height:64px}
-.scrolled header::before{opacity:0}
+.scrolled header::before,body header::before{opacity:0}
+/* 还在首屏上时，页眉是深色玻璃；滚到浅色区再换成浅色 */
+body:not(.inside):not(.past) header::after{background:color-mix(in srgb,var(--shade) 70%,transparent);box-shadow:none}
+@media(min-width:861px){body:not(.inside):not(.past) nav{--ink:var(--on-photo);--accent:var(--light);--accent-strong:var(--light);color:var(--ink)}}
 .scrolled header::after{opacity:1}
 .site-links{transition:opacity .25s,visibility .25s}
 .scrolled .site-links{opacity:0;visibility:hidden}
