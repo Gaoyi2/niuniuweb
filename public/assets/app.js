@@ -4319,8 +4319,17 @@
     var lbTxt = vis === 'public'
       ? '完整公开虎牙昵称与头像'
       : (vis === 'masked' ? '显示脱敏昵称（如 欧***神）' : '匿名占位（神秘水友 #名次）');
-    var srTxt = profPub ? '允许他人检索并查看档案' : '仅自己可见，他人不可检索';
-    return '榜单展示：' + lbTxt + ' · 检索与档案：' + srTxt;
+    var srTxt;
+    if (!profPub) {
+      srTxt = '仅自己可见，他人不可检索（公屏显示为神秘水友）';
+    } else if (vis === 'public') {
+      srTxt = '他人可搜到你的弹幕、完整真名、头像与个人档案';
+    } else if (vis === 'masked') {
+      srTxt = '他人可搜到你的弹幕，但仅显示脱敏昵称、不可点进档案';
+    } else {
+      srTxt = '他人可搜到你的弹幕内容，但作者显示为神秘水友、不可点进档案';
+    }
+    return '榜单与昵称：' + lbTxt + ' · 检索与弹幕流：' + srTxt;
   }
   function startMeBind() {
     var B = state.me.bind;
@@ -4628,14 +4637,14 @@
         '</div>' +
         '<div class="me-privacy-grid">' +
           '<div class="me-priv-item">' +
-            '<div class="me-priv-k">榜单展示方式</div>' +
-            '<div class="me-seg" role="group" aria-label="榜单展示方式">' + visBtns + '</div>' +
+            '<div class="me-priv-k">榜单与昵称展示方式</div>' +
+            '<div class="me-seg" role="group" aria-label="榜单与昵称展示方式">' + visBtns + '</div>' +
           '</div>' +
           '<div class="me-priv-item">' +
-            '<div class="me-priv-k">允许他人检索与查看个人档案</div>' +
+            '<div class="me-priv-k">允许他人检索弹幕与查看档案（与左侧昵称开关联动）</div>' +
             '<button type="button" class="me-switch' + (profPub ? ' is-on' : '') + '" role="switch" aria-checked="' + (profPub ? 'true' : 'false') + '" data-action="me-profile-toggle"' + (P.saving ? ' disabled' : '') + '>' +
               '<span class="me-switch-knob"></span>' +
-              '<span class="me-switch-txt">' + (profPub ? '已开启：允许水友检索与查看' : '已关闭（默认）：仅自己可见') + '</span>' +
+              '<span class="me-switch-txt">' + (profPub ? '已开启：按左侧展示方式露出' : '已关闭（默认）：仅自己可见') + '</span>' +
             '</button>' +
           '</div>' +
         '</div>' +

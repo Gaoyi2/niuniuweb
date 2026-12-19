@@ -1167,8 +1167,8 @@ async function searchUsers(range, rawQ, roomId = null, vctx = null) {
   let allowedUids = null;
   if (!isSuperAdmin) {
     const allowedSet = new Set();
-    if (vctx && vctx.publicProfileUids) {
-      for (const u of vctx.publicProfileUids) allowedSet.add(String(u));
+    if (vctx && vctx.publicNamedProfileUids) {
+      for (const u of vctx.publicNamedProfileUids) allowedSet.add(String(u));
     }
     if (vctx && vctx.selfHuyaUid) allowedSet.add(String(vctx.selfHuyaUid));
     allowedUids = [...allowedSet];
@@ -1654,17 +1654,19 @@ async function searchChats(range, rawQ, opts = {}) {
     : rawRows;
   const hasMore = visibleRows.length > limit;
   const sliced = hasMore ? visibleRows.slice(0, limit) : visibleRows;
-  const items = sliced.map((r) => ({
-    id: num(r.id),
-    ts: num(r.ts),
-    room_id: String(r.room_id ?? ''),
-    room_nick: nickMap.get(String(r.room_id ?? '')) || '',
-    uid: String(r.uid ?? ''),
-    nick: String(r.nick ?? '') || '匿名',
-    avatar: normalizeAvatar(r.avatar),
-    content: String(r.content ?? ''),
-    clickable: true,
-  }));
+  const items = sliced.map((r) => {
+    const auth = vctx
+      ? projectStreamAuthor(String(r.uid ?? ''), String(r.nick ?? '') || '匿名', normalizeAvatar(r.avatar), vctx)
+      : { uid: null, nick: '神秘水友', avatar: '', verified: false, anonymous: true, clickable: false, is_self: false };
+    return {
+      id: num(r.id),
+      ts: num(r.ts),
+      room_id: String(r.room_id ?? ''),
+      room_nick: nickMap.get(String(r.room_id ?? '')) || '',
+      ...auth,
+      content: String(r.content ?? ''),
+    };
+  });
 
   return {
     range: rangeOut,
@@ -3176,9 +3178,12 @@ const cosmos = await createCosmosService({
         ]);
         const resolvePulseNick = (uid, nick, fallback) => {
           const u = String(uid ?? '');
+          if (u && hiddenUids.has(u)) return '神秘水友';
           const pref = u && privacyMap ? privacyMap.get(u) : null;
-          if (pref && pref.profile_public) return String(nick || fallback);
-          return maskConsumerNick(String(nick || fallback));
+          if (!pref || !pref.profile_public) return '神秘水友';
+          if (pref.leaderboard_visibility === 'public') return String(nick || fallback);
+          if (pref.leaderboard_visibility === 'masked') return maskConsumerNick(String(nick || fallback));
+          return '神秘水友';
         };
         const seenChat = new Set();
         const byRoom = new Map();
@@ -3261,10 +3266,14 @@ async function resolveViewerContext(req) {
   const selfHuyaUid = member && member.huya_uid ? String(member.huya_uid) : '';
   const canSeeRevenue = isSuperAdmin || (revenuePolicy === 'bound_members' && Boolean(selfHuyaUid));
   const publicProfileUids = new Set();
+  const publicNamedProfileUids = new Set();
   if (memberPrivacyMap instanceof Map) {
     for (const [uid, pref] of memberPrivacyMap.entries()) {
       if (pref && pref.profile_public && !hiddenUids.has(uid)) {
         publicProfileUids.add(uid);
+        if (pref.leaderboard_visibility === 'public') {
+          publicNamedProfileUids.add(uid);
+        }
       }
     }
   }
@@ -3278,6 +3287,7 @@ async function resolveViewerContext(req) {
     memberPrivacyMap: memberPrivacyMap instanceof Map ? memberPrivacyMap : new Map(),
     hiddenUids,
     publicProfileUids,
+    publicNamedProfileUids,
   };
 }
 
@@ -3288,7 +3298,7 @@ function canViewUserProfile(targetUid, vctx) {
   if (vctx.selfHuyaUid && u === vctx.selfHuyaUid) return true;
   if (vctx.hiddenUids && vctx.hiddenUids.has(u)) return false;
   const pref = vctx.memberPrivacyMap ? vctx.memberPrivacyMap.get(u) : null;
-  return Boolean(pref && pref.profile_public);
+  return Boolean(pref && pref.profile_public && pref.leaderboard_visibility === 'public');
 }
 
 function projectLeaderboardAuthor(uid, nick, avatar, rank, vctx, isSingleAward = false) {
@@ -3334,12 +3344,12 @@ function projectLeaderboardAuthor(uid, nick, avatar, rank, vctx, isSingleAward =
   }
   if (vis === 'masked') {
     return {
-      uid: profilePublic ? u : null,
+      uid: null,
       nick: maskConsumerNick(String(nick || '水友')),
       avatar: '',
       verified: true,
       anonymous: false,
-      clickable: profilePublic,
+      clickable: false,
       is_self: false,
     };
   }
@@ -3381,21 +3391,46 @@ function projectStreamAuthor(uid, nick, avatar, vctx) {
     };
   }
   const pref = u && vctx.memberPrivacyMap ? vctx.memberPrivacyMap.get(u) : null;
-  if (pref && pref.profile_public && !isHidden) {
+  if (!pref || isHidden || !pref.profile_public) {
+    return {
+      uid: null,
+      nick: '神秘水友',
+      avatar: '',
+      verified: false,
+      anonymous: true,
+      clickable: false,
+      is_self: false,
+    };
+  }
+  const vis = pref.leaderboard_visibility || 'anonymous';
+  if (vis === 'public') {
     return {
       uid: u,
       nick: String(nick || '水友'),
       avatar: normalizeAvatar(avatar),
       verified: true,
+      anonymous: false,
       clickable: true,
+      is_self: false,
+    };
+  }
+  if (vis === 'masked') {
+    return {
+      uid: null,
+      nick: maskConsumerNick(String(nick || '水友')),
+      avatar: '',
+      verified: true,
+      anonymous: false,
+      clickable: false,
       is_self: false,
     };
   }
   return {
     uid: null,
-    nick: maskConsumerNick(String(nick || '水友')),
+    nick: '神秘水友',
     avatar: '',
     verified: false,
+    anonymous: true,
     clickable: false,
     is_self: false,
   };
