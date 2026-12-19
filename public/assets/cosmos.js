@@ -799,10 +799,19 @@
 
     var wallFeed = document.getElementById('wallFeed');
     var wallHint = document.getElementById('wallCountHint');
-    if (wallHint) wallHint.textContent = '已收录 ' + notes.length + ' 条最新应援';
+    var seenNoteKey = {};
+    var displayNotes = (notes || []).slice().sort(function (a, b) {
+      return (Number(b.created_at) || 0) - (Number(a.created_at) || 0);
+    }).filter(function (n) {
+      var k = String(n.star_slug || '') + '|' + String(n.nick || '').trim() + '|' + String(n.content || '').trim();
+      if (seenNoteKey[k]) return false;
+      seenNoteKey[k] = true;
+      return true;
+    });
+    if (wallHint) wallHint.textContent = '展示最新 ' + displayNotes.length + ' 条应援';
     if (wallFeed) {
-      wallFeed.innerHTML = notes.length
-        ? notes.slice(0, 10).map(function (n) {
+      wallFeed.innerHTML = displayNotes.length
+        ? displayNotes.map(function (n) {
             var sn = n.star ? n.star.name.replace(/【牛牛】/g, '') : n.star_slug;
             var col = WORLD_ACCENT[n.star_slug] || (n.star && n.star.accent_color) || '#FF6A1A';
             return '<a class="wall-note" style="--wn-col:' + col + '" href="/star/' + encodeURIComponent(n.star_slug) + '#/wall">' +
@@ -862,6 +871,8 @@
                 if (fb) { fb.className = 'wqf-msg'; fb.textContent = res.j.message || '应援已发布，已立刻挂上应援墙！'; }
                 var cInp = document.getElementById('wqfContent');
                 if (cInp) cInp.value = '';
+                var wf = document.getElementById('wallFeed');
+                if (wf) wf.scrollTop = 0;
                 loadHome(false);
               } else {
                 if (fb) { fb.className = 'wqf-msg is-err'; fb.textContent = (res.j && res.j.error) || '提交失败，请稍后重试'; }

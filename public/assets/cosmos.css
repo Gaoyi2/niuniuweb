@@ -712,22 +712,27 @@ button { cursor: pointer; }
 /* 右栏：全站水友应援墙 + 快捷留言 */
 .wall-feed {
   display: flex; flex-direction: column; gap: 9px;
-  max-height: 410px; overflow-y: auto; padding-right: 2px;
+  flex: 1 1 0; min-height: 360px; max-height: 700px;
+  overflow-y: auto; padding-right: 2px;
+}
+@media (max-width: 980px) {
+  .wall-feed { flex: none; min-height: 0; max-height: 440px; }
 }
 .wall-note {
   padding: 11px 13px; border-radius: 10px;
   background: var(--surface-sub); border: 1px solid var(--line);
   border-left: 3px solid var(--wn-col, var(--accent));
   display: flex; flex-direction: column; gap: 6px; transition: var(--t-fast);
+  flex: none;
 }
 .wall-note:hover { background: var(--surface); border-color: var(--line-strong); border-left-color: var(--wn-col, var(--accent)); }
-.wall-note-txt { font-size: 13px; color: var(--ink); line-height: 1.55; }
+.wall-note-txt { font-size: 13px; color: var(--ink); line-height: 1.55; overflow-wrap: anywhere; word-break: break-word; }
 .wall-note-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11.5px; color: var(--ink-3); }
 .wall-note-star { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; color: var(--ink-2); }
 .wall-note-star img { width: 18px; height: 18px; border-radius: 4px; object-fit: cover; }
 
 .wall-quick-form {
-  margin-top: auto; padding: 13px; border-radius: 10px;
+  margin-top: 0; flex: none; padding: 13px; border-radius: 10px;
   background: var(--surface-sub); border: 1px solid var(--line);
   display: flex; flex-direction: column; gap: 8px;
 }
