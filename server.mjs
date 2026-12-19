@@ -519,7 +519,69 @@ async function buildRevenueMaps(from, to, paidGiftRows) {
   return { source, giftOutMap, expMap, resolveRoom };
 }
 
+function isClosedSingleDay(from, to) {
+  if (!Number.isFinite(from) || !Number.isFinite(to)) return false;
+  if (to - from !== DAY_MS) return false;
+  if (from !== startOfDay(from)) return false;
+  return to <= startOfDay(Date.now());
+}
+
+async function loadClosedDayRollupRows(from, to, roomId = null) {
+  if (!isClosedSingleDay(from, to)) return null;
+  const expStart = await getExpFullStart();
+  if (expStart != null && from < expStart && to > expStart) return null;
+  const dayStr = shYmd(from);
+  const rows = roomId
+    ? await qAll('SELECT * FROM daily_room_stats WHERE day = ? AND room_id = ?', dayStr, String(roomId))
+    : await qAll('SELECT * FROM daily_room_stats WHERE day = ?', dayStr);
+  if (!rows.length) return null;
+  const maxUpdated = rows.reduce((m, r) => Math.max(m, num(r.updated_at)), 0);
+  if (maxUpdated < to) return null;
+  const useExp = expStart != null && from >= expStart;
+  return { rows, source: useExp ? 'exp' : 'gift' };
+}
+
 async function collectOverviewMaps(from, to) {
+  const rollup = await loadClosedDayRollupRows(from, to);
+  if (rollup) {
+    const chatMap = new Map();
+    const giftMap = new Map();
+    const activeMap = new Map();
+    const peakMap = new Map();
+    const liveMap = new Map();
+    const expMap = new Map();
+    const giftOutMap = new Map();
+    for (const r of rollup.rows) {
+      const rid = String(r.room_id);
+      const giftFen = num(r.revenue_fen);
+      const expFen = num(r.exp_revenue_fen);
+      chatMap.set(rid, { room_id: rid, c: num(r.chats), u: num(r.chat_users) });
+      giftMap.set(rid, { room_id: rid, c: num(r.gift_count), u: num(r.gift_users), fen: giftFen });
+      activeMap.set(rid, { room_id: rid, u: num(r.active_users) });
+      peakMap.set(rid, { room_id: rid, p: num(r.peak_online) });
+      liveMap.set(rid, { room_id: rid, sec: num(r.live_seconds) * 1000 });
+      giftOutMap.set(rid, { outputFen: giftFen });
+      if (expFen > 0) expMap.set(rid, { expRevenueFen: expFen });
+    }
+    const revMaps = {
+      source: rollup.source,
+      giftOutMap,
+      expMap,
+      resolveRoom(roomId) {
+        const rid = String(roomId);
+        const gOut = giftOutMap.get(rid);
+        const giftFen = gOut ? gOut.outputFen : 0;
+        const expInfo = expMap.get(rid);
+        const expFen = expInfo ? num(expInfo.expRevenueFen) : null;
+        if (rollup.source === 'exp' && expInfo) {
+          return { primaryFen: expFen, giftFen, expFen, source: 'exp' };
+        }
+        return { primaryFen: giftFen, giftFen, expFen, source: 'gift' };
+      },
+    };
+    return { chatMap, giftMap, activeMap, peakMap, liveMap, expMap, revMaps };
+  }
+
   const liveTo = Math.min(to, Date.now());
   const [chatRows, giftRows, paidGiftRows, activeRows, peakRows, liveRows] = await Promise.all([
     qAll(
@@ -777,6 +839,28 @@ async function queryPaidGifts(whereSql, ...params) {
 }
 
 async function computeRoomStats(roomId, from, to, prePaidRows = null) {
+  if (!Array.isArray(prePaidRows)) {
+    const rollup = await loadClosedDayRollupRows(from, to, roomId);
+    if (rollup && rollup.rows.length) {
+      const r = rollup.rows[0];
+      const giftFen = num(r.revenue_fen);
+      const rawExpFen = num(r.exp_revenue_fen);
+      const expFen = rawExpFen > 0 ? rawExpFen : null;
+      const useExp = rollup.source === 'exp' && expFen != null;
+      return {
+        revenue: round2((useExp ? expFen : giftFen) / 100),
+        gift_revenue: round2(giftFen / 100),
+        exp_revenue: expFen != null ? round2(expFen / 100) : null,
+        revenue_source: useExp ? 'exp' : 'gift',
+        chats: num(r.chats),
+        chat_users: num(r.chat_users),
+        gift_users: num(r.gift_users),
+        active_users: num(r.active_users),
+        peak_online: num(r.peak_online),
+        live_seconds: num(r.live_seconds),
+      };
+    }
+  }
   const liveTo = Math.min(to, Date.now());
   const [chat, gift, paidRoomGifts, active, peak, live] = await Promise.all([
     qGet(
@@ -2565,7 +2649,7 @@ function triggerConsumersBaseRefresh(key, ttl, staleMs, range, roomIds, nickMap)
 }
 async function getConsumersBaseCached(range, group, roomIds, nickMap) {
   const key = `${group}:${range.key}:${range.from}:${range.closed ? range.to : ''}`;
-  const ttl = range.closed ? 600000 : 30000;
+  const ttl = range.closed ? 600000 : 60000;
   const staleMs = range.closed ? 1800000 : 300000;
   const now = Date.now();
   const hit = consumersBaseCache.get(key);
@@ -3030,7 +3114,7 @@ const cosmos = await createCosmosService({
   getLiveOverviewToday: async () => {
     const range = getRange('today', '', '', false);
     const cacheKey = `overview:today:${range.from}::0`;
-    return cachedRaw(cacheKey, 15000, () => buildOverview(range, { compare: false }));
+    return cachedRaw(cacheKey, 45000, () => buildOverview(range, { compare: false }));
   },
   getLivePulse: async () => {
     const range = getRange('today', '', '', false);
@@ -3854,7 +3938,7 @@ const server = http.createServer(async (req, res) => {
     if (pathname === '/api/overview') {
       const range = rangeFromSearchParams(url.searchParams);
       const compare = wantCompare(url.searchParams);
-      const ttl = range.closed ? 600000 : 15000;
+      const ttl = range.closed ? 600000 : 45000;
       const cacheKey = `overview:${range.key}:${range.from}:${range.closed ? range.to : ''}:${compare ? 1 : 0}`;
       const [raw, vctx] = await Promise.all([
         cachedRaw(cacheKey, ttl, () => buildOverview(range, { compare })),
@@ -3954,7 +4038,7 @@ const server = http.createServer(async (req, res) => {
         return;
       }
       const range = rangeFromSearchParams(url.searchParams);
-      const ttl = range.closed ? 300000 : 15000;
+      const ttl = range.closed ? 300000 : 45000;
       const cacheKey = `pk:${a}:${b}:${range.key}:${range.from}:${range.closed ? range.to : ''}`;
       const [raw, vctx] = await Promise.all([
         cachedRaw(cacheKey, ttl, () => buildPk(a, b, range)),
@@ -4125,7 +4209,7 @@ const server = http.createServer(async (req, res) => {
       const roomId = decodeURIComponent(m[1]);
       const range = rangeFromSearchParams(url.searchParams);
       const compare = wantCompare(url.searchParams);
-      const ttl = range.closed ? 300000 : 12000;
+      const ttl = range.closed ? 300000 : 45000;
       const cacheKey = `room:${roomId}:${range.key}:${range.from}:${range.closed ? range.to : ''}:${compare ? 1 : 0}`;
       const [raw, vctx] = await Promise.all([
         cachedRaw(cacheKey, ttl, () => buildRoomDetail(roomId, range, { compare })),
@@ -4177,7 +4261,7 @@ async function warmHotCaches() {
     const r7d = getRange('7d', null, null, false);
     const allRooms = (await getRooms()).map(roomBase);
     const nickMap = new Map(allRooms.map((r) => [String(r.room_id), String(r.nick || r.room_id)]));
-    await cachedRaw(`overview:today:${today.from}::1`, 15000, () => buildOverview(today, { compare: true }));
+    await cachedRaw(`overview:today:${today.from}::1`, 45000, () => buildOverview(today, { compare: true }));
     await getConsumersBaseCached(today, 'all', null, nickMap);
     await getConsumersBaseCached(r7d, 'all', null, nickMap);
     const todayStr = shYmd(Date.now());
