@@ -53,8 +53,9 @@
   const home = document.getElementById('home');
 
   const modules = window.NiuniuStarModules;
+  const mood = window.BangbangMood;
   const pages = {
-    home: BangbangPages.home,
+    home: mood ? mood.home : BangbangPages.home,
     archive: modules.renderArchivePage,
     clips: modules.renderClipsPage,
     gallery: modules.renderGalleryPage,
@@ -69,7 +70,10 @@
     if (state.data) {
       const html = pages[state.route](state.data, ui);
       // 首页每分钟刷新一次数据，内容没变就不重画，避免闪动
-      if (state.route !== 'home' || view.shown !== html) view.innerHTML = html;
+      if (state.route !== 'home' || view.shown !== html) {
+        if (mood && state.route === 'home') mood.paint(view, html, openLightbox);
+        else view.innerHTML = html;
+      }
       view.shown = html;
       return;
     } else if (state.error) {
@@ -113,6 +117,7 @@
     document.querySelectorAll('figcaption span').forEach((el, i) => el.textContent = theme.caption[i]);
     document.querySelectorAll('.portrait').forEach(img => img.setAttribute('aria-hidden', !img.classList.contains(key)));
     renderStatus();
+    if (mood && state.data && state.route === 'home') render();
     // 手机上缩略图是横滑的，把当前景滑到中间
     const reel = document.querySelector('.reel'), frame = reel.querySelector('[data-choice=' + key + ']');
     reel.scrollTo({left: frame.offsetLeft - (reel.clientWidth - frame.offsetWidth) / 2, behavior: reduced.matches ? 'auto' : 'smooth'});
@@ -183,6 +188,7 @@
 
   function updateLive(star) {
     const live = star?.live;
+    mood?.today(live ?? null);
     roll('duration', live?.live_seconds);
     roll('chats', live?.chats);
     liveStatus = live?.live_status ?? null;
@@ -227,7 +233,7 @@
     if (state.route === 'home') load();
   });
   document.querySelector('.scroll-hint').onclick = () =>
-    document.querySelector('.hud').scrollIntoView({block: 'start', behavior: reduced.matches ? 'auto' : 'smooth'});
+    document.querySelector(mood ? '.m-today' : '.hud').scrollIntoView({block: 'start', behavior: reduced.matches ? 'auto' : 'smooth'});
   window.addEventListener('load', () => {
     const rest = () => Object.keys(themes).forEach(key => dayCycle.loadPhoto(key));
     window.requestIdleCallback ? requestIdleCallback(rest, {timeout: 4000}) : setTimeout(rest, 1500);
