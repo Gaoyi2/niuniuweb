@@ -164,7 +164,12 @@
   }
 
   modules.bindInteractions({
-    root: view, slug: SLUG, getData: () => state.data, ui, rerender: render, openLightbox: openWork,
+    root: view, slug: SLUG, getData: () => state.data, ui,
+    rerender: () => {
+      if (state.data && state.data.star) state.data.star = BangbangPages.correct(state.data.star);
+      render();
+    },
+    openLightbox: openWork,
     toast: message => { toast(message); BangbangWall.settle(); }
   });
   window.addEventListener('hashchange', () => {
@@ -174,7 +179,7 @@
     if (state.route === 'home') load();
   });
   document.querySelector('.scroll-hint').onclick = () =>
-    document.querySelector('.m-today').scrollIntoView({block: 'start', behavior: reduced.matches ? 'auto' : 'smooth'});
+    (document.querySelector('.m-today') || view)?.scrollIntoView({block: 'start', behavior: reduced.matches ? 'auto' : 'smooth'});
   // 另外三景等访客动了鼠标或手指再取，不和首屏抢网速；一直没动就过会儿再取
   const rest = () => { if (!home.hidden) Object.keys(greetings).forEach(key => dayCycle.loadPhoto(key)); };
   ['pointermove', 'pointerdown', 'keydown'].forEach(type => addEventListener(type, rest, {passive: true}));

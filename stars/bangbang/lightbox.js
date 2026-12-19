@@ -34,6 +34,10 @@ window.BangbangLightbox = (() => {
 
   prev.onclick = () => step(-1);
   next.onclick = () => step(1);
+  save.onclick = () => {
+    const id = save.getAttribute('data-sm-dl');
+    if (id) fetch('/api/cosmos/gallery/' + encodeURIComponent(id) + '/download', { method: 'POST' }).catch(() => {});
+  };
   document.getElementById('lbClose').onclick = () => box.close();
   box.addEventListener('keydown', event => {
     const d = {ArrowLeft: -1, ArrowRight: 1}[event.key];
