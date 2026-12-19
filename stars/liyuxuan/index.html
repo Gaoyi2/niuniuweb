@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#000000">
   <title>鲤鱼炫</title>
-  <meta name="description" content="鲤鱼炫的个人主页，观看虎牙直播、Bilibili 切片与直播回放。">
+  <meta name="description" content="鲤鱼炫的个人主页，看写真、前往虎牙直播间，或写一张应援便签。">
   <link rel="icon" type="image/png" href="/assets/logo.png?v=__V_LOGO__">
   <link rel="stylesheet" href="/assets/star-modules.css?v=__V_STAR_MOD_CSS__">
   <link rel="stylesheet" href="/stars/liyuxuan/style.css?v=__V_CSS__">
@@ -13,31 +13,59 @@
   <script defer src="/stars/liyuxuan/app.js?v=__V_JS__"></script>
 </head>
 <body>
+  <dialog class="koi-intro" aria-label="鲤鱼炫开场动画，小鲤鱼在水下游动，跃出水面，再潜回水中">
+    <div class="koi-title" aria-hidden="true"><canvas width="300" height="972">鲤鱼炫</canvas></div>
+    <canvas aria-hidden="true"></canvas>
+    <button type="button" aria-label="跳过开场动画">跳过
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
+        <circle cx="12" cy="12" r="10" opacity=".22"/>
+        <circle class="koi-timer" cx="12" cy="12" r="10" pathLength="1" transform="rotate(-90 12 12)"/>
+        <path d="m10 8 4 4-4 4" stroke-width="1.5"/>
+      </svg>
+    </button>
+  </dialog>
+  <script src="/stars/liyuxuan/intro.js"></script>
+
   <header class="site-header frame">
     <a class="wordmark" href="#/home" aria-label="鲤鱼炫首页">鲤鱼炫</a>
     <a class="site-back" href="/">返回牛牛宇宙 <span aria-hidden="true">↗</span></a>
   </header>
 
   <main>
-    <div id="home">
-      <div class="portraits" id="portraits">
-        <div class="portrait-slide day is-current">
-          <div class="day-extension" aria-hidden="true"></div>
-          <img class="hero-photo" src="/stars/liyuxuan/assets/hero-day.jpg" width="1440" height="2160" alt="鲤鱼炫身着花纹和服的日景照" fetchpriority="high">
-        </div>
-        <div class="portrait-slide night" aria-hidden="true">
-          <img class="hero-photo" src="/stars/liyuxuan/assets/hero-night.jpg" width="1220" height="2321" alt="鲤鱼炫在夜色中的侧脸" fetchpriority="low">
-        </div>
-        <div class="portrait-slide railing" aria-hidden="true">
-          <img class="hero-photo" src="/stars/liyuxuan/assets/hero-railing.jpg" width="1280" height="1707" alt="鲤鱼炫穿白色上衣倚在栏杆旁回望" fetchpriority="low">
-        </div>
-        <div class="portrait-slide coast" aria-hidden="true">
-          <div class="coast-fill" aria-hidden="true"></div>
-          <img class="hero-photo" src="/stars/liyuxuan/assets/hero-coast.jpg" width="1440" height="1802" alt="鲤鱼炫穿红裙坐在海边礁石上" fetchpriority="low">
-        </div>
-      </div>
+    <div id="home" data-scene="day">
       <section class="hero" aria-labelledby="heroTitle" aria-roledescription="照片轮播">
+        <nav class="hero-nav" aria-label="快捷导航">
+          <a class="cosmos-back" href="/" aria-label="返回牛牛宇宙" title="返回牛牛宇宙">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M20 12H4m7-7-7 7 7 7"/>
+            </svg>
+            <span>牛牛宇宙</span>
+          </a>
+          <a href="/data#/room/25294100" aria-label="鲤鱼炫直播数据看板" title="直播数据看板">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+              <path d="M3 20h18M6 16v-5m6 5V4m6 12V8"/>
+            </svg>
+          </a>
+        </nav>
+        <div class="portraits" id="portraits">
+          <div class="portrait-slide is-current" data-scene="day" data-name="春日" data-caption="春风正好，出去走走吧">
+            <img class="hero-photo" src="/stars/liyuxuan/assets/hero-day.jpg" width="1440" height="2160" alt="鲤鱼炫身着花纹和服的日景照" fetchpriority="high">
+          </div>
+          <div class="portrait-slide" data-scene="night" data-name="暮夜" data-caption="夜深了，来聊聊天吧" aria-hidden="true">
+            <img class="hero-photo" src="/stars/liyuxuan/assets/hero-night.jpg" width="1220" height="2321" alt="鲤鱼炫在夜色中的侧脸" fetchpriority="low">
+          </div>
+          <div class="portrait-slide" data-scene="railing" data-name="晴夏" data-caption="午后有风，歇一会儿吧" aria-hidden="true">
+            <img class="hero-photo" src="/stars/liyuxuan/assets/hero-railing.jpg" width="1280" height="1707" alt="鲤鱼炫穿白色上衣倚在栏杆旁回望" fetchpriority="low">
+          </div>
+          <div class="portrait-slide" data-scene="coast" data-name="赤潮" data-caption="天快晚了，一起去看海吧" aria-hidden="true">
+            <img class="hero-photo" src="/stars/liyuxuan/assets/hero-coast.jpg" width="1440" height="1802" alt="鲤鱼炫穿红裙坐在海边礁石上" fetchpriority="low">
+          </div>
+          <div class="scene-air" aria-hidden="true"></div>
+        </div>
         <div class="hero-copy">
+          <p class="scene-caption" aria-live="polite" aria-atomic="true">
+            <span id="sceneName"></span><span id="sceneGreeting"></span>
+          </p>
           <h1 id="heroTitle">鲤鱼炫</h1>
           <div class="hero-actions">
             <a class="hero-button" href="https://www.huya.com/25294100" target="_blank" rel="noopener noreferrer">
@@ -57,44 +85,80 @@
           <button type="button" aria-label="上一张照片" aria-controls="portraits" data-step="-1">
             <svg width="24" height="18" viewBox="0 0 24 18" aria-hidden="true"><path d="M23 9H2m8-8L2 9l8 8"/></svg>
           </button>
-          <span class="photo-index" aria-live="polite" aria-atomic="true">
-            <span id="photoNumber">01</span><span class="photo-track"></span><span id="photoTotal">04</span>
-          </span>
+          <div class="photo-strip" role="group" aria-label="选择照片"></div>
           <button type="button" aria-label="下一张照片" aria-controls="portraits" data-step="1">
             <svg width="24" height="18" viewBox="0 0 24 18" aria-hidden="true"><path d="M1 9h21M14 1l8 8-8 8"/></svg>
+          </button>
+          <button type="button" class="auto-scene" aria-pressed="false" aria-label="按本地时间自动换景" title="按本地时间自动换景">
+            <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></svg>
+            <span>自动换景</span>
+          </button>
+          <button type="button" class="view-original" aria-haspopup="dialog" aria-controls="lightboxDialog">
+            <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3H3v6m12-6h6v6M3 15v6h6m12-6v6h-6"/></svg>
+            看原图
           </button>
         </div>
         <svg class="scroll-cue" width="26" height="14" viewBox="0 0 26 14" aria-hidden="true"><path d="m2 2 11 9L24 2" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>
       </section>
 
-      <div class="video-library">
-        <section aria-labelledby="clipsHeading">
+      <div class="home-feed">
+        <a class="wall-preview" href="#/wall">
+          <h2>应援便签</h2>
+          <span class="wall-link">去便签墙 <span aria-hidden="true">→</span></span>
+          <span class="note-paper">
+            <span class="note-text">正在读取便签…</span>
+            <span class="note-signature"><span class="note-author"></span><span class="note-date"></span></span>
+          </span>
+        </a>
+
+        <section class="support" aria-labelledby="notesHeading" hidden>
           <div class="section-heading">
-            <h2 id="clipsHeading">Bilibili 切片</h2>
-            <div class="clip-sort" role="group" aria-label="切片排序" hidden>
-              <button type="button" data-sort="latest" aria-pressed="true">最新</button>
-              <button type="button" data-sort="popular" aria-pressed="false">最热</button>
-            </div>
+            <h2 id="notesHeading">应援便签墙</h2>
+            <a class="wall-link" href="#/home"><span aria-hidden="true">←</span> 返回主页</a>
           </div>
-          <p class="clip-message" role="status">正在加载切片…</p>
-          <button type="button" class="text-action" id="retryClips" hidden>重新加载</button>
-          <ul id="clipList" class="clip-list"></ul>
-          <div class="list-actions">
-            <button class="text-action" type="button" id="moreClips" aria-controls="clipList" hidden>更多切片</button>
-            <button class="text-action collapse" type="button" id="lessClips" aria-controls="clipList" hidden>收起切片</button>
-          </div>
+          <ul id="noteList" aria-label="应援墙留言">
+            <li class="note-editor">
+              <button type="button" class="note-paper write-note" aria-expanded="false" aria-controls="noteForm">
+                <svg width="28" height="28" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                  <path d="M14 3v22M3 14h22"/>
+                </svg>
+                <strong>写一张便签</strong>
+                <span>给鲤鱼炫留句话吧</span>
+              </button>
+              <form id="noteForm" aria-label="写一张应援便签" hidden>
+                <textarea id="noteContent" name="content" aria-label="给鲤鱼炫的话" rows="2" minlength="2" maxlength="240" required placeholder="写下想对鲤鱼炫说的话…"></textarea>
+                <div class="composer-signature">
+                  <input id="noteNick" name="nick" aria-label="署名" placeholder="你的昵称" autocomplete="nickname" maxlength="24" required>
+                  <span id="noteCount">0 / 240</span>
+                </div>
+                <p id="noteError" role="alert"></p>
+                <div class="composer-actions">
+                  <button type="button" id="closeNote">收起</button>
+                  <button type="button" id="previewNote" aria-haspopup="dialog" aria-controls="noteDialog">预览</button>
+                  <button type="submit" id="publishNote">发布便签</button>
+                </div>
+              </form>
+            </li>
+          </ul>
+          <p id="noteMessage" role="status">正在加载便签…</p>
+          <nav class="note-pages" aria-label="便签翻页" hidden>
+            <button type="button" id="prevNote" aria-label="上一页便签" aria-controls="noteList"></button>
+            <span id="notePage" aria-live="polite" aria-atomic="true"></span>
+            <button type="button" id="nextNote" aria-label="下一页便签" aria-controls="noteList"></button>
+          </nav>
         </section>
 
-        <section aria-labelledby="replaysHeading">
-          <div class="section-heading">
-            <h2 id="replaysHeading">直播回放</h2>
+        <footer class="home-footer">
+          <div class="footer-credit">
+            <p>本站由粉丝自发制作，是鲤鱼炫的非官方应援站。</p>
+            <p>设计与开发 · su颜</p>
           </div>
-          <p class="replay-message" role="status">正在加载回放…</p>
-          <ul id="replayList" class="replay-list"></ul>
-          <div class="list-actions">
-            <button type="button" class="text-action" id="moreReplays" aria-controls="replayList" aria-expanded="false" hidden>更多回放</button>
-          </div>
-        </section>
+          <nav aria-label="页脚导航">
+            <a href="/">返回牛牛宇宙</a>
+            <a href="/data#/room/25294100">直播数据</a>
+            <a href="/data">数据看板</a>
+          </nav>
+        </footer>
       </div>
     </div>
 
@@ -112,36 +176,30 @@
     </div>
   </main>
 
-  <template id="clipTemplate">
+  <template id="noteTemplate">
     <li>
-      <a class="clip">
-        <span class="clip-art">
-          <img alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">
-          <span class="clip-length"></span>
-        </span>
-        <span class="video-title"></span>
-        <span class="video-meta"></span>
-      </a>
+      <div class="note-paper">
+        <button type="button" class="note-open" aria-haspopup="dialog" aria-controls="noteDialog">
+          <span class="note-text"></span>
+        </button>
+        <div class="note-signature">
+          <span class="note-author"></span><span class="note-date"></span>
+          <button type="button" class="note-like" aria-pressed="false">
+            <svg width="19" height="19" viewBox="0 0 24 24" aria-hidden="true" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" fill="none">
+              <path d="M12 21C9 18.5 2 14 2 8.5a5.5 5.5 0 0 1 10-3 5.5 5.5 0 0 1 10 3C22 14 15 18.5 12 21Z"/>
+            </svg>
+            <span>0</span>
+          </button>
+        </div>
+      </div>
     </li>
   </template>
 
-  <template id="replayTemplate">
-    <li>
-      <a class="replay">
-        <time></time>
-        <span class="replay-info">
-          <span class="video-title"></span>
-          <span class="video-meta"></span>
-        </span>
-        <span class="replay-length"></span>
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
-          <path d="M5 19 19 5M6 5h13v13"/>
-        </svg>
-      </a>
-      <button type="button" class="text-action part-toggle" aria-expanded="false" hidden>选集</button>
-      <div class="replay-parts" hidden></div>
-    </li>
-  </template>
+  <dialog id="noteDialog" closedby="any" aria-label="应援便签全文">
+    <form method="dialog"><button type="submit" aria-label="关闭便签">×</button></form>
+    <p class="note-text"></p>
+    <div class="note-signature"><span class="note-author"></span><span class="note-date"></span></div>
+  </dialog>
 
   <dialog class="photo-dialog" id="lightboxDialog" closedby="any" aria-labelledby="lbTitle">
     <div class="photo-dialog-header">
