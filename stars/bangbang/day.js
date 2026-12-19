@@ -2,6 +2,8 @@
 const dayCycle = (() => {
   const storageKey = 'bangbang.dayMode';
   const modes = ['auto', 'summer', 'sea', 'sunset', 'night'];
+  // data-theme 供环境音、桌宠和天气使用；data-scene 驱动 scenes.css 里的颜色变量。
+  const scenes = {summer: 'dawn', sea: 'noon', sunset: 'dusk', night: 'night'};
   let mode = 'auto';
   try {
     const saved = localStorage.getItem(storageKey);
@@ -17,9 +19,16 @@ const dayCycle = (() => {
     return 'sunset';
   }
 
-  document.documentElement.dataset.theme = resolve(new Date());
+  function apply(key) {
+    const root = document.documentElement;
+    root.dataset.scene = scenes[key];
+    root.dataset.theme = key;
+  }
+
+  apply(resolve(new Date()));
   return {
     resolve,
+    apply,
     get mode() { return mode; },
     select(value) {
       if (!modes.includes(value)) return;

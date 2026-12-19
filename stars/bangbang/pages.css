@@ -1,0 +1,29 @@
+/* 内页样式。公共模块 star-modules.css 里写死的颜色在这里换成四景变量，只影响邦邦。 */
+:is(.sm-btn-solid,.sm-fpill.is-on,.sm-sub-tab.is-on,.sm-pass-bar,.sm-acc-no,.sm-mile-yr){color:var(--on-accent)}
+.sm-btn-solid:hover{color:var(--on-accent)}
+
+/* 用户写的标题字不在标题字体子集里，用正文字体避免一句话两种字形 */
+:is(.sm-clip-t,.sm-bc-title,.sm-gal-t){font-family:var(--sans)}
+
+.sm-n-kind.is-leave{background:var(--surface);color:var(--ink-dim);box-shadow:inset 0 0 0 1px var(--line)}
+.sm-n-kind.is-act{background:var(--accent-strong);color:var(--on-accent)}
+
+.sm-note{background:var(--note-a);border-color:var(--line);box-shadow:var(--shadow)}
+.sm-note:nth-child(3n+2){background:var(--note-b)}
+.sm-note:nth-child(3n+3){background:var(--note-c)}
+.sm-note:nth-child(4n+4){background:var(--accent-soft)}
+.sm-note::before{background:var(--accent);box-shadow:0 2px 4px color-mix(in srgb,var(--shade) 35%,transparent)}
+.sm-note-txt{color:var(--ink)}
+.sm-note-foot{color:var(--ink-dim);border-color:var(--line)}
+.sm-like-btn{background:var(--surface);border-color:var(--line)}
+
+.sm-bili-card:hover{box-shadow:var(--shadow)}
+.sm-bc-plat.is-bili{color:var(--accent-strong)}
+.sm-bc-dur{background:color-mix(in srgb,var(--veil) 78%,transparent);color:var(--on-photo)}
+.sm-clip-badge{background:var(--surface)}
+.sm-clip-cov.is-vid{background:var(--shade)}
+
+:is(input,textarea)::placeholder{color:var(--ink-dim);opacity:1}
+
+#bbView .button{border-color:var(--line);background:var(--surface)}
+#bbView :focus-visible{outline:2px solid var(--accent-strong);outline-offset:2px}

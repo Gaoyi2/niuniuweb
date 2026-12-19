@@ -1,0 +1,88 @@
+/* 一日四景 · 主题变量。全站颜色只在这个文件里定义，其它样式一律引用变量。
+   data-scene 由 day.js 写到 <html> 上：dawn 清晨 / noon 正午 / dusk 黄昏 / night 深夜 */
+@font-face{font-family:"Bang Serif";src:url("/stars/bangbang/fonts/bang-serif.woff2") format("woff2");font-weight:500 800;font-display:swap}
+
+/* 注册成颜色类型后，变量本身才能做渐变过渡 */
+@property --bg{syntax:"<color>";inherits:true;initial-value:#F4F9FD}
+@property --surface{syntax:"<color>";inherits:true;initial-value:#FFFFFF}
+@property --ink{syntax:"<color>";inherits:true;initial-value:#0F2A44}
+@property --ink-dim{syntax:"<color>";inherits:true;initial-value:#53687E}
+@property --accent{syntax:"<color>";inherits:true;initial-value:#3B82C4}
+@property --accent-strong{syntax:"<color>";inherits:true;initial-value:#30699F}
+@property --on-accent{syntax:"<color>";inherits:true;initial-value:#FFFFFF}
+@property --accent-soft{syntax:"<color>";inherits:true;initial-value:#D6EAF8}
+@property --glow{syntax:"<color>";inherits:true;initial-value:rgba(126,200,240,.35)}
+@property --line{syntax:"<color>";inherits:true;initial-value:#C6DAEA}
+@property --note-a{syntax:"<color>";inherits:true;initial-value:#FFFFFF}
+@property --note-b{syntax:"<color>";inherits:true;initial-value:#E6F2FB}
+@property --note-c{syntax:"<color>";inherits:true;initial-value:#F7F2E6}
+@property --shade{syntax:"<color>";inherits:true;initial-value:#103148}
+@property --light{syntax:"<color>";inherits:true;initial-value:#BDE9FF}
+
+/* --accent 只做装饰（描边、光点、发光）；文字和实心按钮用 --accent-strong + --on-accent，保证 AA */
+:root,[data-scene="dawn"]{
+  --bg:#F4F9FD; --surface:#FFFFFF; --ink:#0F2A44; --ink-dim:#53687E;
+  --accent:#3B82C4; --accent-strong:#30699F; --on-accent:#FFFFFF; --accent-soft:#D6EAF8;
+  --glow:rgba(126,200,240,.35); --line:#C6DAEA;
+  --note-a:#FFFFFF; --note-b:#E6F2FB; --note-c:#F7F2E6;
+  --shade:#103148; --light:#BDE9FF;
+}
+[data-scene="noon"]{
+  --bg:#F0FAF9; --surface:#FFFFFF; --ink:#0B3B3C; --ink-dim:#4B6E6D;
+  --accent:#14A3A0; --accent-strong:#0E7371; --on-accent:#FFFFFF; --accent-soft:#CFF1EE;
+  --glow:rgba(20,163,160,.30); --line:#BCDEDB;
+  --note-a:#FFFFFF; --note-b:#DDF4F1; --note-c:#F3F1E4;
+  --shade:#12343E; --light:#BFEFEC;
+}
+[data-scene="dusk"]{
+  --bg:#FFF6EF; --surface:#FFFFFF; --ink:#3D2218; --ink-dim:#815C4F;
+  --accent:#E8775A; --accent-strong:#A9442B; --on-accent:#FFFFFF; --accent-soft:#FBE1D4;
+  --glow:rgba(242,163,107,.35); --line:#EFCFBE;
+  --note-a:#FFFFFF; --note-b:#FDEBDF; --note-c:#FFF3D6;
+  --shade:#45251E; --light:#FFD3A2;
+}
+[data-scene="night"]{
+  color-scheme:dark;
+  --bg:#12121C; --surface:#1C1C2A; --ink:#F3EEE6; --ink-dim:#A49C90;
+  --accent:#F2B45C; --accent-strong:#F2B45C; --on-accent:#241A0C; --accent-soft:#2E2A24;
+  --glow:rgba(242,180,92,.30); --line:#3A3846;
+  --note-a:#1C1C2A; --note-b:#2E2A24; --note-c:#26243A;
+  --shade:#171218; --light:#F4C98F;
+}
+
+:root{
+  /* 写真上的文字与遮罩、四景天气、明信片：不随界面底色变化 */
+  --on-photo:#FFFFFF; --veil:#020910;
+  --bird:#204867; --sun:#FFFAD4; --sun-low:#FFD48C; --sun-halo:#FF993F; --haze:#DD6246; --rain:#FFEAD0;
+  --card-paper:#FFF8EA; --card-edge:#FFFDF5; --card-ink:#46372D; --card-dim:#7A5A3E; --card-line:#966645;
+
+  --serif:"Bang Serif","Noto Serif SC","Source Han Serif SC","Songti SC",SimSun,serif;
+  --sans:"Noto Sans SC","Source Han Sans SC","PingFang SC","Microsoft YaHei",sans-serif;
+  --mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --radius:16px;
+  --shadow:0 10px 30px -14px color-mix(in srgb,var(--shade) 34%,transparent);
+
+  /* 公共模块 star-modules 的变量接到四景上 */
+  --sm-paper:var(--bg); --sm-card:var(--surface); --sm-ink:var(--ink); --sm-muted:var(--ink-dim);
+  --sm-accent:var(--accent-strong); --sm-accent-soft:var(--accent-soft); --sm-line:var(--line);
+  --sm-radius:var(--radius); --sm-shadow:var(--shadow); --sm-serif:var(--serif); --sm-mono:var(--mono);
+
+  transition:--bg .6s,--surface .6s,--ink .6s,--ink-dim .6s,--accent .6s,--accent-strong .6s,
+    --on-accent .6s,--accent-soft .6s,--glow .6s,--line .6s,--note-a .6s,--note-b .6s,--note-c .6s,
+    --shade .6s,--light .6s;
+}
+
+html{background:var(--bg)}
+/* 当前景的环境光，铺在所有页面底下 */
+body::before{
+  content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;
+  background:radial-gradient(70vw 60vh at 92% -8%,var(--glow),transparent 70%),
+    radial-gradient(60vw 50vh at -10% 100%,var(--glow),transparent 70%);
+  opacity:.75;
+}
+[data-scene="night"] body::before{opacity:.5}
+
+@media(prefers-reduced-motion:reduce){
+  *,*::before,*::after{transition:none!important;animation:none!important}
+  html{transition:none!important}
+}

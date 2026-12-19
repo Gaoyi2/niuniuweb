@@ -101,7 +101,7 @@
   let liveStatus;
   function setTheme(key) {
     const theme = themes[key];
-    root.dataset.theme = key;
+    dayCycle.apply(key);
     document.querySelector('.pager span').textContent = theme.caption[1].slice(0,2) + '  /  04';
     document.querySelector('.greeting').textContent = theme.title;
     document.querySelector('.subtitle').textContent = theme.en;
