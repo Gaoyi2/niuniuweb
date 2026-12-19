@@ -1,0 +1,361 @@
+// PostgreSQL 16 异步连接池与统一表结构初始化（供 collector / server / cosmos / migrate-pg 共用）
+import pg from 'pg';
+
+const { Pool, types } = pg;
+
+// BIGINT (oid 20) 和 NUMERIC (oid 1700，例如 SUM(BIGINT)) 自动转为 JS Number
+types.setTypeParser(20, (v) => (v === null ? null : Number(v)));
+types.setTypeParser(1700, (v) => (v === null ? null : Number(v)));
+
+/**
+ * 将 SQL 中单引号字符串外的 `?` 占位符按顺序转换为 PostgreSQL 的 `$1, $2, ...`。
+ */
+export function toPgSql(sql) {
+  let out = '';
+  let idx = 0;
+  let inSingle = false;
+  for (let i = 0; i < sql.length; i++) {
+    const ch = sql[i];
+    if (ch === "'") {
+      out += ch;
+      if (inSingle && sql[i + 1] === "'") {
+        out += "'";
+        i++;
+      } else {
+        inSingle = !inSingle;
+      }
+      continue;
+    }
+    if (!inSingle && ch === '?') {
+      idx++;
+      out += '$' + idx;
+      continue;
+    }
+    out += ch;
+  }
+  return out;
+}
+
+export function createDbPool(opts = {}) {
+  const connectionString = opts.connectionString || process.env.DATABASE_URL;
+  if (!connectionString) {
+    throw new Error('DATABASE_URL environment variable is required');
+  }
+  const pool = new Pool({
+    connectionString,
+    max: Number(opts.max || process.env.PG_POOL_MAX || 16),
+    idleTimeoutMillis: 30000,
+    connectionTimeoutMillis: 8000,
+  });
+
+  pool.on('error', (err) => {
+    console.error('[pg-pool] unexpected idle client error:', err.message);
+  });
+
+  async function qAll(sql, ...params) {
+    const r = await pool.query(toPgSql(sql), params);
+    return r.rows;
+  }
+
+  async function qGet(sql, ...params) {
+    const r = await pool.query(toPgSql(sql), params);
+    return r.rows[0] || undefined;
+  }
+
+  async function qRun(sql, ...params) {
+    const r = await pool.query(toPgSql(sql), params);
+    return {
+      rowCount: r.rowCount || 0,
+      rows: r.rows,
+      lastInsertRowid: r.rows && r.rows[0] && r.rows[0].id != null ? Number(r.rows[0].id) : undefined,
+    };
+  }
+
+  async function withTx(fn) {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const tx = {
+        client,
+        qAll: async (sql, ...params) => (await client.query(toPgSql(sql), params)).rows,
+        qGet: async (sql, ...params) => (await client.query(toPgSql(sql), params)).rows[0] || undefined,
+        qRun: async (sql, ...params) => {
+          const r = await client.query(toPgSql(sql), params);
+          return {
+            rowCount: r.rowCount || 0,
+            rows: r.rows,
+            lastInsertRowid: r.rows && r.rows[0] && r.rows[0].id != null ? Number(r.rows[0].id) : undefined,
+          };
+        },
+      };
+      const res = await fn(tx);
+      await client.query('COMMIT');
+      return res;
+    } catch (e) {
+      try { await client.query('ROLLBACK'); } catch {}
+      throw e;
+    } finally {
+      client.release();
+    }
+  }
+
+  return { pool, qAll, qGet, qRun, withTx };
+}
+
+export async function initPgSchema(db, opts = {}) {
+  const skipHeavyIndexes = Boolean(opts.skipHeavyIndexes);
+  await db.pool.query('CREATE EXTENSION IF NOT EXISTS pg_trgm');
+
+  // ===== 1. 虎牙直播采集与数据分析表 =====
+  await db.pool.query(`
+    CREATE TABLE IF NOT EXISTS rooms (
+      room_id TEXT PRIMARY KEY,
+      uid BIGINT,
+      nick TEXT,
+      avatar TEXT,
+      category TEXT,
+      fans BIGINT,
+      badge_name TEXT,
+      live_status TEXT,
+      online BIGINT DEFAULT 0,
+      live_since BIGINT,
+      last_live_ts BIGINT,
+      updated_at BIGINT
+    );
+
+    CREATE TABLE IF NOT EXISTS chats (
+      id BIGSERIAL PRIMARY KEY,
+      room_id TEXT,
+      ts BIGINT,
+      uid TEXT,
+      nick TEXT,
+      avatar TEXT,
+      content TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS gifts (
+      id BIGSERIAL PRIMARY KEY,
+      room_id TEXT,
+      ts BIGINT,
+      uid TEXT,
+      nick TEXT,
+      avatar TEXT,
+      item_id BIGINT,
+      item_name TEXT,
+      count BIGINT,
+      amount_fen BIGINT,
+      pay_id TEXT,
+      template_type BIGINT
+    );
+
+    CREATE TABLE IF NOT EXISTS online_samples (
+      id BIGSERIAL PRIMARY KEY,
+      room_id TEXT,
+      ts BIGINT,
+      online BIGINT
+    );
+
+    CREATE TABLE IF NOT EXISTS exp_samples (
+      id BIGSERIAL PRIMARY KEY,
+      room_id TEXT,
+      ts BIGINT,
+      level BIGINT,
+      exp BIGINT
+    );
+
+    CREATE TABLE IF NOT EXISTS live_sessions (
+      id BIGSERIAL PRIMARY KEY,
+      room_id TEXT,
+      uid BIGINT,
+      start_ts BIGINT,
+      end_ts BIGINT
+    );
+
+    CREATE TABLE IF NOT EXISTS meta (
+      key TEXT PRIMARY KEY,
+      value TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS users (
+      uid TEXT PRIMARY KEY,
+      nick TEXT NOT NULL DEFAULT '',
+      avatar TEXT NOT NULL DEFAULT '',
+      first_seen BIGINT NOT NULL DEFAULT 0,
+      last_seen BIGINT NOT NULL DEFAULT 0
+    );
+
+    CREATE TABLE IF NOT EXISTS daily_room_stats (
+      day TEXT NOT NULL,
+      room_id TEXT NOT NULL,
+      revenue_fen BIGINT NOT NULL DEFAULT 0,
+      exp_revenue_fen BIGINT NOT NULL DEFAULT 0,
+      chats BIGINT NOT NULL DEFAULT 0,
+      chat_users BIGINT NOT NULL DEFAULT 0,
+      gift_users BIGINT NOT NULL DEFAULT 0,
+      active_users BIGINT NOT NULL DEFAULT 0,
+      gift_count BIGINT NOT NULL DEFAULT 0,
+      peak_online BIGINT NOT NULL DEFAULT 0,
+      live_seconds BIGINT NOT NULL DEFAULT 0,
+      top_gifter_uid TEXT NOT NULL DEFAULT '',
+      top_gifter_fen BIGINT NOT NULL DEFAULT 0,
+      top_keyword TEXT NOT NULL DEFAULT '',
+      updated_at BIGINT NOT NULL DEFAULT 0,
+      PRIMARY KEY (day, room_id)
+    );
+  `);
+
+  // ===== 2. 牛牛宇宙 CMS 与水友协作表 =====
+  await db.pool.query(`
+    CREATE TABLE IF NOT EXISTS star_profiles (
+      slug TEXT PRIMARY KEY,
+      room_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      badge_name TEXT NOT NULL DEFAULT '',
+      role TEXT NOT NULL DEFAULT '',
+      category TEXT NOT NULL DEFAULT '',
+      is_core INTEGER NOT NULL DEFAULT 0,
+      orbit_tier INTEGER NOT NULL DEFAULT 1,
+      orbit_angle DOUBLE PRECISION NOT NULL DEFAULT 0,
+      theme_key TEXT NOT NULL DEFAULT 'film-zine',
+      accent_color TEXT NOT NULL DEFAULT '#FF6A1A',
+      tagline TEXT NOT NULL DEFAULT '',
+      bio TEXT NOT NULL DEFAULT '',
+      schedule_text TEXT NOT NULL DEFAULT '',
+      announcement TEXT NOT NULL DEFAULT '',
+      tags_json TEXT NOT NULL DEFAULT '[]',
+      cover_url TEXT NOT NULL DEFAULT '',
+      schedule_json TEXT NOT NULL DEFAULT '',
+      notices_json TEXT NOT NULL DEFAULT '',
+      persona_json TEXT NOT NULL DEFAULT '',
+      milestones_json TEXT NOT NULL DEFAULT '',
+      updated_at BIGINT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS memes (
+      id BIGSERIAL PRIMARY KEY,
+      star_slug TEXT NOT NULL,
+      term TEXT NOT NULL,
+      meaning TEXT NOT NULL,
+      category TEXT NOT NULL DEFAULT '弹幕黑话',
+      example TEXT NOT NULL DEFAULT '',
+      author_nick TEXT NOT NULL DEFAULT '站长整理',
+      status TEXT NOT NULL DEFAULT 'approved',
+      created_at BIGINT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS clips (
+      id BIGSERIAL PRIMARY KEY,
+      star_slug TEXT NOT NULL,
+      title TEXT NOT NULL,
+      platform TEXT NOT NULL DEFAULT 'bilibili',
+      url TEXT NOT NULL,
+      cover_url TEXT NOT NULL DEFAULT '',
+      duration TEXT NOT NULL DEFAULT '',
+      tags TEXT NOT NULL DEFAULT '',
+      featured INTEGER NOT NULL DEFAULT 0,
+      author_nick TEXT NOT NULL DEFAULT '站长推荐',
+      status TEXT NOT NULL DEFAULT 'approved',
+      bvid TEXT NOT NULL DEFAULT '',
+      description TEXT NOT NULL DEFAULT '',
+      play_count BIGINT NOT NULL DEFAULT 0,
+      pub_ts BIGINT NOT NULL DEFAULT 0,
+      source TEXT NOT NULL DEFAULT 'manual',
+      created_at BIGINT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS gallery_items (
+      id BIGSERIAL PRIMARY KEY,
+      star_slug TEXT NOT NULL,
+      kind TEXT NOT NULL DEFAULT 'wallpaper',
+      title TEXT NOT NULL,
+      image_url TEXT NOT NULL,
+      aspect TEXT NOT NULL DEFAULT 'desktop',
+      tags TEXT NOT NULL DEFAULT '',
+      author_nick TEXT NOT NULL DEFAULT '水友分享',
+      source_url TEXT NOT NULL DEFAULT '',
+      downloads BIGINT NOT NULL DEFAULT 0,
+      likes BIGINT NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'approved',
+      created_at BIGINT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS wall_notes (
+      id BIGSERIAL PRIMARY KEY,
+      star_slug TEXT NOT NULL,
+      nick TEXT NOT NULL,
+      huya_uid TEXT NOT NULL DEFAULT '',
+      content TEXT NOT NULL,
+      pinned INTEGER NOT NULL DEFAULT 0,
+      likes BIGINT NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'approved',
+      ip_hash TEXT NOT NULL DEFAULT '',
+      created_at BIGINT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS admin_users (
+      id BIGSERIAL PRIMARY KEY,
+      username TEXT NOT NULL UNIQUE,
+      display_name TEXT NOT NULL,
+      password_hash TEXT NOT NULL,
+      role TEXT NOT NULL DEFAULT 'editor',
+      allowed_stars TEXT NOT NULL DEFAULT '[]',
+      disabled INTEGER NOT NULL DEFAULT 0,
+      created_at BIGINT NOT NULL,
+      last_login_at BIGINT DEFAULT 0
+    );
+
+    CREATE TABLE IF NOT EXISTS admin_sessions (
+      token TEXT PRIMARY KEY,
+      admin_id BIGINT NOT NULL,
+      expires_at BIGINT NOT NULL,
+      created_at BIGINT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS audit_logs (
+      id BIGSERIAL PRIMARY KEY,
+      admin_id BIGINT NOT NULL,
+      admin_name TEXT NOT NULL,
+      action TEXT NOT NULL,
+      target_type TEXT NOT NULL DEFAULT '',
+      target_id TEXT NOT NULL DEFAULT '',
+      detail TEXT NOT NULL DEFAULT '',
+      created_at BIGINT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS bili_blocked (
+      star_slug TEXT NOT NULL,
+      bvid TEXT NOT NULL,
+      created_at BIGINT NOT NULL,
+      PRIMARY KEY (star_slug, bvid)
+    );
+  `);
+
+  // ===== 3. 轻索引（始终建立） =====
+  await db.pool.query(`
+    CREATE INDEX IF NOT EXISTS idx_daily_room_stats_room ON daily_room_stats(room_id, day);
+    CREATE INDEX IF NOT EXISTS idx_online_room_ts ON online_samples(room_id, ts);
+    CREATE INDEX IF NOT EXISTS idx_exp_room_ts ON exp_samples(room_id, ts);
+    CREATE INDEX IF NOT EXISTS idx_sessions_room_start ON live_sessions(room_id, start_ts);
+    CREATE INDEX IF NOT EXISTS idx_clips_bvid ON clips(star_slug, bvid);
+    CREATE INDEX IF NOT EXISTS idx_clips_star_status ON clips(star_slug, status, featured DESC, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_gallery_star_kind_status ON gallery_items(star_slug, kind, status, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_memes_star_status ON memes(star_slug, status, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_wall_star_status ON wall_notes(star_slug, status, pinned DESC, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_admin_sessions_exp ON admin_sessions(expires_at);
+    CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs(created_at DESC);
+  `);
+
+  if (!skipHeavyIndexes) {
+    await db.pool.query(`
+      CREATE INDEX IF NOT EXISTS idx_chats_ts_room_uid ON chats(ts DESC, room_id, uid);
+      CREATE INDEX IF NOT EXISTS idx_chats_room_ts_uid ON chats(room_id, ts, uid);
+      CREATE INDEX IF NOT EXISTS idx_chats_uid_ts ON chats(uid, ts DESC);
+      CREATE INDEX IF NOT EXISTS idx_chats_content_trgm ON chats USING GIN (content gin_trgm_ops);
+      CREATE INDEX IF NOT EXISTS idx_gifts_ts_room_uid_amt ON gifts(ts DESC, room_id, uid, amount_fen);
+      CREATE INDEX IF NOT EXISTS idx_gifts_room_ts ON gifts(room_id, ts);
+      CREATE INDEX IF NOT EXISTS idx_gifts_uid_ts ON gifts(uid, ts DESC);
+      CREATE INDEX IF NOT EXISTS idx_users_last_seen ON users(last_seen DESC);
+      CREATE INDEX IF NOT EXISTS idx_users_nick_trgm ON users USING GIN (nick gin_trgm_ops);
+    `);
+  }
+}

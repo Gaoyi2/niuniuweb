@@ -304,9 +304,9 @@ export function computeRoomOutputMap(giftRows, catalogPath = DEFAULT_CATALOG_PAT
 }
 
 /**
- * 聚合「大哥消费总榜」数据。
+ * 预聚合「大哥消费总榜」底表（与 sort/page/q 无关，可跨排序/分页/搜索共享缓存）。
  */
-export function aggregateConsumers(giftRows, opts = {}) {
+export function buildConsumersBase(giftRows, opts = {}) {
   const cat = loadLotteryCatalog(opts.catalogPath);
   const attributed = attributeGifts(giftRows, opts.catalogPath);
   const nickMap = opts.roomNickMap || new Map();
@@ -360,7 +360,7 @@ export function aggregateConsumers(giftRows, opts = {}) {
     rm.outputFen += a.outputFen;
   }
 
-  let list = [...byUser.values()]
+  const list = [...byUser.values()]
     .filter((u) => u.spendFen > 0 || u.outputFen > 0)
     .map((u) => {
       const pnlFen = u.outputFen - u.spendFen;
@@ -376,6 +376,8 @@ export function aggregateConsumers(giftRows, opts = {}) {
       return {
         uid: u.uid,
         nick: u.nick || '匿名',
+        _nickLower: (u.nick || '匿名').toLowerCase(),
+        _uidLower: u.uid.toLowerCase(),
         avatar: u.avatar,
         spend: round2(u.spendFen / 100),
         output: round2(u.outputFen / 100),
@@ -392,19 +394,39 @@ export function aggregateConsumers(giftRows, opts = {}) {
       };
     });
 
-  // 全站最欧 / 最非（在未受昵称过滤前统计）
   let luckiest = null;
   let unluckiest = null;
   for (const u of list) {
     if (u._pnlFen > 0 && (!luckiest || u._pnlFen > luckiest._pnlFen)) luckiest = u;
     if (u._pnlFen < 0 && (!unluckiest || u._pnlFen < unluckiest._pnlFen)) unluckiest = u;
   }
+  const strip = (u) => {
+    if (!u) return null;
+    const { _spendFen, _outputFen, _pnlFen, _nickLower, _uidLower, ...clean } = u;
+    return clean;
+  };
+  return {
+    list,
+    summary: {
+      total_spend: round2(totalSpendFen / 100),
+      total_output: round2(totalOutputFen / 100),
+      total_pnl: round2((totalOutputFen - totalSpendFen) / 100),
+      ticket_spend: round2(totalTicketFen / 100),
+      prize_output: round2(totalPrizeFen / 100),
+      overall_roi_pct: totalTicketFen > 0 ? round1((totalPrizeFen / totalTicketFen) * 100) : null,
+      spender_count: byUser.size,
+      luckiest: strip(luckiest),
+      unluckiest: strip(unluckiest),
+    },
+    catalog_activities: cat.activities.map((a) => ({ id: a.id, name: a.name })),
+  };
+}
 
-  // 昵称 / UID 搜索过滤
+export function sliceConsumersBase(base, opts = {}) {
   const q = String(opts.q || '').trim().toLowerCase();
-  if (q) {
-    list = list.filter((u) => u.nick.toLowerCase().includes(q) || u.uid.toLowerCase().includes(q));
-  }
+  let list = q
+    ? base.list.filter((u) => u._nickLower.includes(q) || u._uidLower.includes(q))
+    : base.list.slice();
 
   const sort = String(opts.sort || 'spend');
   if (sort === 'output') {
@@ -422,29 +444,24 @@ export function aggregateConsumers(giftRows, opts = {}) {
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const page = Math.max(1, Math.min(totalPages, Number(opts.page) || 1));
   const startIdx = (page - 1) * pageSize;
-  const strip = (u) => {
-    if (!u) return null;
-    const { _spendFen, _outputFen, _pnlFen, ...clean } = u;
+  const items = list.slice(startIdx, startIdx + pageSize).map((u) => {
+    const { _spendFen, _outputFen, _pnlFen, _nickLower, _uidLower, ...clean } = u;
     return clean;
-  };
-  const items = list.slice(startIdx, startIdx + pageSize).map(strip);
+  });
 
   return {
-    summary: {
-      total_spend: round2(totalSpendFen / 100),
-      total_output: round2(totalOutputFen / 100),
-      total_pnl: round2((totalOutputFen - totalSpendFen) / 100),
-      ticket_spend: round2(totalTicketFen / 100),
-      prize_output: round2(totalPrizeFen / 100),
-      overall_roi_pct: totalTicketFen > 0 ? round1((totalPrizeFen / totalTicketFen) * 100) : null,
-      spender_count: byUser.size,
-      luckiest: strip(luckiest),
-      unluckiest: strip(unluckiest),
-    },
+    summary: base.summary,
     pagination: { page, page_size: pageSize, total, total_pages: totalPages },
-    catalog_activities: cat.activities.map((a) => ({ id: a.id, name: a.name })),
+    catalog_activities: base.catalog_activities,
     items,
   };
+}
+
+/**
+ * 聚合「大哥消费总榜」数据。
+ */
+export function aggregateConsumers(giftRows, opts = {}) {
+  return sliceConsumersBase(buildConsumersBase(giftRows, opts), opts);
 }
 
 /**

@@ -1,15 +1,15 @@
-// 虎牙弹幕 / 礼物 / 在线人数采集进程（常驻，无端口）
-// 用法: node collector.mjs [--rooms 485503,339124] [--db /path/to/test.db]
-// 环境变量: DATA_DIR、KEEP_CHAT_DAYS（默认30）、KEEP_SAMPLE_DAYS（默认14）、KEEP_SESSION_DAYS（默认90）
-import { DatabaseSync } from 'node:sqlite';
+// 虎牙弹幕 / 礼物 / 在线人数采集进程（常驻，无端口，PostgreSQL 16 异步连接池）
+// 用法: node collector.mjs [--rooms 485503,339124]
+// 环境变量: DATABASE_URL、KEEP_CHAT_DAYS（默认60）、KEEP_SAMPLE_DAYS（默认14）、KEEP_SESSION_DAYS（默认90）
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Taf } from 'huya-danma-listener/lib.js';
 import toArrayBuffer from 'to-arraybuffer';
 import WebSocket from 'ws';
+import { createDbPool, initPgSchema } from './db.mjs';
 import { R } from './jce.mjs';
-import { ensureDailyStatsTable, formatYmd, rollupDay } from './rollup.mjs';
+import { formatYmd, rollupDay } from './rollup.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const UA = 'Mozilla/5.0 (Linux; Android 10)';
@@ -63,204 +63,27 @@ let roomIds = args.rooms
   : configRooms.map((r) => String(r.room));
 roomIds = [...new Set(roomIds)];
 
-// ---------- 数据库 ----------
-fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
-const db = new DatabaseSync(DB_PATH);
-db.exec('PRAGMA journal_mode = WAL;');
-db.exec('PRAGMA synchronous = NORMAL;');
-db.exec('PRAGMA busy_timeout = 8000;');
-db.exec('PRAGMA temp_store = MEMORY;');
-db.exec('PRAGMA cache_size = -16000;');
-
-db.exec(`
-CREATE TABLE IF NOT EXISTS rooms (
-  room_id TEXT PRIMARY KEY,
-  uid INTEGER,
-  nick TEXT,
-  avatar TEXT,
-  category TEXT,
-  fans INTEGER,
-  badge_name TEXT,
-  live_status TEXT,
-  online INTEGER DEFAULT 0,
-  live_since INTEGER,
-  last_live_ts INTEGER,
-  updated_at INTEGER
-);
-CREATE TABLE IF NOT EXISTS users (
-  uid TEXT PRIMARY KEY,
-  nick TEXT NOT NULL DEFAULT '',
-  avatar TEXT NOT NULL DEFAULT '',
-  first_seen INTEGER NOT NULL DEFAULT 0,
-  last_seen INTEGER NOT NULL DEFAULT 0
-);
-CREATE TABLE IF NOT EXISTS chats (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  room_id TEXT,
-  ts INTEGER,
-  uid TEXT,
-  nick TEXT,
-  content TEXT,
-  avatar TEXT
-);
-CREATE TABLE IF NOT EXISTS gifts (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  room_id TEXT,
-  ts INTEGER,
-  uid TEXT,
-  nick TEXT,
-  item_id INTEGER,
-  item_name TEXT,
-  count INTEGER,
-  amount_fen INTEGER,
-  avatar TEXT
-);
-CREATE TABLE IF NOT EXISTS online_samples (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  room_id TEXT,
-  ts INTEGER,
-  online INTEGER
-);
-CREATE TABLE IF NOT EXISTS exp_samples (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  room_id TEXT,
-  ts INTEGER,
-  level INTEGER,
-  exp INTEGER
-);
-CREATE TABLE IF NOT EXISTS live_sessions (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  room_id TEXT,
-  uid INTEGER,
-  start_ts INTEGER,
-  end_ts INTEGER
-);
-CREATE TABLE IF NOT EXISTS meta (
-  key TEXT PRIMARY KEY,
-  value TEXT
-);
-CREATE INDEX IF NOT EXISTS idx_chats_room_ts ON chats(room_id, ts);
-CREATE INDEX IF NOT EXISTS idx_chats_ts ON chats(ts);
-CREATE INDEX IF NOT EXISTS idx_chats_uid_ts ON chats(uid, ts DESC);
-CREATE INDEX IF NOT EXISTS idx_gifts_room_ts ON gifts(room_id, ts);
-CREATE INDEX IF NOT EXISTS idx_gifts_ts ON gifts(ts);
-CREATE INDEX IF NOT EXISTS idx_gifts_uid_ts ON gifts(uid, ts DESC);
-CREATE INDEX IF NOT EXISTS idx_online_room_ts ON online_samples(room_id, ts);
-CREATE INDEX IF NOT EXISTS idx_exp_room_ts ON exp_samples(room_id, ts);
-CREATE INDEX IF NOT EXISTS idx_sessions_room_start ON live_sessions(room_id, start_ts);
-CREATE INDEX IF NOT EXISTS idx_users_last_seen ON users(last_seen);
-CREATE INDEX IF NOT EXISTS idx_users_nick ON users(nick COLLATE NOCASE);
-`);
-
-// 旧库兼容：缺失 avatar 列时增量添加
-function ensureColumn(table, column, type) {
-  const cols = db.prepare(`PRAGMA table_info(${table})`).all();
-  if (!cols.some((c) => c.name === column)) {
-    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
-  }
-}
-ensureColumn('chats', 'avatar', 'TEXT');
-ensureColumn('gifts', 'avatar', 'TEXT');
-ensureColumn('gifts', 'pay_id', 'TEXT');
-ensureColumn('gifts', 'template_type', 'INTEGER');
-ensureDailyStatsTable(db);
-
-// 外置内容 FTS5（trigram 分词支持中文任意子串检索，不重复存储弹幕原文）
-const ftsExists = !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='chats_fts'").get();
-db.exec(`
-CREATE VIRTUAL TABLE IF NOT EXISTS chats_fts USING fts5(
-  content,
-  content='chats',
-  content_rowid='id',
-  tokenize='trigram'
-);
-CREATE TRIGGER IF NOT EXISTS trg_chats_ai AFTER INSERT ON chats BEGIN
-  INSERT INTO chats_fts(rowid, content) VALUES (new.id, COALESCE(new.content, ''));
-END;
-CREATE TRIGGER IF NOT EXISTS trg_chats_ad AFTER DELETE ON chats BEGIN
-  INSERT INTO chats_fts(chats_fts, rowid, content) VALUES('delete', old.id, COALESCE(old.content, ''));
-END;
-CREATE TRIGGER IF NOT EXISTS trg_chats_au AFTER UPDATE OF content ON chats BEGIN
-  INSERT INTO chats_fts(chats_fts, rowid, content) VALUES('delete', old.id, COALESCE(old.content, ''));
-  INSERT INTO chats_fts(rowid, content) VALUES (new.id, COALESCE(new.content, ''));
-END;
-`);
-if (!ftsExists) {
-  const existingChats = db.prepare('SELECT COUNT(*) AS c FROM chats').get().c;
-  if (existingChats > 0) {
-    log(`[init] rebuilding chats_fts for ${existingChats} existing chats...`);
-    db.exec("INSERT INTO chats_fts(chats_fts) VALUES('rebuild');");
-    log('[init] chats_fts rebuild complete');
-  }
-}
+// ---------- 数据库（PostgreSQL 16 异步连接池） ----------
+const db = createDbPool({ max: Number(process.env.PG_POOL_MAX || 6) });
+await initPgSchema(db);
 
 const STARTED_AT = Date.now();
-db.prepare("INSERT OR IGNORE INTO meta(key, value) VALUES ('collection_started_at', ?)").run(String(STARTED_AT));
-db.prepare("INSERT INTO meta(key, value) VALUES ('retention_days', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(String(KEEP_CHAT_DAYS));
+await db.qRun("INSERT INTO meta(key, value) VALUES ('collection_started_at', ?) ON CONFLICT(key) DO NOTHING", String(STARTED_AT));
+await db.qRun("INSERT INTO meta(key, value) VALUES ('retention_days', ?) ON CONFLICT(key) DO UPDATE SET value = EXCLUDED.value", String(KEEP_CHAT_DAYS));
 
 // 心跳：Docker healthcheck + /api/health 用
-const heartbeatStmt = db.prepare(
-  "INSERT INTO meta(key, value) VALUES ('collector_heartbeat', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
-);
-function beat() {
+async function beat() {
   try {
-    heartbeatStmt.run(String(Date.now()));
+    await db.qRun(
+      "INSERT INTO meta(key, value) VALUES ('collector_heartbeat', ?) ON CONFLICT(key) DO UPDATE SET value = EXCLUDED.value",
+      String(Date.now())
+    );
   } catch (e) {
     log(`[beat] error: ${e.message}`);
   }
 }
-beat();
+await beat();
 const beatTimer = setInterval(beat, 20 * 1000);
-
-// ---------- prepared statements ----------
-const seedRoomStmt = db.prepare(`
-  INSERT INTO rooms(room_id, nick, avatar, category, fans, badge_name, live_status)
-  VALUES (?, ?, ?, ?, ?, ?, 'OFF')
-  ON CONFLICT(room_id) DO UPDATE SET
-    nick = COALESCE(excluded.nick, rooms.nick),
-    avatar = COALESCE(excluded.avatar, rooms.avatar),
-    category = COALESCE(excluded.category, rooms.category),
-    fans = COALESCE(excluded.fans, rooms.fans),
-    badge_name = COALESCE(excluded.badge_name, rooms.badge_name)
-`);
-const getRoomUidStmt = db.prepare('SELECT uid FROM rooms WHERE room_id = ?');
-const updateRoomMetaStmt = db.prepare(`
-  UPDATE rooms SET
-    uid = COALESCE(?, uid),
-    nick = COALESCE(NULLIF(?, ''), nick),
-    avatar = COALESCE(NULLIF(?, ''), avatar),
-    live_status = ?,
-    updated_at = ?
-  WHERE room_id = ?
-`);
-const getOpenSessionStmt = db.prepare('SELECT id FROM live_sessions WHERE room_id = ? AND end_ts IS NULL ORDER BY id DESC LIMIT 1');
-const insertSessionStmt = db.prepare('INSERT INTO live_sessions(room_id, uid, start_ts, end_ts) VALUES (?, ?, ?, NULL)');
-const closeSessionStmt = db.prepare('UPDATE live_sessions SET end_ts = ? WHERE room_id = ? AND end_ts IS NULL');
-const setLiveSinceStmt = db.prepare('UPDATE rooms SET live_since = ? WHERE room_id = ?');
-const clearLiveSinceStmt = db.prepare('UPDATE rooms SET live_since = NULL WHERE room_id = ?');
-const setLastLiveStmt = db.prepare('UPDATE rooms SET last_live_ts = ? WHERE room_id = ?');
-const updateOnlineStmt = db.prepare('UPDATE rooms SET online = ? WHERE room_id = ?');
-
-const upsertUserStmt = db.prepare(`
-  INSERT INTO users(uid, nick, avatar, first_seen, last_seen)
-  VALUES (?, ?, ?, ?, ?)
-  ON CONFLICT(uid) DO UPDATE SET
-    nick = CASE WHEN excluded.nick <> '' AND excluded.nick <> '匿名' THEN excluded.nick ELSE users.nick END,
-    avatar = CASE WHEN excluded.avatar <> '' THEN excluded.avatar ELSE users.avatar END,
-    first_seen = CASE WHEN users.first_seen = 0 OR excluded.first_seen < users.first_seen THEN excluded.first_seen ELSE users.first_seen END,
-    last_seen = CASE WHEN excluded.last_seen > users.last_seen THEN excluded.last_seen ELSE users.last_seen END
-`);
-const insertChatStmt = db.prepare('INSERT INTO chats(room_id, ts, uid, nick, content, avatar) VALUES (?, ?, ?, ?, ?, ?)');
-const insertGiftStmt = db.prepare('INSERT INTO gifts(room_id, ts, uid, nick, item_id, item_name, count, amount_fen, avatar, pay_id, template_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
-const insertSampleStmt = db.prepare('INSERT INTO online_samples(room_id, ts, online) VALUES (?, ?, ?)');
-const insertExpStmt = db.prepare('INSERT INTO exp_samples(room_id, ts, level, exp) VALUES (?, ?, ?, ?)');
-
-const deleteChatsBatchStmt = db.prepare('DELETE FROM chats WHERE id IN (SELECT id FROM chats WHERE ts < ? LIMIT 5000)');
-const deleteGiftsBatchStmt = db.prepare('DELETE FROM gifts WHERE id IN (SELECT id FROM gifts WHERE ts < ? LIMIT 5000)');
-const deleteSamplesBatchStmt = db.prepare('DELETE FROM online_samples WHERE id IN (SELECT id FROM online_samples WHERE ts < ? LIMIT 5000)');
-const deleteExpBatchStmt = db.prepare('DELETE FROM exp_samples WHERE id IN (SELECT id FROM exp_samples WHERE ts < ? LIMIT 5000)');
-const deleteSessionsStmt = db.prepare('DELETE FROM live_sessions WHERE end_ts IS NOT NULL AND end_ts < ?');
-const deleteUsersBatchStmt = db.prepare('DELETE FROM users WHERE uid IN (SELECT uid FROM users WHERE last_seen > 0 AND last_seen < ? LIMIT 5000)');
 
 const toStr = (v) => (v == null ? '' : Buffer.isBuffer(v) ? v.toString('utf8') : String(v));
 const toAvatar = (v) => {
@@ -272,14 +95,25 @@ const toAvatar = (v) => {
 
 for (const roomId of roomIds) {
   const c = configByRoom.get(roomId);
-  if (c) {
-    seedRoomStmt.run(roomId, c.nick ?? null, c.avatar ? toAvatar(c.avatar) : null, c.category ?? null, c.fans ?? null, c.badge_name ?? null);
-  } else {
-    seedRoomStmt.run(roomId, null, null, null, null, null);
-  }
+  await db.qRun(
+    `INSERT INTO rooms(room_id, nick, avatar, category, fans, badge_name, live_status)
+     VALUES (?, ?, ?, ?, ?, ?, 'OFF')
+     ON CONFLICT(room_id) DO UPDATE SET
+       nick = COALESCE(EXCLUDED.nick, rooms.nick),
+       avatar = COALESCE(EXCLUDED.avatar, rooms.avatar),
+       category = COALESCE(EXCLUDED.category, rooms.category),
+       fans = COALESCE(EXCLUDED.fans, rooms.fans),
+       badge_name = COALESCE(EXCLUDED.badge_name, rooms.badge_name)`,
+    roomId,
+    c ? (c.nick ?? null) : null,
+    c && c.avatar ? toAvatar(c.avatar) : null,
+    c ? (c.category ?? null) : null,
+    c ? (c.fans ?? null) : null,
+    c ? (c.badge_name ?? null) : null
+  );
 }
 
-// ---------- 500ms 批量写缓冲 ----------
+// ---------- 500ms 批量写缓冲（多行 INSERT 一次往返） ----------
 let pendingChats = [];
 let pendingGifts = [];
 let pendingUsers = new Map();
@@ -287,6 +121,7 @@ let pendingOnline = new Map();
 let pendingSamples = [];
 let pendingExps = [];
 let flushErrors = 0;
+let flushing = false;
 
 function enqueueUser(uid, nick, avatar, ts) {
   if (!uid) return;
@@ -301,7 +136,29 @@ function enqueueUser(uid, nick, avatar, ts) {
   if (ts > prev.lastTs) prev.lastTs = ts;
 }
 
-function flushBatch() {
+async function batchInsertTx(tx, table, cols, rows, suffix = '') {
+  if (!rows.length) return;
+  const colList = cols.join(', ');
+  const chunkSize = 400;
+  for (let i = 0; i < rows.length; i += chunkSize) {
+    const slice = rows.slice(i, i + chunkSize);
+    const vals = [];
+    const tuples = [];
+    let p = 1;
+    for (const r of slice) {
+      const ph = [];
+      for (let j = 0; j < cols.length; j++) {
+        vals.push(r[j]);
+        ph.push('$' + p++);
+      }
+      tuples.push('(' + ph.join(',') + ')');
+    }
+    await tx.client.query(`INSERT INTO ${table} (${colList}) VALUES ${tuples.join(',')}${suffix}`, vals);
+  }
+}
+
+async function flushBatch() {
+  if (flushing) return;
   if (
     !pendingChats.length &&
     !pendingGifts.length &&
@@ -312,6 +169,7 @@ function flushBatch() {
   ) {
     return;
   }
+  flushing = true;
   const chats = pendingChats;
   const gifts = pendingGifts;
   const users = pendingUsers;
@@ -326,37 +184,43 @@ function flushBatch() {
   pendingExps = [];
 
   try {
-    db.exec('BEGIN IMMEDIATE');
-    try {
-      for (const u of users.values()) {
-        upsertUserStmt.run(u.uid, u.nick, u.avatar, u.firstTs, u.lastTs);
+    await db.withTx(async (tx) => {
+      if (users.size) {
+        const uRows = [...users.values()].map((u) => [u.uid, u.nick, u.avatar, u.firstTs, u.lastTs]);
+        await batchInsertTx(
+          tx,
+          'users',
+          ['uid', 'nick', 'avatar', 'first_seen', 'last_seen'],
+          uRows,
+          ` ON CONFLICT(uid) DO UPDATE SET
+            nick = CASE WHEN EXCLUDED.nick <> '' AND EXCLUDED.nick <> '匿名' THEN EXCLUDED.nick ELSE users.nick END,
+            avatar = CASE WHEN EXCLUDED.avatar <> '' THEN EXCLUDED.avatar ELSE users.avatar END,
+            first_seen = CASE WHEN users.first_seen = 0 OR EXCLUDED.first_seen < users.first_seen THEN EXCLUDED.first_seen ELSE users.first_seen END,
+            last_seen = GREATEST(users.last_seen, EXCLUDED.last_seen)`
+        );
       }
-      for (const c of chats) {
-        // 已绑定 uid 的行不再重复存 92B avatar 和 nick，统一由 users 维度表关联
-        insertChatStmt.run(c.room, c.ts, c.uid, c.uid ? '' : c.nick, c.content, '');
+      if (chats.length) {
+        const cRows = chats.map((c) => [c.room, c.ts, c.uid, c.uid ? '' : c.nick, c.content, '']);
+        await batchInsertTx(tx, 'chats', ['room_id', 'ts', 'uid', 'nick', 'content', 'avatar'], cRows);
       }
-      for (const g of gifts) {
-        insertGiftStmt.run(g.room, g.ts, g.uid, g.uid ? '' : g.nick, g.itemId, g.itemName, g.count, g.amountFen, '', g.payId || '', g.templateType || 0);
+      if (gifts.length) {
+        const gRows = gifts.map((g) => [g.room, g.ts, g.uid, g.uid ? '' : g.nick, g.itemId, g.itemName, g.count, g.amountFen, '', g.payId || '', g.templateType || 0]);
+        await batchInsertTx(tx, 'gifts', ['room_id', 'ts', 'uid', 'nick', 'item_id', 'item_name', 'count', 'amount_fen', 'avatar', 'pay_id', 'template_type'], gRows);
       }
       for (const [room, online] of onlines.entries()) {
-        updateOnlineStmt.run(online, room);
+        await tx.qRun('UPDATE rooms SET online = ? WHERE room_id = ?', online, room);
       }
-      for (const s of samples) {
-        insertSampleStmt.run(s.room, s.ts, s.online);
+      if (samples.length) {
+        await batchInsertTx(tx, 'online_samples', ['room_id', 'ts', 'online'], samples.map((s) => [s.room, s.ts, s.online]));
       }
-      for (const ex of exps) {
-        insertExpStmt.run(ex.room, ex.ts, ex.level, ex.exp);
+      if (exps.length) {
+        await batchInsertTx(tx, 'exp_samples', ['room_id', 'ts', 'level', 'exp'], exps.map((ex) => [ex.room, ex.ts, ex.level, ex.exp]));
       }
-      db.exec('COMMIT');
-      flushErrors = 0;
-    } catch (e) {
-      try { db.exec('ROLLBACK'); } catch {}
-      throw e;
-    }
+    });
+    flushErrors = 0;
   } catch (e) {
     flushErrors++;
     log(`[flush] batch write error (#${flushErrors}): ${e.message}`);
-    // 回放未落盘数据（有上限保护防 OOM）
     if (pendingChats.length + chats.length <= QUEUE_HARD_LIMIT) pendingChats = chats.concat(pendingChats);
     if (pendingGifts.length + gifts.length <= QUEUE_HARD_LIMIT) pendingGifts = gifts.concat(pendingGifts);
     for (const [k, v] of users.entries()) {
@@ -367,30 +231,31 @@ function flushBatch() {
     }
     if (pendingSamples.length + samples.length <= QUEUE_HARD_LIMIT) pendingSamples = samples.concat(pendingSamples);
     if (pendingExps.length + exps.length <= QUEUE_HARD_LIMIT) pendingExps = exps.concat(pendingExps);
+  } finally {
+    flushing = false;
   }
 }
 
 const flushTimer = setInterval(flushBatch, FLUSH_INTERVAL_MS);
 
 // ---------- 房间状态 ----------
-const states = roomIds.map((room) => {
-  const row = getRoomUidStmt.get(room);
-  return {
-    room,
-    uid: row && row.uid != null ? Number(row.uid) : null,
-    seen: new Set(),
-    recentKeys: new Map(),
-    lastSampleTs: 0,
-    lastExp: null,
-    lastStatus: null,
-    online: 0,
-    statChats: 0,
-    statGifts: 0,
-    statGuards: 0,
-    statNobles: 0,
-    activeSockets: new Set(),
-  };
-});
+const roomUidRows = await db.qAll('SELECT room_id, uid FROM rooms');
+const roomUidMap = new Map(roomUidRows.map((r) => [String(r.room_id), r.uid != null ? Number(r.uid) : null]));
+const states = roomIds.map((room) => ({
+  room,
+  uid: roomUidMap.has(room) ? roomUidMap.get(room) : null,
+  seen: new Set(),
+  recentKeys: new Map(),
+  lastSampleTs: 0,
+  lastExp: null,
+  lastStatus: null,
+  online: 0,
+  statChats: 0,
+  statGifts: 0,
+  statGuards: 0,
+  statNobles: 0,
+  activeSockets: new Set(),
+}));
 
 // ---------- 协议 helpers ----------
 function baseinfo() {
@@ -875,21 +740,30 @@ async function pollMeta(state) {
   const liveStatus = d.liveStatus || 'OFF';
   const now = Date.now();
 
-  updateRoomMetaStmt.run(uid, nick, avatar, liveStatus, now, state.room);
+  await db.qRun(
+    `UPDATE rooms SET
+       uid = COALESCE(?, uid),
+       nick = COALESCE(NULLIF(?, ''), nick),
+       avatar = COALESCE(NULLIF(?, ''), avatar),
+       live_status = ?,
+       updated_at = ?
+     WHERE room_id = ?`,
+    uid, nick, avatar, liveStatus, now, state.room
+  );
   if (uid != null) state.uid = uid;
 
-  const open = getOpenSessionStmt.get(state.room);
+  const open = await db.qGet('SELECT id FROM live_sessions WHERE room_id = ? AND end_ts IS NULL ORDER BY id DESC LIMIT 1', state.room);
   if (liveStatus === 'ON') {
     if (!open) {
-      insertSessionStmt.run(state.room, uid, now);
-      setLiveSinceStmt.run(now, state.room);
+      await db.qRun('INSERT INTO live_sessions(room_id, uid, start_ts, end_ts) VALUES (?, ?, ?, NULL)', state.room, uid, now);
+      await db.qRun('UPDATE rooms SET live_since = ? WHERE room_id = ?', now, state.room);
     }
-    setLastLiveStmt.run(now, state.room);
+    await db.qRun('UPDATE rooms SET last_live_ts = ? WHERE room_id = ?', now, state.room);
   } else {
     if (open) {
-      closeSessionStmt.run(now, state.room);
+      await db.qRun('UPDATE live_sessions SET end_ts = ? WHERE room_id = ? AND end_ts IS NULL', now, state.room);
     }
-    clearLiveSinceStmt.run(state.room);
+    await db.qRun('UPDATE rooms SET live_since = NULL WHERE room_id = ?', state.room);
   }
 
   if (state.lastStatus !== liveStatus) {
@@ -909,12 +783,12 @@ async function metaLoop(state) {
   }
 }
 
-// ---------- 分批清理 + WAL 检查点维护 ----------
+// ---------- 分批清理 ----------
 let cleaning = false;
-async function deleteInChunks(stmt, cutoff) {
+async function deleteInChunks(sql, cutoff) {
   let total = 0;
   while (running) {
-    const ch = stmt.run(cutoff).changes;
+    const ch = (await db.qRun(sql, cutoff)).rowCount;
     total += ch;
     if (ch < 5000) break;
     await sleep(50);
@@ -927,18 +801,12 @@ async function cleanup() {
   cleaning = true;
   try {
     const now = Date.now();
-    const c1 = await deleteInChunks(deleteChatsBatchStmt, now - KEEP_CHAT_DAYS * DAY_MS);
-    const c2 = await deleteInChunks(deleteGiftsBatchStmt, now - KEEP_CHAT_DAYS * DAY_MS);
-    const c3 = await deleteInChunks(deleteSamplesBatchStmt, now - KEEP_SAMPLE_DAYS * DAY_MS);
-    const c3b = await deleteInChunks(deleteExpBatchStmt, now - KEEP_CHAT_DAYS * DAY_MS);
-    const c4 = deleteSessionsStmt.run(now - KEEP_SESSION_DAYS * DAY_MS).changes;
-    const c5 = await deleteInChunks(deleteUsersBatchStmt, now - KEEP_USER_DAYS * DAY_MS);
-    try {
-      db.exec('PRAGMA wal_checkpoint(PASSIVE);');
-      db.exec('PRAGMA optimize;');
-    } catch (e) {
-      log(`[cleanup] pragma maintenance warn: ${e.message}`);
-    }
+    const c1 = await deleteInChunks('DELETE FROM chats WHERE id IN (SELECT id FROM chats WHERE ts < ? LIMIT 5000)', now - KEEP_CHAT_DAYS * DAY_MS);
+    const c2 = await deleteInChunks('DELETE FROM gifts WHERE id IN (SELECT id FROM gifts WHERE ts < ? LIMIT 5000)', now - KEEP_CHAT_DAYS * DAY_MS);
+    const c3 = await deleteInChunks('DELETE FROM online_samples WHERE id IN (SELECT id FROM online_samples WHERE ts < ? LIMIT 5000)', now - KEEP_SAMPLE_DAYS * DAY_MS);
+    const c3b = await deleteInChunks('DELETE FROM exp_samples WHERE id IN (SELECT id FROM exp_samples WHERE ts < ? LIMIT 5000)', now - KEEP_CHAT_DAYS * DAY_MS);
+    const c4 = (await db.qRun('DELETE FROM live_sessions WHERE end_ts IS NOT NULL AND end_ts < ?', now - KEEP_SESSION_DAYS * DAY_MS)).rowCount;
+    const c5 = await deleteInChunks('DELETE FROM users WHERE uid IN (SELECT uid FROM users WHERE last_seen > 0 AND last_seen < ? LIMIT 5000)', now - KEEP_USER_DAYS * DAY_MS);
     log(`[cleanup] removed chats=${c1} gifts=${c2} samples=${c3} exps=${c3b} sessions=${c4} users=${c5}`);
   } catch (e) {
     log(`[cleanup] error: ${e.message}`);
@@ -948,7 +816,7 @@ async function cleanup() {
 }
 
 // ---------- 启动与优雅停机 ----------
-function shutdown(sig, exitCode = 0) {
+async function shutdown(sig, exitCode = 0) {
   if (!running) return;
   running = false;
   log(`[main] ${sig} received, flushing and exiting`);
@@ -967,9 +835,8 @@ function shutdown(sig, exitCode = 0) {
     }
     s.activeSockets.clear();
   }
-  try { flushBatch(); } catch (e) { log(`[main] final flush error: ${e.message}`); }
-  try { db.exec('PRAGMA wal_checkpoint(PASSIVE);'); } catch {}
-  try { db.close(); } catch {}
+  try { await flushBatch(); } catch (e) { log(`[main] final flush error: ${e.message}`); }
+  try { await db.pool.end(); } catch {}
   process.exit(exitCode);
 }
 
@@ -983,23 +850,23 @@ process.on('unhandledRejection', (e) => {
 process.on('SIGINT', () => shutdown('SIGINT', 0));
 process.on('SIGTERM', () => shutdown('SIGTERM', 0));
 
-log(`[main] collector start db=${DB_PATH} rooms=${roomIds.join(',')} keep_days=${KEEP_CHAT_DAYS} started_at=${STARTED_AT}`);
+log(`[main] collector start db=postgresql rooms=${roomIds.join(',')} keep_days=${KEEP_CHAT_DAYS} started_at=${STARTED_AT}`);
 
 cleanup();
 const cleanupTimer = setInterval(cleanup, 60 * 60 * 1000);
 
 // 每日长期汇总滚存：每 15 分钟更新今天，并在跨日或启动时固化昨天
 let lastRolledDay = '';
-function runDailyRollup() {
+async function runDailyRollup() {
   try {
     const now = Date.now();
     const today = formatYmd(now);
     const yesterday = formatYmd(now - DAY_MS);
     if (lastRolledDay !== today) {
-      rollupDay(db, yesterday);
+      await rollupDay(db, yesterday);
       lastRolledDay = today;
     }
-    const n = rollupDay(db, today);
+    const n = await rollupDay(db, today);
     log(`[rollup] updated daily_room_stats day=${today} rooms=${n}`);
   } catch (e) {
     log(`[rollup] error: ${e.message}`);

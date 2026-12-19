@@ -1,39 +1,36 @@
 // 数据看板 HTTP API + 静态页面，默认仅绑定 127.0.0.1（可用 HOST 覆盖）
-// 环境变量: HOST（默认 127.0.0.1）、PORT（默认 3210）、NIUNIU_DB 或 DATA_DIR/niuniu.db
-import { DatabaseSync } from 'node:sqlite';
+// 环境变量: HOST（默认 127.0.0.1）、PORT（默认 3210）、DATABASE_URL（PostgreSQL 16）
 import crypto from 'node:crypto';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createDbPool, initPgSchema } from './db.mjs';
 import { computeExpRevenueMap, extractTopKeywords, getExpFullStartMs } from './rollup.mjs';
 import { createCosmosService } from './cosmos.mjs';
 import {
   aggregateConsumers,
   aggregateConsumerDetail,
   attributeGifts,
+  buildConsumersBase,
   computeRoomOutputMap,
   discoverUncatalogedPairs,
   loadLotteryCatalog,
+  sliceConsumersBase,
 } from './spending.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 3210);
 const HOST = process.env.HOST || '127.0.0.1';
 const DATA_DIR = process.env.DATA_DIR || '/opt/niuniu-dev/data';
-const DB_PATH = process.env.NIUNIU_DB || path.join(DATA_DIR, 'niuniu.db');
 const INDEX_HTML = path.join(__dirname, 'public', 'index.html');
 const ASSETS_DIR = path.join(__dirname, 'public', 'assets');
 const CONFIG_PATH = path.join(__dirname, 'config.json');
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
 
-const db = new DatabaseSync(DB_PATH);
-db.exec('PRAGMA busy_timeout = 5000;');
-db.exec('PRAGMA query_only = ON;');
-db.exec('PRAGMA temp_store = MEMORY;');
-db.exec('PRAGMA cache_size = -32000;');
-db.exec('PRAGMA mmap_size = 268435456;');
+const db = createDbPool({ max: Number(process.env.PG_POOL_MAX || 20) });
+await initPgSchema(db);
 
 const num = (v) => (v == null ? 0 : Number(v) || 0);
 const round1 = (n) => Math.round((Number(n) || 0) * 10) / 10;
@@ -44,66 +41,31 @@ const normalizeAvatar = (u) => {
   if (/^http:\/\//i.test(s)) return 'https://' + s.slice(7);
   return s;
 };
-const qAll = (sql, ...params) => db.prepare(sql).all(...params);
-const qGet = (sql, ...params) => db.prepare(sql).get(...params);
+const qAll = (sql, ...params) => db.qAll(sql, ...params);
+const qGet = (sql, ...params) => db.qGet(sql, ...params);
 
-function hasTable(name) {
-  try {
-    return !!qGet("SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name = ?", name);
-  } catch {
-    return false;
-  }
-}
-
-let _hasUsersCache = { v: false, at: 0 };
-let _hasFtsCache = { v: false, at: 0 };
-let _hasDailyStatsCache = { v: false, at: 0 };
-let _hasPayIdCache = { v: false, at: 0 };
 let _expFullStartCache = { v: null, at: 0 };
-function getExpFullStart() {
+async function getExpFullStart() {
   const now = Date.now();
   if (_expFullStartCache.v != null || now - _expFullStartCache.at < 60000) return _expFullStartCache.v;
-  _expFullStartCache = { v: getExpFullStartMs(db), at: now };
+  _expFullStartCache = { v: await getExpFullStartMs(db), at: now };
   return _expFullStartCache.v;
 }
-function hasGiftsPayIdCol() {
-  const now = Date.now();
-  if (_hasPayIdCache.v || now - _hasPayIdCache.at < 30000) return _hasPayIdCache.v;
-  try {
-    const cols = qAll('PRAGMA table_info(gifts)');
-    _hasPayIdCache = { v: cols.some((c) => String(c.name) === 'pay_id'), at: now };
-  } catch {
-    _hasPayIdCache = { v: false, at: now };
-  }
-  return _hasPayIdCache.v;
-}
-function hasUsersTable() {
-  const now = Date.now();
-  if (_hasUsersCache.v || now - _hasUsersCache.at < 10000) return _hasUsersCache.v;
-  _hasUsersCache = { v: hasTable('users'), at: now };
-  return _hasUsersCache.v;
-}
-function hasFtsTable() {
-  const now = Date.now();
-  if (_hasFtsCache.v || now - _hasFtsCache.at < 10000) return _hasFtsCache.v;
-  _hasFtsCache = { v: hasTable('chats_fts'), at: now };
-  return _hasFtsCache.v;
-}
-function hasDailyStatsTable() {
-  const now = Date.now();
-  if (_hasDailyStatsCache.v || now - _hasDailyStatsCache.at < 10000) return _hasDailyStatsCache.v;
-  _hasDailyStatsCache = { v: hasTable('daily_room_stats'), at: now };
-  return _hasDailyStatsCache.v;
-}
+function hasTable() { return true; }
+function hasGiftsPayIdCol() { return true; }
+function hasUsersTable() { return true; }
+function hasFtsTable() { return true; }
+function hasDailyStatsTable() { return true; }
 
 function log(msg) {
   console.log(`[${new Date().toISOString()}] ${msg}`);
 }
 
-// ---------- 短 TTL 响应缓存 ----------
+// ---------- 短 TTL 异步响应缓存（带并发请求去重防击穿） ----------
 const apiCache = new Map();
-const API_CACHE_MAX = 120;
-function cachedJson(key, ttlMs, computeFn) {
+const apiInFlight = new Map();
+const API_CACHE_MAX = 160;
+async function cachedJson(key, ttlMs, computeFn) {
   const now = Date.now();
   const hit = apiCache.get(key);
   if (hit && hit.exp > now) {
@@ -111,14 +73,24 @@ function cachedJson(key, ttlMs, computeFn) {
     apiCache.set(key, hit);
     return hit.payload;
   }
-  const value = computeFn();
-  const payload = JSON.stringify(value);
-  if (apiCache.size >= API_CACHE_MAX) {
-    const oldest = apiCache.keys().next().value;
-    apiCache.delete(oldest);
-  }
-  apiCache.set(key, { payload, exp: now + ttlMs });
-  return payload;
+  const inflight = apiInFlight.get(key);
+  if (inflight) return inflight;
+  const p = Promise.resolve()
+    .then(() => computeFn())
+    .then((value) => {
+      const payload = JSON.stringify(value);
+      if (apiCache.size >= API_CACHE_MAX) {
+        const oldest = apiCache.keys().next().value;
+        apiCache.delete(oldest);
+      }
+      apiCache.set(key, { payload, exp: Date.now() + ttlMs });
+      return payload;
+    })
+    .finally(() => {
+      apiInFlight.delete(key);
+    });
+  apiInFlight.set(key, p);
+  return p;
 }
 
 // ---------- 轻量单 IP 限流（防扫描器刷爆检索接口） ----------
@@ -272,31 +244,31 @@ function parsePositiveInt(raw) {
 }
 
 // ---------- 基础查询 ----------
-function getMeta(key) {
+async function getMeta(key) {
   try {
-    const row = qGet('SELECT value FROM meta WHERE key = ?', key);
+    const row = await qGet('SELECT value FROM meta WHERE key = ?', key);
     return row ? String(row.value ?? '') : '';
   } catch {
     return '';
   }
 }
 
-function getCollectionStartedAt() {
-  return num(getMeta('collection_started_at'));
+async function getCollectionStartedAt() {
+  return num(await getMeta('collection_started_at'));
 }
 
-function getRetentionDays() {
-  const fromMeta = num(getMeta('retention_days'));
+async function getRetentionDays() {
+  const fromMeta = num(await getMeta('retention_days'));
   if (fromMeta > 0) return fromMeta;
   return Math.max(1, Number(process.env.KEEP_CHAT_DAYS || 60));
 }
 
-function getRooms() {
-  return qAll('SELECT * FROM rooms ORDER BY rowid ASC');
+async function getRooms() {
+  return qAll('SELECT * FROM rooms ORDER BY room_id ASC');
 }
 
 function liveSecondsSql(roomFilter) {
-  return `SELECT room_id, SUM(MAX(0, MIN(COALESCE(end_ts, ?), ?) - MAX(start_ts, ?))) AS sec
+  return `SELECT room_id, SUM(GREATEST(0, LEAST(COALESCE(end_ts, ?), ?) - GREATEST(start_ts, ?))) AS sec
           FROM live_sessions
           WHERE start_ts < ? AND (end_ts IS NULL OR end_ts > ?) ${roomFilter ? 'AND room_id = ?' : ''}
           GROUP BY room_id`;
@@ -365,15 +337,13 @@ function roomBase(row) {
   };
 }
 
-function buildRevenueMaps(from, to, paidGiftRows) {
-  const expStart = getExpFullStart();
+async function buildRevenueMaps(from, to, paidGiftRows) {
+  const [expStart, expMap] = await Promise.all([
+    getExpFullStart(),
+    computeExpRevenueMap(db, from, to),
+  ]);
   const giftOutMap = computeRoomOutputMap(paidGiftRows);
-  const expMap = computeExpRevenueMap(db, from, to);
 
-  // 模式判定：
-  // 1) 'exp'    : 区间完全位于经验全量采集之后（如 2026-12-19 00:00 起每一天），以虎牙官方经验增量为准（与主流站 100% 同源）
-  // 2) 'hybrid' : 跨 2026-12-19 00:00 边界的多日区间（如近 7 天），边界前用实采礼物产出、边界后用官方经验增量无缝拼接
-  // 3) 'gift'   : 早于经验全量采集的历史区间（如 2026-12-18 及以前），用实采礼物产出
   let source = 'gift';
   let preGiftMap = null;
   let postExpMap = null;
@@ -390,7 +360,7 @@ function buildRevenueMaps(from, to, paidGiftRows) {
     }
     preGiftMap = computeRoomOutputMap(preRows);
     postGiftMap = computeRoomOutputMap(postRows);
-    postExpMap = computeExpRevenueMap(db, expStart, to);
+    postExpMap = await computeExpRevenueMap(db, expStart, to);
   }
 
   function resolveRoom(roomId) {
@@ -418,45 +388,50 @@ function buildRevenueMaps(from, to, paidGiftRows) {
   return { source, giftOutMap, expMap, resolveRoom };
 }
 
-function collectOverviewMaps(from, to) {
-  const chatMap = new Map();
-  const giftMap = new Map();
-  const activeMap = new Map();
-  const peakMap = new Map();
-  const liveMap = new Map();
+async function collectOverviewMaps(from, to) {
   const liveTo = Math.min(to, Date.now());
+  const [chatRows, giftRows, paidGiftRows, activeRows, peakRows, liveRows] = await Promise.all([
+    qAll(
+      `SELECT room_id, COUNT(*) AS c,
+              COUNT(DISTINCT CASE WHEN uid IS NOT NULL AND uid <> '' THEN uid END) AS u
+       FROM chats WHERE ts >= ? AND ts < ? GROUP BY room_id`, from, to
+    ),
+    qAll(
+      `SELECT room_id, COUNT(*) AS c,
+              COUNT(DISTINCT CASE WHEN uid IS NOT NULL AND uid <> '' THEN uid END) AS u,
+              COALESCE(SUM(amount_fen), 0) AS fen
+       FROM gifts WHERE ts >= ? AND ts < ? GROUP BY room_id`, from, to
+    ),
+    qAll(
+      `SELECT id, ts, room_id, uid, item_id, item_name, count, amount_fen, pay_id
+       FROM gifts WHERE ts >= ? AND ts < ? AND amount_fen > 0`,
+      from, to
+    ),
+    qAll(
+      `SELECT room_id, COUNT(DISTINCT uid) AS u FROM (
+         SELECT room_id, uid FROM chats WHERE ts >= ? AND ts < ? AND uid IS NOT NULL AND uid <> ''
+         UNION
+         SELECT room_id, uid FROM gifts WHERE ts >= ? AND ts < ? AND uid IS NOT NULL AND uid <> ''
+       ) AS u_all GROUP BY room_id`, from, to, from, to
+    ),
+    qAll(
+      `SELECT room_id, MAX(online) AS p FROM online_samples WHERE ts >= ? AND ts < ? GROUP BY room_id`,
+      from, to
+    ),
+    qAll(liveSecondsSql(false), liveTo, liveTo, from, liveTo, from),
+  ]);
 
-  for (const r of qAll(
-    `SELECT room_id, COUNT(*) AS c,
-            COUNT(DISTINCT CASE WHEN uid IS NOT NULL AND uid <> '' THEN uid END) AS u
-     FROM chats WHERE ts >= ? AND ts < ? GROUP BY room_id`, from, to)) chatMap.set(r.room_id, r);
-  for (const r of qAll(
-    `SELECT room_id, COUNT(*) AS c,
-            COUNT(DISTINCT CASE WHEN uid IS NOT NULL AND uid <> '' THEN uid END) AS u,
-            COALESCE(SUM(amount_fen), 0) AS fen
-     FROM gifts WHERE ts >= ? AND ts < ? GROUP BY room_id`, from, to)) giftMap.set(r.room_id, r);
-  // 有效产出口径修正 + 虎牙官方经验流水（主流水）双轨映射
-  const payIdSel = hasGiftsPayIdCol() ? ', pay_id' : '';
-  const paidGiftRows = qAll(
-    `SELECT id, ts, room_id, uid, item_id, item_name, count, amount_fen${payIdSel}
-     FROM gifts WHERE ts >= ? AND ts < ? AND amount_fen > 0`,
-    from, to
-  );
-  const revMaps = buildRevenueMaps(from, to, paidGiftRows);
+  const chatMap = new Map(chatRows.map((r) => [r.room_id, r]));
+  const giftMap = new Map(giftRows.map((r) => [r.room_id, r]));
+  const activeMap = new Map(activeRows.map((r) => [r.room_id, r]));
+  const peakMap = new Map(peakRows.map((r) => [r.room_id, r]));
+  const liveMap = new Map(liveRows.map((r) => [r.room_id, r]));
+
+  const revMaps = await buildRevenueMaps(from, to, paidGiftRows);
   for (const [rid, gf] of giftMap.entries()) {
     const out = revMaps.giftOutMap.get(String(rid));
     gf.fen = out ? out.outputFen : 0;
   }
-  for (const r of qAll(
-    `SELECT room_id, COUNT(DISTINCT uid) AS u FROM (
-       SELECT room_id, uid FROM chats WHERE ts >= ? AND ts < ? AND uid IS NOT NULL AND uid <> ''
-       UNION
-       SELECT room_id, uid FROM gifts WHERE ts >= ? AND ts < ? AND uid IS NOT NULL AND uid <> ''
-     ) GROUP BY room_id`, from, to, from, to)) activeMap.set(r.room_id, r);
-  for (const r of qAll(
-    `SELECT room_id, MAX(online) AS p FROM online_samples WHERE ts >= ? AND ts < ? GROUP BY room_id`,
-    from, to)) peakMap.set(r.room_id, r);
-  for (const r of qAll(liveSecondsSql(false), liveTo, liveTo, from, liveTo, from)) liveMap.set(r.room_id, r);
 
   return { chatMap, giftMap, activeMap, peakMap, liveMap, expMap: revMaps.expMap, revMaps };
 }
@@ -502,10 +477,14 @@ function computeTotals(maps, roomRows) {
   return totals;
 }
 
-function buildOverview(range, opts) {
+async function buildOverview(range, opts) {
   const now = Date.now();
-  const roomRows = getRooms();
-  const maps = collectOverviewMaps(range.from, range.to);
+  const [roomRows, maps, startedAt, retentionDays] = await Promise.all([
+    getRooms(),
+    collectOverviewMaps(range.from, range.to),
+    getCollectionStartedAt(),
+    getRetentionDays(),
+  ]);
 
   const rooms = roomRows.map((row) => {
     const base = roomBase(row);
@@ -536,8 +515,8 @@ function buildOverview(range, opts) {
 
   const out = {
     range: { key: range.key, from: range.from, to: range.to, label: range.label },
-    collection_started_at: getCollectionStartedAt(),
-    retention_days: getRetentionDays(),
+    collection_started_at: startedAt,
+    retention_days: retentionDays,
     generated_at: now,
     totals,
     rooms,
@@ -547,7 +526,7 @@ function buildOverview(range, opts) {
     const pr = prevRange(range);
     const prKey = `prev_totals:${pr.from}:${pr.to}`;
     const prTtl = pr.to <= now ? 600000 : 15000;
-    const prevTotals = JSON.parse(cachedJson(prKey, prTtl, () => computeTotals(collectOverviewMaps(pr.from, pr.to), roomRows)));
+    const prevTotals = JSON.parse(await cachedJson(prKey, prTtl, async () => computeTotals(await collectOverviewMaps(pr.from, pr.to), roomRows)));
     const prev = {
       revenue: prevTotals.revenue,
       chats: prevTotals.chats,
@@ -569,7 +548,7 @@ function buildOverview(range, opts) {
   return out;
 }
 
-function buildTrend(roomId, range) {
+async function buildTrend(roomId, range) {
   const { from, to } = range;
   const isHour = range.key === 'today' || range.key === 'yesterday';
   let start;
@@ -592,20 +571,22 @@ function buildTrend(roomId, range) {
     if (isHour) d.setHours(d.getHours() + 1);
     else d.setDate(d.getDate() + 1);
   }
-  const expStart = getExpFullStart();
+  const expStart = await getExpFullStart();
   const bucketFen = new Array(buckets.length).fill(0);
   const expWindowFrom = expStart != null ? Math.max(from, expStart) : null;
   let usedExpBuckets = false;
-  if (expWindowFrom != null && expWindowFrom < to && hasTable('exp_samples')) {
-    const expRows = qAll(
-      'SELECT ts, exp FROM exp_samples WHERE room_id = ? AND ts >= ? AND ts < ? ORDER BY ts ASC, id ASC',
-      roomId, expWindowFrom, to
-    );
-    if (expRows.length) {
-      const anchor = qGet(
+  if (expWindowFrom != null && expWindowFrom < to) {
+    const [expRows, anchor] = await Promise.all([
+      qAll(
+        'SELECT ts, exp FROM exp_samples WHERE room_id = ? AND ts >= ? AND ts < ? ORDER BY ts ASC, id ASC',
+        roomId, expWindowFrom, to
+      ),
+      qGet(
         'SELECT exp FROM exp_samples WHERE room_id = ? AND ts < ? ORDER BY ts DESC, id DESC LIMIT 1',
         roomId, expWindowFrom
-      );
+      ),
+    ]);
+    if (expRows.length) {
       let prev = anchor && num(anchor.exp) > 0 ? num(anchor.exp) : null;
       for (const er of expRows) {
         const cur = num(er.exp);
@@ -620,8 +601,15 @@ function buildTrend(roomId, range) {
     }
   }
   const giftCutoff = usedExpBuckets ? expWindowFrom : to;
-  if (from < giftCutoff) {
-    const paidTrendGifts = queryPaidGifts('room_id = ? AND ts >= ? AND ts < ?', roomId, from, giftCutoff);
+  const [paidTrendGifts, chatTrend] = await Promise.all([
+    from < giftCutoff ? queryPaidGifts('room_id = ? AND ts >= ? AND ts < ?', roomId, from, giftCutoff) : Promise.resolve([]),
+    qAll(
+      `SELECT FLOOR((ts - ?)::double precision / ?)::integer AS b, COUNT(*) AS c
+       FROM chats WHERE room_id = ? AND ts >= ? AND ts < ? GROUP BY b`,
+      start, span, roomId, from, to
+    ),
+  ]);
+  if (paidTrendGifts.length) {
     const attrTrend = attributeGifts(paidTrendGifts);
     for (const a of attrTrend) {
       if (a.outputFen <= 0) continue;
@@ -632,10 +620,6 @@ function buildTrend(roomId, range) {
   for (let i = 0; i < buckets.length; i++) {
     if (bucketFen[i] > 0) buckets[i].revenue = round2(bucketFen[i] / 100);
   }
-  const chatTrend = qAll(
-    `SELECT CAST((ts - ?) / ? AS INTEGER) AS b, COUNT(*) AS c
-     FROM chats WHERE room_id = ? AND ts >= ? AND ts < ? GROUP BY b`,
-    start, span, roomId, from, to);
   for (const row of chatTrend) {
     const i = Number(row.b);
     if (i >= 0 && i < buckets.length) buckets[i].chats = num(row.c);
@@ -653,45 +637,49 @@ function activityLabelFor(attr, cat) {
   return '';
 }
 
-function queryPaidGifts(whereSql, ...params) {
-  const payIdSel = hasGiftsPayIdCol() ? ', pay_id' : '';
+async function queryPaidGifts(whereSql, ...params) {
   return qAll(
-    `SELECT id, ts, room_id, uid, nick, avatar, item_id, item_name, count, amount_fen${payIdSel}
+    `SELECT id, ts, room_id, uid, nick, avatar, item_id, item_name, count, amount_fen, pay_id
      FROM gifts WHERE ${whereSql} AND amount_fen > 0`,
     ...params
   );
 }
 
-function computeRoomStats(roomId, from, to, prePaidRows = null) {
-  const chat = qGet(
-    `SELECT COUNT(*) AS c,
-            COUNT(DISTINCT CASE WHEN uid IS NOT NULL AND uid <> '' THEN uid END) AS u
-     FROM chats WHERE room_id = ? AND ts >= ? AND ts < ?`, roomId, from, to);
-  const gift = qGet(
-    `SELECT COUNT(*) AS c,
-            COUNT(DISTINCT CASE WHEN uid IS NOT NULL AND uid <> '' THEN uid END) AS u,
-            COALESCE(SUM(amount_fen), 0) AS fen
-     FROM gifts WHERE room_id = ? AND ts >= ? AND ts < ?`, roomId, from, to);
-  const paidRoomGifts = Array.isArray(prePaidRows)
-    ? prePaidRows
-    : queryPaidGifts('room_id = ? AND ts >= ? AND ts < ?', roomId, from, to);
-  const revMaps = buildRevenueMaps(from, to, paidRoomGifts);
-  const rv = revMaps.resolveRoom(roomId);
-  const active = qGet(
-    `SELECT COUNT(DISTINCT uid) AS u FROM (
-       SELECT uid FROM chats WHERE room_id = ? AND ts >= ? AND ts < ? AND uid IS NOT NULL AND uid <> ''
-       UNION
-       SELECT uid FROM gifts WHERE room_id = ? AND ts >= ? AND ts < ? AND uid IS NOT NULL AND uid <> ''
-     )`, roomId, from, to, roomId, from, to);
-  const peak = qGet(
-    `SELECT COALESCE(MAX(online), 0) AS p FROM online_samples WHERE room_id = ? AND ts >= ? AND ts < ?`,
-    roomId, from, to);
+async function computeRoomStats(roomId, from, to, prePaidRows = null) {
   const liveTo = Math.min(to, Date.now());
-  const live = qGet(
-    `SELECT COALESCE(SUM(MAX(0, MIN(COALESCE(end_ts, ?), ?) - MAX(start_ts, ?))), 0) AS sec
-     FROM live_sessions
-     WHERE room_id = ? AND start_ts < ? AND (end_ts IS NULL OR end_ts > ?)`,
-    liveTo, liveTo, from, roomId, liveTo, from);
+  const [chat, gift, paidRoomGifts, active, peak, live] = await Promise.all([
+    qGet(
+      `SELECT COUNT(*) AS c,
+              COUNT(DISTINCT CASE WHEN uid IS NOT NULL AND uid <> '' THEN uid END) AS u
+       FROM chats WHERE room_id = ? AND ts >= ? AND ts < ?`, roomId, from, to
+    ),
+    qGet(
+      `SELECT COUNT(*) AS c,
+              COUNT(DISTINCT CASE WHEN uid IS NOT NULL AND uid <> '' THEN uid END) AS u,
+              COALESCE(SUM(amount_fen), 0) AS fen
+       FROM gifts WHERE room_id = ? AND ts >= ? AND ts < ?`, roomId, from, to
+    ),
+    Array.isArray(prePaidRows) ? Promise.resolve(prePaidRows) : queryPaidGifts('room_id = ? AND ts >= ? AND ts < ?', roomId, from, to),
+    qGet(
+      `SELECT COUNT(DISTINCT uid) AS u FROM (
+         SELECT uid FROM chats WHERE room_id = ? AND ts >= ? AND ts < ? AND uid IS NOT NULL AND uid <> ''
+         UNION
+         SELECT uid FROM gifts WHERE room_id = ? AND ts >= ? AND ts < ? AND uid IS NOT NULL AND uid <> ''
+       ) AS u_all`, roomId, from, to, roomId, from, to
+    ),
+    qGet(
+      `SELECT COALESCE(MAX(online), 0) AS p FROM online_samples WHERE room_id = ? AND ts >= ? AND ts < ?`,
+      roomId, from, to
+    ),
+    qGet(
+      `SELECT COALESCE(SUM(GREATEST(0, LEAST(COALESCE(end_ts, ?), ?) - GREATEST(start_ts, ?))), 0) AS sec
+       FROM live_sessions
+       WHERE room_id = ? AND start_ts < ? AND (end_ts IS NULL OR end_ts > ?)`,
+      liveTo, liveTo, from, roomId, liveTo, from
+    ),
+  ]);
+  const revMaps = await buildRevenueMaps(from, to, paidRoomGifts);
+  const rv = revMaps.resolveRoom(roomId);
 
   return {
     revenue: round2(rv.primaryFen / 100),
@@ -708,12 +696,12 @@ function computeRoomStats(roomId, from, to, prePaidRows = null) {
   };
 }
 
-function getUserProfileMap(uids) {
+async function getUserProfileMap(uids) {
   const map = new Map();
   const clean = [...new Set(uids.filter((u) => u && String(u).trim() !== '').map(String))];
-  if (!clean.length || !hasUsersTable()) return map;
+  if (!clean.length) return map;
   const placeholders = clean.map(() => '?').join(',');
-  for (const r of qAll(`SELECT uid, nick, avatar FROM users WHERE uid IN (${placeholders})`, ...clean)) {
+  for (const r of await qAll(`SELECT uid, nick, avatar FROM users WHERE uid IN (${placeholders})`, ...clean)) {
     map.set(String(r.uid), {
       nick: String(r.nick ?? ''),
       avatar: normalizeAvatar(r.avatar),
@@ -722,13 +710,13 @@ function getUserProfileMap(uids) {
   return map;
 }
 
-function buildRoomDetail(roomId, range, opts) {
-  const row = qGet('SELECT * FROM rooms WHERE room_id = ?', roomId);
+async function buildRoomDetail(roomId, range, opts) {
+  const row = await qGet('SELECT * FROM rooms WHERE room_id = ?', roomId);
   if (!row) return null;
   const { from, to } = range;
   const now = Date.now();
   const base = roomBase(row);
-  const paidRoomGifts = queryPaidGifts('room_id = ? AND ts >= ? AND ts < ?', roomId, from, to);
+  const paidRoomGifts = await queryPaidGifts('room_id = ? AND ts >= ? AND ts < ?', roomId, from, to);
   const attributed = attributeGifts(paidRoomGifts);
   const cat = loadLotteryCatalog();
   const kindById = new Map();
@@ -745,15 +733,54 @@ function buildRoomDetail(roomId, range, opts) {
     st.outputFen += a.outputFen;
     st.spendFen += a.spendFen;
   }
-  const stats = { ...computeRoomStats(roomId, from, to, paidRoomGifts), online_now: base.online_now };
-  const useUsers = hasUsersTable();
 
-  const rawGifterCounts = qAll(
-    `SELECT uid, MAX(NULLIF(nick, '')) AS nick, COALESCE(MAX(NULLIF(avatar, '')), '') AS avatar, COUNT(*) AS cnt
-     FROM gifts WHERE room_id = ? AND ts >= ? AND ts < ? AND uid IS NOT NULL AND uid <> ''
-     GROUP BY uid`,
-    roomId, from, to
-  );
+  const [baseStats, rawGifterCounts, rawTopChatters, rawRecentGifts, rawRecentChats, trend, startedAt, retentionDays] = await Promise.all([
+    computeRoomStats(roomId, from, to, paidRoomGifts),
+    qAll(
+      `SELECT uid, MAX(NULLIF(nick, '')) AS nick, COALESCE(MAX(NULLIF(avatar, '')), '') AS avatar, COUNT(*) AS cnt
+       FROM gifts WHERE room_id = ? AND ts >= ? AND ts < ? AND uid IS NOT NULL AND uid <> ''
+       GROUP BY uid`,
+      roomId, from, to
+    ),
+    qAll(
+      `SELECT c.uid,
+              COALESCE(NULLIF(u.nick, ''), MAX(NULLIF(c.nick, '')), '匿名') AS nick,
+              COALESCE(NULLIF(u.avatar, ''), MAX(NULLIF(c.avatar, '')), '') AS avatar,
+              COUNT(*) AS cnt
+       FROM chats c
+       LEFT JOIN users u ON u.uid = c.uid
+       WHERE c.room_id = ? AND c.ts >= ? AND c.ts < ? AND c.uid IS NOT NULL AND c.uid <> ''
+       GROUP BY c.uid, u.nick, u.avatar ORDER BY cnt DESC LIMIT 15`,
+      roomId, from, to
+    ),
+    qAll(
+      `SELECT g.id, g.ts, g.uid,
+              COALESCE(NULLIF(u.nick, ''), NULLIF(g.nick, ''), '匿名') AS nick,
+              COALESCE(NULLIF(u.avatar, ''), g.avatar, '') AS avatar,
+              g.item_name, g.count, g.amount_fen
+       FROM gifts g
+       LEFT JOIN users u ON u.uid = g.uid
+       WHERE g.room_id = ? AND g.ts >= ? AND g.ts < ?
+       ORDER BY g.ts DESC, g.id DESC LIMIT 30`,
+      roomId, from, to
+    ),
+    qAll(
+      `SELECT c.id, c.ts, c.uid,
+              COALESCE(NULLIF(u.nick, ''), NULLIF(c.nick, ''), '匿名') AS nick,
+              COALESCE(NULLIF(u.avatar, ''), c.avatar, '') AS avatar,
+              c.content
+       FROM chats c
+       LEFT JOIN users u ON u.uid = c.uid
+       WHERE c.room_id = ? AND c.ts >= ? AND c.ts < ?
+       ORDER BY c.ts DESC, c.id DESC LIMIT 50`,
+      roomId, from, to
+    ),
+    buildTrend(roomId, range),
+    getCollectionStartedAt(),
+    getRetentionDays(),
+  ]);
+
+  const stats = { ...baseStats, online_now: base.online_now };
   const sortedGifters = rawGifterCounts
     .map((r) => {
       const uid = String(r.uid ?? '');
@@ -769,7 +796,7 @@ function buildRoomDetail(roomId, range, opts) {
     })
     .sort((a, b) => (b.outputFen - a.outputFen) || (b.count - a.count) || (b.spendFen - a.spendFen))
     .slice(0, 15);
-  const topProfMap = getUserProfileMap(sortedGifters.map((x) => x.uid));
+  const topProfMap = await getUserProfileMap(sortedGifters.map((x) => x.uid));
   const top_gifters = sortedGifters.map((r) => {
     const p = topProfMap.get(r.uid);
     return {
@@ -782,22 +809,6 @@ function buildRoomDetail(roomId, range, opts) {
     };
   });
 
-  const rawTopChatters = qAll(
-    useUsers
-      ? `SELECT c.uid,
-                COALESCE(NULLIF(u.nick, ''), MAX(NULLIF(c.nick, '')), '匿名') AS nick,
-                COALESCE(NULLIF(u.avatar, ''), MAX(NULLIF(c.avatar, '')), '') AS avatar,
-                COUNT(*) AS cnt
-         FROM chats c
-         LEFT JOIN users u ON u.uid = c.uid
-         WHERE c.room_id = ? AND c.ts >= ? AND c.ts < ? AND c.uid IS NOT NULL AND c.uid <> ''
-         GROUP BY c.uid ORDER BY cnt DESC LIMIT 15`
-      : `SELECT c.uid, MAX(c.nick) AS nick, COALESCE(MAX(NULLIF(c.avatar, '')), '') AS avatar,
-                COUNT(*) AS cnt
-         FROM chats c WHERE c.room_id = ? AND c.ts >= ? AND c.ts < ? AND c.uid IS NOT NULL AND c.uid <> ''
-         GROUP BY c.uid ORDER BY cnt DESC LIMIT 15`,
-    roomId, from, to
-  );
   const top_chatters = rawTopChatters.map((r) => ({
     uid: String(r.uid ?? ''),
     nick: String(r.nick ?? '') || '匿名',
@@ -805,21 +816,6 @@ function buildRoomDetail(roomId, range, opts) {
     count: num(r.cnt),
   }));
 
-  const rawRecentGifts = qAll(
-    useUsers
-      ? `SELECT g.id, g.ts, g.uid,
-                COALESCE(NULLIF(u.nick, ''), NULLIF(g.nick, ''), '匿名') AS nick,
-                COALESCE(NULLIF(u.avatar, ''), g.avatar, '') AS avatar,
-                g.item_name, g.count, g.amount_fen
-         FROM gifts g
-         LEFT JOIN users u ON u.uid = g.uid
-         WHERE g.room_id = ? AND g.ts >= ? AND g.ts < ?
-         ORDER BY g.ts DESC, g.id DESC LIMIT 30`
-      : `SELECT id, ts, uid, nick, avatar, item_name, count, amount_fen
-         FROM gifts WHERE room_id = ? AND ts >= ? AND ts < ?
-         ORDER BY ts DESC, id DESC LIMIT 30`,
-    roomId, from, to
-  );
   const recent_gifts = rawRecentGifts.map((r) => {
     const gid = num(r.id);
     const meta = num(r.amount_fen) > 0 ? kindById.get(gid) : null;
@@ -837,21 +833,6 @@ function buildRoomDetail(roomId, range, opts) {
     };
   });
 
-  const rawRecentChats = qAll(
-    useUsers
-      ? `SELECT c.id, c.ts, c.uid,
-                COALESCE(NULLIF(u.nick, ''), NULLIF(c.nick, ''), '匿名') AS nick,
-                COALESCE(NULLIF(u.avatar, ''), c.avatar, '') AS avatar,
-                c.content
-         FROM chats c
-         LEFT JOIN users u ON u.uid = c.uid
-         WHERE c.room_id = ? AND c.ts >= ? AND c.ts < ?
-         ORDER BY c.ts DESC, c.id DESC LIMIT 50`
-      : `SELECT id, ts, uid, nick, avatar, content
-         FROM chats WHERE room_id = ? AND ts >= ? AND ts < ?
-         ORDER BY ts DESC, id DESC LIMIT 50`,
-    roomId, from, to
-  );
   const recent_chats = rawRecentChats.map((r) => ({
     id: num(r.id),
     ts: num(r.ts),
@@ -864,11 +845,11 @@ function buildRoomDetail(roomId, range, opts) {
   const out = {
     room: base,
     range: { key: range.key, from: range.from, to: range.to, label: range.label },
-    collection_started_at: getCollectionStartedAt(),
-    retention_days: getRetentionDays(),
+    collection_started_at: startedAt,
+    retention_days: retentionDays,
     generated_at: now,
     stats,
-    trend: buildTrend(roomId, range),
+    trend,
     top_gifters,
     top_chatters,
     recent_gifts,
@@ -877,7 +858,9 @@ function buildRoomDetail(roomId, range, opts) {
 
   if (opts && opts.compare) {
     const pr = prevRange(range);
-    const prevStats = computeRoomStats(roomId, pr.from, pr.to);
+    const prKey = `prev_room:${roomId}:${pr.from}:${pr.to}`;
+    const prTtl = pr.to <= now ? 600000 : 15000;
+    const prevStats = JSON.parse(await cachedJson(prKey, prTtl, () => computeRoomStats(roomId, pr.from, pr.to)));
     const prev = {
       revenue: prevStats.revenue,
       chats: prevStats.chats,
@@ -902,23 +885,23 @@ function escapeLike(s) {
   return String(s).replace(/[\\%_]/g, (c) => '\\' + c);
 }
 
-function roomNickMap() {
+async function roomNickMap() {
   const map = new Map();
-  for (const r of getRooms()) map.set(String(r.room_id), String(r.nick ?? ''));
+  for (const r of await getRooms()) map.set(String(r.room_id), String(r.nick ?? ''));
   return map;
 }
 
-function getLatestUserProfile(uid, from, to, roomId) {
-  if (hasUsersTable()) {
-    const u = qGet('SELECT nick, avatar FROM users WHERE uid = ?', uid);
-    if (u && (u.nick || u.avatar)) {
-      return { nick: String(u.nick || '匿名'), avatar: normalizeAvatar(u.avatar) };
-    }
+async function getLatestUserProfile(uid, from, to, roomId) {
+  const u = await qGet('SELECT nick, avatar FROM users WHERE uid = ?', uid);
+  if (u && (u.nick || u.avatar)) {
+    return { nick: String(u.nick || '匿名'), avatar: normalizeAvatar(u.avatar) };
   }
   const roomSql = roomId ? ' AND room_id = ?' : '';
   const params = roomId ? [uid, from, to, roomId] : [uid, from, to];
-  const c = qGet(`SELECT ts, nick, avatar FROM chats WHERE uid = ? AND ts >= ? AND ts < ?${roomSql} ORDER BY id DESC LIMIT 1`, ...params);
-  const g = qGet(`SELECT ts, nick, avatar FROM gifts WHERE uid = ? AND ts >= ? AND ts < ?${roomSql} ORDER BY id DESC LIMIT 1`, ...params);
+  const [c, g] = await Promise.all([
+    qGet(`SELECT ts, nick, avatar FROM chats WHERE uid = ? AND ts >= ? AND ts < ?${roomSql} ORDER BY id DESC LIMIT 1`, ...params),
+    qGet(`SELECT ts, nick, avatar FROM gifts WHERE uid = ? AND ts >= ? AND ts < ?${roomSql} ORDER BY id DESC LIMIT 1`, ...params),
+  ]);
   const pick = (c && g) ? (num(c.ts) >= num(g.ts) ? c : g) : (c || g);
   return {
     nick: String((pick && pick.nick) || '匿名'),
@@ -926,170 +909,118 @@ function getLatestUserProfile(uid, from, to, roomId) {
   };
 }
 
-function searchUsers(range, rawQ, roomId = null) {
+async function searchUsers(range, rawQ, roomId = null) {
   const rangeOut = { key: range.key, from: range.from, to: range.to, label: range.label };
   const q = Array.from(String(rawQ == null ? '' : rawQ).trim()).slice(0, 30).join('');
   if (!q) return { range: rangeOut, room_id: roomId || null, users: [], has_history_matches: false };
   const { from, to } = range;
   const pattern = `%${escapeLike(q)}%`;
-  const nickMap = roomNickMap();
-
-  if (hasUsersTable()) {
-    // 先查轻量 users 维度表（毫秒级），再只对命中的少量 uid 走 (uid, ts) 索引聚合
-    const candidates = qAll(
+  const [nickMap, candidates] = await Promise.all([
+    roomNickMap(),
+    qAll(
       `SELECT uid, nick, avatar, last_seen
        FROM users
-       WHERE uid = ? OR nick LIKE ? ESCAPE '\\'
+       WHERE uid = ? OR nick ILIKE ?
        ORDER BY (CASE WHEN uid = ? THEN 0 ELSE 1 END), last_seen DESC
        LIMIT 160`,
       q, pattern, q
-    );
-    if (!candidates.length) {
-      return { range: rangeOut, room_id: roomId || null, users: [], has_history_matches: false };
-    }
-    const uids = candidates.map((c) => String(c.uid));
-    const candMap = new Map(candidates.map((c) => [String(c.uid), c]));
-    const ph = uids.map(() => '?').join(',');
-    const roomSql = roomId ? ' AND room_id = ?' : '';
-    const extraRoom = roomId ? [roomId] : [];
+    ),
+  ]);
+  if (!candidates.length) {
+    return { range: rangeOut, room_id: roomId || null, users: [], has_history_matches: false };
+  }
+  const uids = candidates.map((c) => String(c.uid));
+  const candMap = new Map(candidates.map((c) => [String(c.uid), c]));
+  const ph = uids.map(() => '?').join(',');
+  const roomSql = roomId ? ' AND room_id = ?' : '';
+  const extraRoom = roomId ? [roomId] : [];
 
-    const chatRows = qAll(
+  const [chatRows, giftRows, paidSearchGifts] = await Promise.all([
+    qAll(
       `SELECT uid, COUNT(*) AS cnt FROM chats
        WHERE uid IN (${ph}) AND ts >= ? AND ts < ?${roomSql}
        GROUP BY uid`,
       ...uids, from, to, ...extraRoom
-    );
-    const giftRows = qAll(
+    ),
+    qAll(
       `SELECT uid, COUNT(*) AS cnt FROM gifts
        WHERE uid IN (${ph}) AND ts >= ? AND ts < ?${roomSql}
        GROUP BY uid`,
       ...uids, from, to, ...extraRoom
-    );
-    const paidSearchGifts = queryPaidGifts(
-      `uid IN (${ph}) AND ts >= ? AND ts < ?${roomSql}`,
-      ...uids, from, to, ...extraRoom
-    );
-    const attrSearch = attributeGifts(paidSearchGifts);
-    const outFenByUid = new Map();
-    for (const a of attrSearch) {
-      const u = String(a.row.uid ?? '');
-      if (u) outFenByUid.set(u, (outFenByUid.get(u) || 0) + a.outputFen);
-    }
-
-    const chatMap = new Map(chatRows.map((r) => [String(r.uid), num(r.cnt)]));
-    const giftMap = new Map(giftRows.map((r) => {
-      const u = String(r.uid);
-      return [u, { cnt: num(r.cnt), fen: outFenByUid.get(u) || 0 }];
-    }));
-
-    const matchedInRange = uids
-      .map((uid) => {
-        const cc = chatMap.get(uid) || 0;
-        const g = giftMap.get(uid) || { cnt: 0, fen: 0 };
-        return { uid, chat_count: cc, gift_count: g.cnt, fen: g.fen };
-      })
-      .filter((x) => x.chat_count > 0 || x.gift_count > 0)
-      .sort((a, b) => (b.fen - a.fen) || (b.chat_count - a.chat_count) || (b.gift_count - a.gift_count))
-      .slice(0, 30);
-
-    // 若当前时间范围无结果，但历史表有命中，标记 has_history_matches 方便前端一键扩大时间范围
-    if (!matchedInRange.length) {
-      return {
-        range: rangeOut,
-        room_id: roomId || null,
-        users: [],
-        has_history_matches: range.key !== 'all' && candidates.length > 0,
-        history_match_count: candidates.length,
-      };
-    }
-
-    const topUids = matchedInRange.map((x) => x.uid);
-    const topPh = topUids.map(() => '?').join(',');
-    const userRoomsMap = new Map();
-    for (const r of qAll(
-      `SELECT DISTINCT uid, room_id FROM (
-         SELECT uid, room_id FROM chats WHERE uid IN (${topPh}) AND ts >= ? AND ts < ?${roomSql}
-         UNION
-         SELECT uid, room_id FROM gifts WHERE uid IN (${topPh}) AND ts >= ? AND ts < ?${roomSql}
-       ) ORDER BY room_id`,
-      ...topUids, from, to, ...extraRoom,
-      ...topUids, from, to, ...extraRoom
-    )) {
-      const uid = String(r.uid);
-      if (!userRoomsMap.has(uid)) userRoomsMap.set(uid, []);
-      userRoomsMap.get(uid).push({
-        room_id: String(r.room_id),
-        nick: nickMap.get(String(r.room_id)) || '',
-      });
-    }
-
-    const users = matchedInRange.map((x) => {
-      const c = candMap.get(x.uid);
-      return {
-        uid: x.uid,
-        nick: (c && c.nick) || '匿名',
-        avatar: normalizeAvatar(c && c.avatar),
-        amount: round2(x.fen / 100),
-        gift_count: x.gift_count,
-        chat_count: x.chat_count,
-        last_seen: num(c && c.last_seen),
-        rooms: userRoomsMap.get(x.uid) || [],
-      };
-    });
-
-    return { range: rangeOut, room_id: roomId || null, users, has_history_matches: false };
+    ),
+    queryPaidGifts(`uid IN (${ph}) AND ts >= ? AND ts < ?${roomSql}`, ...uids, from, to, ...extraRoom),
+  ]);
+  const attrSearch = attributeGifts(paidSearchGifts);
+  const outFenByUid = new Map();
+  for (const a of attrSearch) {
+    const u = String(a.row.uid ?? '');
+    if (u) outFenByUid.set(u, (outFenByUid.get(u) || 0) + a.outputFen);
   }
 
-  // 旧库兼容兜底（无 users 表时）
-  const roomSql = roomId ? ' AND room_id = ?' : '';
-  const extraRoom = roomId ? [roomId] : [];
-  const rows = qAll(
-    `WITH matched AS (
-       SELECT uid FROM chats WHERE ts >= ? AND ts < ?${roomSql} AND uid IS NOT NULL AND uid <> '' AND (nick LIKE ? ESCAPE '\\' OR uid = ?)
-       UNION
-       SELECT uid FROM gifts WHERE ts >= ? AND ts < ?${roomSql} AND uid IS NOT NULL AND uid <> '' AND (nick LIKE ? ESCAPE '\\' OR uid = ?)
-     )
-     SELECT m.uid,
-            (SELECT COUNT(*) FROM chats c WHERE c.uid = m.uid AND c.ts >= ? AND c.ts < ?${roomSql}) AS chat_count,
-            (SELECT COUNT(*) FROM gifts g WHERE g.uid = m.uid AND g.ts >= ? AND g.ts < ?${roomSql}) AS gift_count,
-            (SELECT COALESCE(SUM(amount_fen), 0) FROM gifts g WHERE g.uid = m.uid AND g.ts >= ? AND g.ts < ?${roomSql}) AS fen
-     FROM matched m
-     ORDER BY fen DESC, chat_count DESC
-     LIMIT 30`,
-    from, to, ...extraRoom, pattern, q,
-    from, to, ...extraRoom, pattern, q,
-    from, to, ...extraRoom,
-    from, to, ...extraRoom,
-    from, to, ...extraRoom
-  );
-  const fallbackUids = rows.map((r) => String(r.uid ?? '')).filter(Boolean);
-  const fallbackOutMap = new Map();
-  if (fallbackUids.length) {
-    const fph = fallbackUids.map(() => '?').join(',');
-    const fPaid = queryPaidGifts(`uid IN (${fph}) AND ts >= ? AND ts < ?${roomSql}`, ...fallbackUids, from, to, ...extraRoom);
-    for (const a of attributeGifts(fPaid)) {
-      const u = String(a.row.uid ?? '');
-      if (u) fallbackOutMap.set(u, (fallbackOutMap.get(u) || 0) + a.outputFen);
-    }
-  }
-  const users = rows.map((r) => {
-    const uid = String(r.uid ?? '');
-    const prof = getLatestUserProfile(uid, from, to, roomId);
-    const outFen = fallbackOutMap.get(uid) || 0;
+  const chatMap = new Map(chatRows.map((r) => [String(r.uid), num(r.cnt)]));
+  const giftMap = new Map(giftRows.map((r) => {
+    const u = String(r.uid);
+    return [u, { cnt: num(r.cnt), fen: outFenByUid.get(u) || 0 }];
+  }));
+
+  const matchedInRange = uids
+    .map((uid) => {
+      const cc = chatMap.get(uid) || 0;
+      const g = giftMap.get(uid) || { cnt: 0, fen: 0 };
+      return { uid, chat_count: cc, gift_count: g.cnt, fen: g.fen };
+    })
+    .filter((x) => x.chat_count > 0 || x.gift_count > 0)
+    .sort((a, b) => (b.fen - a.fen) || (b.chat_count - a.chat_count) || (b.gift_count - a.gift_count))
+    .slice(0, 30);
+
+  if (!matchedInRange.length) {
     return {
-      uid,
-      nick: prof.nick,
-      avatar: prof.avatar,
-      amount: round2(outFen / 100),
-      gift_count: num(r.gift_count),
-      chat_count: num(r.chat_count),
-      rooms: [],
+      range: rangeOut,
+      room_id: roomId || null,
+      users: [],
+      has_history_matches: range.key !== 'all' && candidates.length > 0,
+      history_match_count: candidates.length,
     };
-  }).sort((a, b) => (b.amount - a.amount) || (b.chat_count - a.chat_count));
+  }
+
+  const topUids = matchedInRange.map((x) => x.uid);
+  const topPh = topUids.map(() => '?').join(',');
+  const userRoomsMap = new Map();
+  for (const r of await qAll(
+    `SELECT DISTINCT uid, room_id FROM (
+       SELECT uid, room_id FROM chats WHERE uid IN (${topPh}) AND ts >= ? AND ts < ?${roomSql}
+       UNION
+       SELECT uid, room_id FROM gifts WHERE uid IN (${topPh}) AND ts >= ? AND ts < ?${roomSql}
+     ) AS ur ORDER BY room_id`,
+    ...topUids, from, to, ...extraRoom,
+    ...topUids, from, to, ...extraRoom
+  )) {
+    const uid = String(r.uid);
+    if (!userRoomsMap.has(uid)) userRoomsMap.set(uid, []);
+    userRoomsMap.get(uid).push({
+      room_id: String(r.room_id),
+      nick: nickMap.get(String(r.room_id)) || '',
+    });
+  }
+
+  const users = matchedInRange.map((x) => {
+    const c = candMap.get(x.uid);
+    return {
+      uid: x.uid,
+      nick: (c && c.nick) || '匿名',
+      avatar: normalizeAvatar(c && c.avatar),
+      amount: round2(x.fen / 100),
+      gift_count: x.gift_count,
+      chat_count: x.chat_count,
+      last_seen: num(c && c.last_seen),
+      rooms: userRoomsMap.get(x.uid) || [],
+    };
+  });
+
   return { range: rangeOut, room_id: roomId || null, users, has_history_matches: false };
 }
 
-function buildUserDetail(uid, range, opts = {}) {
+async function buildUserDetail(uid, range, opts = {}) {
   const id = String(uid ?? '').trim();
   if (!id) return null;
   const { from, to } = range;
@@ -1102,21 +1033,54 @@ function buildUserDetail(uid, range, opts = {}) {
 
   const roomSql = roomId ? ' AND room_id = ?' : '';
   const baseParams = roomId ? [id, from, to, roomId] : [id, from, to];
-  const chatAgg = qGet(
-    `SELECT COUNT(*) AS c FROM chats WHERE uid = ? AND ts >= ? AND ts < ?${roomSql}`, ...baseParams);
-  const giftAgg = qGet(
-    `SELECT COUNT(*) AS c FROM gifts
-     WHERE uid = ? AND ts >= ? AND ts < ?${roomSql}`, ...baseParams);
+  const [chatAgg, giftAgg, prof, userKnownRow] = await Promise.all([
+    qGet(`SELECT COUNT(*) AS c FROM chats WHERE uid = ? AND ts >= ? AND ts < ?${roomSql}`, ...baseParams),
+    qGet(`SELECT COUNT(*) AS c FROM gifts WHERE uid = ? AND ts >= ? AND ts < ?${roomSql}`, ...baseParams),
+    getLatestUserProfile(id, from, to, roomId),
+    qGet('SELECT 1 AS ok FROM users WHERE uid = ?', id),
+  ]);
   const chatCount = num(chatAgg && chatAgg.c);
   const giftCount = num(giftAgg && giftAgg.c);
-
-  const prof = getLatestUserProfile(id, from, to, roomId);
-  // 即使当前范围/房间没记录，只要 users 表存在该用户，也返回空统计方便前端在弹窗内直接切换范围/房间
-  const userKnown = hasUsersTable() && !!qGet('SELECT 1 AS ok FROM users WHERE uid = ?', id);
+  const userKnown = !!userKnownRow;
   if (chatCount === 0 && giftCount === 0 && !userKnown) return null;
 
-  // 跨 10 房对该用户付费礼物执行盲盒归因，统一排除「门票 + 开奖」双算
-  const userPaidGifts = queryPaidGifts('uid = ? AND ts >= ? AND ts < ?', id, from, to);
+  const giftParams = [...baseParams];
+  let giftCursorSql = '';
+  if (giftBeforeId) {
+    giftCursorSql = ' AND id < ?';
+    giftParams.push(giftBeforeId);
+  }
+  giftParams.push(giftLimit + 1);
+
+  const chatParams = [...baseParams];
+  let chatExtraSql = '';
+  if (chatBeforeId) {
+    chatExtraSql += ' AND id < ?';
+    chatParams.push(chatBeforeId);
+  }
+  if (chatQ) {
+    chatExtraSql += ' AND content ILIKE ?';
+    chatParams.push(`%${escapeLike(chatQ)}%`);
+  }
+  chatParams.push(chatLimit + 1);
+
+  const [userPaidGifts, roomRowsAllRaw, rawGifts, rawChats, breakChatRows, breakGiftRows] = await Promise.all([
+    queryPaidGifts('uid = ? AND ts >= ? AND ts < ?', id, from, to),
+    getRooms(),
+    qAll(
+      `SELECT id, ts, room_id, item_name, count, amount_fen FROM gifts
+       WHERE uid = ? AND ts >= ? AND ts < ?${roomSql}${giftCursorSql}
+       ORDER BY id DESC LIMIT ?`, ...giftParams
+    ),
+    qAll(
+      `SELECT id, ts, room_id, content FROM chats
+       WHERE uid = ? AND ts >= ? AND ts < ?${roomSql}${chatExtraSql}
+       ORDER BY id DESC LIMIT ?`, ...chatParams
+    ),
+    qAll('SELECT room_id, COUNT(*) AS cnt FROM chats WHERE uid = ? AND ts >= ? AND ts < ? GROUP BY room_id', id, from, to),
+    qAll('SELECT room_id, COUNT(*) AS cnt FROM gifts WHERE uid = ? AND ts >= ? AND ts < ? GROUP BY room_id', id, from, to),
+  ]);
+
   const userAttributed = attributeGifts(userPaidGifts);
   const cat = loadLotteryCatalog();
   const kindById = new Map();
@@ -1137,21 +1101,10 @@ function buildUserDetail(uid, range, opts = {}) {
     }
   }
 
-  const nickMap = roomNickMap();
+  const roomRowsAll = roomRowsAllRaw.map(roomBase);
+  const nickMap = new Map(roomRowsAll.map((r) => [String(r.room_id), String(r.nick ?? '')]));
+  const roomInfoMap = new Map(roomRowsAll.map((r) => [String(r.room_id), r]));
 
-  // 礼物分页查询
-  const giftParams = [...baseParams];
-  let giftCursorSql = '';
-  if (giftBeforeId) {
-    giftCursorSql = ' AND id < ?';
-    giftParams.push(giftBeforeId);
-  }
-  giftParams.push(giftLimit + 1);
-  const rawGifts = qAll(
-    `SELECT id, ts, room_id, item_name, count, amount_fen FROM gifts
-     WHERE uid = ? AND ts >= ? AND ts < ?${roomSql}${giftCursorSql}
-     ORDER BY id DESC LIMIT ?`, ...giftParams
-  );
   const hasMoreGifts = rawGifts.length > giftLimit;
   const slicedGifts = hasMoreGifts ? rawGifts.slice(0, giftLimit) : rawGifts;
   const gifts = slicedGifts.map((r) => {
@@ -1171,23 +1124,6 @@ function buildUserDetail(uid, range, opts = {}) {
     };
   });
 
-  // 弹幕分页 + 可选关键词筛选
-  const chatParams = [...baseParams];
-  let chatExtraSql = '';
-  if (chatBeforeId) {
-    chatExtraSql += ' AND id < ?';
-    chatParams.push(chatBeforeId);
-  }
-  if (chatQ) {
-    chatExtraSql += " AND content LIKE ? ESCAPE '\\'";
-    chatParams.push(`%${escapeLike(chatQ)}%`);
-  }
-  chatParams.push(chatLimit + 1);
-  const rawChats = qAll(
-    `SELECT id, ts, room_id, content FROM chats
-     WHERE uid = ? AND ts >= ? AND ts < ?${roomSql}${chatExtraSql}
-     ORDER BY id DESC LIMIT ?`, ...chatParams
-  );
   const hasMoreChats = rawChats.length > chatLimit;
   const slicedChats = hasMoreChats ? rawChats.slice(0, chatLimit) : rawChats;
   const chats = slicedChats.map((r) => ({
@@ -1198,18 +1134,6 @@ function buildUserDetail(uid, range, opts = {}) {
     content: String(r.content ?? ''),
   }));
 
-  // 活跃过的房间列表 + 全牛牛宇宙跨房分布与成分画像（始终跨 10 房统计当前时间范围）
-  const roomRowsAll = getRooms().map(roomBase);
-  const roomInfoMap = new Map(roomRowsAll.map((r) => [String(r.room_id), r]));
-
-  const breakChatRows = qAll(
-    `SELECT room_id, COUNT(*) AS cnt FROM chats WHERE uid = ? AND ts >= ? AND ts < ? GROUP BY room_id`,
-    id, from, to
-  );
-  const breakGiftRows = qAll(
-    `SELECT room_id, COUNT(*) AS cnt FROM gifts WHERE uid = ? AND ts >= ? AND ts < ? GROUP BY room_id`,
-    id, from, to
-  );
   const breakMap = new Map();
   let uniChats = 0;
   let uniGifts = 0;
@@ -1314,8 +1238,8 @@ function buildUserDetail(uid, range, opts = {}) {
   };
 }
 
-// ---------- 弹幕正文检索（FTS5 trigram + 短词安全扫描兜底） ----------
-function searchChats(range, rawQ, opts = {}) {
+// ---------- 弹幕正文检索（PostgreSQL pg_trgm GIN 索引 + 短词安全扫描） ----------
+async function searchChats(range, rawQ, opts = {}) {
   const q = Array.from(String(rawQ == null ? '' : rawQ).trim()).slice(0, 40).join('');
   const roomId = opts.roomId || null;
   const limit = clampInt(opts.limit, 50, 1, 100);
@@ -1326,22 +1250,17 @@ function searchChats(range, rawQ, opts = {}) {
   }
 
   const { from, to } = range;
-  const useUsers = hasUsersTable();
-  const nickMap = roomNickMap();
+  const nickMap = await roomNickMap();
   const charLen = Array.from(q).length;
-  const useFts = hasFtsTable() && charLen >= 3;
-
-  const userJoin = useUsers ? 'LEFT JOIN users u ON u.uid = c.uid' : '';
-  const nickExpr = useUsers ? "COALESCE(NULLIF(u.nick, ''), NULLIF(c.nick, ''), '匿名')" : "COALESCE(NULLIF(c.nick, ''), '匿名')";
-  const avatarExpr = useUsers ? "COALESCE(NULLIF(u.avatar, ''), c.avatar, '')" : "COALESCE(c.avatar, '')";
+  const useTrgm = charLen >= 3;
+  const pattern = `%${escapeLike(q)}%`;
 
   let rawRows = [];
   let engine = 'scan';
 
-  if (useFts) {
-    engine = 'fts5';
-    const ftsPhrase = '"' + q.replace(/"/g, '""') + '"';
-    const params = [ftsPhrase, from, to];
+  if (useTrgm) {
+    engine = 'pg_trgm';
+    const params = [pattern, from, to];
     let whereExtra = '';
     if (roomId) {
       whereExtra += ' AND c.room_id = ?';
@@ -1352,20 +1271,20 @@ function searchChats(range, rawQ, opts = {}) {
       params.push(beforeId);
     }
     params.push(limit + 1);
-    rawRows = qAll(
-      `SELECT c.id, c.ts, c.room_id, c.uid, ${nickExpr} AS nick, ${avatarExpr} AS avatar, c.content
-       FROM chats_fts f
-       JOIN chats c ON c.id = f.rowid
-       ${userJoin}
-       WHERE f.content MATCH ? AND c.ts >= ? AND c.ts < ?${whereExtra}
+    rawRows = await qAll(
+      `SELECT c.id, c.ts, c.room_id, c.uid,
+              COALESCE(NULLIF(u.nick, ''), NULLIF(c.nick, ''), '匿名') AS nick,
+              COALESCE(NULLIF(u.avatar, ''), c.avatar, '') AS avatar,
+              c.content
+       FROM chats c
+       LEFT JOIN users u ON u.uid = c.uid
+       WHERE c.content ILIKE ? AND c.ts >= ? AND c.ts < ?${whereExtra}
        ORDER BY c.id DESC
        LIMIT ?`,
       ...params
     );
   } else {
-    // 1~2 字短词无法走 trigram 倒排：限制在最近 150,000 行窗口内扫描，防止拖慢单线程
     engine = 'scan';
-    const pattern = `%${escapeLike(q)}%`;
     const params = [];
     let roomCond = '';
     if (roomId) {
@@ -1379,7 +1298,7 @@ function searchChats(range, rawQ, opts = {}) {
       params.push(beforeId);
     }
     params.push(pattern, limit + 1);
-    rawRows = qAll(
+    rawRows = await qAll(
       `WITH window_chats AS (
          SELECT id, ts, room_id, uid, nick, avatar, content
          FROM chats
@@ -1387,10 +1306,13 @@ function searchChats(range, rawQ, opts = {}) {
          ORDER BY ts DESC, id DESC
          LIMIT 150000
        )
-       SELECT c.id, c.ts, c.room_id, c.uid, ${nickExpr} AS nick, ${avatarExpr} AS avatar, c.content
+       SELECT c.id, c.ts, c.room_id, c.uid,
+              COALESCE(NULLIF(u.nick, ''), NULLIF(c.nick, ''), '匿名') AS nick,
+              COALESCE(NULLIF(u.avatar, ''), c.avatar, '') AS avatar,
+              c.content
        FROM window_chats c
-       ${userJoin}
-       WHERE c.content LIKE ? ESCAPE '\\'
+       LEFT JOIN users u ON u.uid = c.uid
+       WHERE c.content ILIKE ?
        ORDER BY c.id DESC
        LIMIT ?`,
       ...params
@@ -1422,10 +1344,10 @@ function searchChats(range, rawQ, opts = {}) {
 }
 
 // ---------- 全宇宙 / 按阵营大哥总榜 ----------
-function buildGroupGifters(range, groupFilter, limitRaw) {
+async function buildGroupGifters(range, groupFilter, limitRaw) {
   const limit = clampInt(limitRaw, 30, 1, 100);
   const group = String(groupFilter || 'all').trim() || 'all';
-  const allRooms = getRooms().map(roomBase);
+  const allRooms = (await getRooms()).map(roomBase);
   const targetRooms = allRooms.filter((r) => matchGroupFilter(r.group, group));
   const rangeOut = { key: range.key, from: range.from, to: range.to, label: range.label };
   if (!targetRooms.length) {
@@ -1436,9 +1358,8 @@ function buildGroupGifters(range, groupFilter, limitRaw) {
   const nickMap = new Map(allRooms.map((r) => [String(r.room_id), String(r.nick || r.room_id)]));
   const ph = roomIds.map(() => '?').join(',');
   const { from, to } = range;
-  const useUsers = hasUsersTable();
 
-  const paidRows = queryPaidGifts(`room_id IN (${ph}) AND ts >= ? AND ts < ?`, ...roomIds, from, to);
+  const paidRows = await queryPaidGifts(`room_id IN (${ph}) AND ts >= ? AND ts < ?`, ...roomIds, from, to);
   const attributed = attributeGifts(paidRows);
   let totalOutputFen = 0;
   const byUid = new Map();
@@ -1475,10 +1396,9 @@ function buildGroupGifters(range, groupFilter, limitRaw) {
     .sort((a, b) => (b.outputFen - a.outputFen) || (b.paidCnt - a.paidCnt))
     .slice(0, limit);
 
-  // 若付费产出人数不足 limit，补齐当期送礼次数最多的免费水友
   if (ranked.length < limit) {
     const have = new Set(ranked.map((x) => x.uid));
-    const freeRows = qAll(
+    const freeRows = await qAll(
       `SELECT uid, MAX(NULLIF(nick, '')) AS nick, COALESCE(MAX(NULLIF(avatar, '')), '') AS avatar, COUNT(*) AS cnt
        FROM gifts
        WHERE room_id IN (${ph}) AND ts >= ? AND ts < ? AND uid IS NOT NULL AND uid <> ''
@@ -1505,18 +1425,18 @@ function buildGroupGifters(range, groupFilter, limitRaw) {
 
   const topUids = ranked.map((r) => r.uid);
   const cntMap = new Map();
-  if (topUids.length) {
-    const uph = topUids.map(() => '?').join(',');
-    for (const cr of qAll(
-      `SELECT uid, COUNT(*) AS cnt FROM gifts
-       WHERE uid IN (${uph}) AND room_id IN (${ph}) AND ts >= ? AND ts < ?
-       GROUP BY uid`,
-      ...topUids, ...roomIds, from, to
-    )) {
-      cntMap.set(String(cr.uid), num(cr.cnt));
-    }
-  }
-  const profMap = getUserProfileMap(topUids);
+  const [cntRows, profMap] = await Promise.all([
+    topUids.length
+      ? qAll(
+          `SELECT uid, COUNT(*) AS cnt FROM gifts
+           WHERE uid IN (${topUids.map(() => '?').join(',')}) AND room_id IN (${ph}) AND ts >= ? AND ts < ?
+           GROUP BY uid`,
+          ...topUids, ...roomIds, from, to
+        )
+      : Promise.resolve([]),
+    getUserProfileMap(topUids),
+  ]);
+  for (const cr of cntRows) cntMap.set(String(cr.uid), num(cr.cnt));
 
   const gifters = ranked.map((r) => {
     const p = profMap.get(r.uid);
@@ -1554,19 +1474,16 @@ function computeMedian(sortedNums) {
   return (sortedNums[mid - 1] + sortedNums[mid]) / 2;
 }
 
-function buildHighlights(range, opts = {}) {
+async function buildHighlights(range, opts = {}) {
   const roomId = opts.roomId || null;
   const limit = clampInt(opts.limit, 30, 1, 80);
   const sortMode = opts.sort === 'peak' ? 'peak' : 'time';
   const spanMs = Math.max(0, range.to - range.from);
   const isSingleDay = range.key === 'today' || range.key === 'yesterday' || spanMs <= DAY_MS * 1.5;
   const bucketMs = isSingleDay ? 60 * 1000 : 5 * 60 * 1000;
-  const mergeGapBuckets = 2; // 相邻 2 个桶内的连续尖峰合并（1m 桶为 2 分钟，5m 桶为 10 分钟）
+  const mergeGapBuckets = 2;
   const minThreshold = 30;
   const rangeOut = { key: range.key, from: range.from, to: range.to, label: range.label };
-
-  const allRooms = getRooms().map(roomBase);
-  const roomMap = new Map(allRooms.map((r) => [String(r.room_id), r]));
 
   const params = [range.from, bucketMs, range.from, range.to];
   let roomWhere = '';
@@ -1575,14 +1492,19 @@ function buildHighlights(range, opts = {}) {
     params.push(roomId);
   }
 
-  const bucketRows = qAll(
-    `SELECT room_id, CAST((ts - ?) / ? AS INTEGER) AS b, COUNT(*) AS c
-     FROM chats
-     WHERE ts >= ? AND ts < ?${roomWhere}
-     GROUP BY room_id, b
-     ORDER BY room_id ASC, b ASC`,
-    ...params
-  );
+  const [allRoomsRaw, bucketRows] = await Promise.all([
+    getRooms(),
+    qAll(
+      `SELECT room_id, FLOOR((ts - ?)::double precision / ?)::integer AS b, COUNT(*) AS c
+       FROM chats
+       WHERE ts >= ? AND ts < ?${roomWhere}
+       GROUP BY room_id, b
+       ORDER BY room_id ASC, b ASC`,
+      ...params
+    ),
+  ]);
+  const allRooms = allRoomsRaw.map(roomBase);
+  const roomMap = new Map(allRooms.map((r) => [String(r.room_id), r]));
 
   const byRoom = new Map();
   for (const row of bucketRows) {
@@ -1604,7 +1526,6 @@ function buildHighlights(range, opts = {}) {
     const spikes = list.filter((x) => x.c >= threshold);
     if (!spikes.length) continue;
 
-    // 合并相邻尖峰
     let cur = null;
     const flushCur = () => {
       if (!cur) return;
@@ -1659,20 +1580,21 @@ function buildHighlights(range, opts = {}) {
   }
 
   const sliced = events.slice(0, limit);
-  const kwStmt = db.prepare(
-    `SELECT content FROM chats WHERE room_id = ? AND ts >= ? AND ts <= ? ORDER BY id ASC LIMIT 450`
-  );
-  const items = sliced.map((ev) => {
+  const items = await Promise.all(sliced.map(async (ev) => {
     const winFrom = ev.ts - 60 * 1000;
     const winTo = ev.ts + 60 * 1000;
-    const msgs = kwStmt.all(ev.room_id, winFrom, winTo).map((r) => String(r.content ?? ''));
+    const rows = await qAll(
+      'SELECT content FROM chats WHERE room_id = ? AND ts >= ? AND ts <= ? ORDER BY id ASC LIMIT 450',
+      ev.room_id, winFrom, winTo
+    );
+    const msgs = rows.map((r) => String(r.content ?? ''));
     const keywords = extractTopKeywords(msgs, 3);
     const sample = msgs.find((m) => {
       const t = m.trim();
       return t.length >= 4 && t.length <= 42;
     }) || (msgs[0] || '');
     return { ...ev, keywords, sample };
-  });
+  }));
 
   return {
     range: rangeOut,
@@ -1684,35 +1606,27 @@ function buildHighlights(range, opts = {}) {
   };
 }
 
-function buildHighlightReplay(roomId, tsMs, windowSecRaw) {
-  const row = qGet('SELECT * FROM rooms WHERE room_id = ?', roomId);
+async function buildHighlightReplay(roomId, tsMs, windowSecRaw) {
+  const row = await qGet('SELECT * FROM rooms WHERE room_id = ?', roomId);
   if (!row) return null;
   const windowSec = clampInt(windowSecRaw, 60, 15, 300);
   const from = Math.max(0, tsMs - windowSec * 1000);
   const to = tsMs + windowSec * 1000;
-  const useUsers = hasUsersTable();
-  const totalRow = qGet(
-    'SELECT COUNT(*) AS c FROM chats WHERE room_id = ? AND ts >= ? AND ts <= ?',
-    roomId, from, to
-  );
-  const rawChats = qAll(
-    useUsers
-      ? `SELECT c.id, c.ts, c.uid,
-                COALESCE(NULLIF(u.nick, ''), NULLIF(c.nick, ''), '匿名') AS nick,
-                COALESCE(NULLIF(u.avatar, ''), c.avatar, '') AS avatar,
-                c.content
-         FROM chats c
-         LEFT JOIN users u ON u.uid = c.uid
-         WHERE c.room_id = ? AND c.ts >= ? AND c.ts <= ?
-         ORDER BY c.ts ASC, c.id ASC
-         LIMIT 201`
-      : `SELECT id, ts, uid, nick, avatar, content
-         FROM chats
-         WHERE room_id = ? AND ts >= ? AND ts <= ?
-         ORDER BY ts ASC, id ASC
-         LIMIT 201`,
-    roomId, from, to
-  );
+  const [totalRow, rawChats] = await Promise.all([
+    qGet('SELECT COUNT(*) AS c FROM chats WHERE room_id = ? AND ts >= ? AND ts <= ?', roomId, from, to),
+    qAll(
+      `SELECT c.id, c.ts, c.uid,
+              COALESCE(NULLIF(u.nick, ''), NULLIF(c.nick, ''), '匿名') AS nick,
+              COALESCE(NULLIF(u.avatar, ''), c.avatar, '') AS avatar,
+              c.content
+       FROM chats c
+       LEFT JOIN users u ON u.uid = c.uid
+       WHERE c.room_id = ? AND c.ts >= ? AND c.ts <= ?
+       ORDER BY c.ts ASC, c.id ASC
+       LIMIT 201`,
+      roomId, from, to
+    ),
+  ]);
   const truncated = rawChats.length > 200;
   const sliced = truncated ? rawChats.slice(0, 200) : rawChats;
   const chats = sliced.map((r) => ({
@@ -1749,9 +1663,9 @@ function shDayStartMs(ymd) {
   return Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])) - SH_OFFSET_MS;
 }
 
-function buildAttendance(roomFilter, daysRaw) {
+async function buildAttendance(roomFilter, daysRaw) {
   const days = clampInt(daysRaw, 60, 7, 180);
-  const allRooms = getRooms().map(roomBase);
+  const allRooms = (await getRooms()).map(roomBase);
   const targetRooms = roomFilter
     ? allRooms.filter((r) => String(r.room_id) === String(roomFilter))
     : allRooms;
@@ -1773,20 +1687,21 @@ function buildAttendance(roomFilter, daysRaw) {
     roomWhere = ' AND room_id = ?';
     params.push(String(roomFilter));
   }
-  const sessions = qAll(
-    `SELECT room_id, start_ts, end_ts
-     FROM live_sessions
-     WHERE start_ts < ? AND (end_ts IS NULL OR end_ts > ?)${roomWhere}`,
-    ...params
-  );
-
-  // Also grab each room's absolute latest session end_ts for accurate absent_days even if > window
-  const latestRows = qAll(
-    roomFilter
-      ? `SELECT room_id, MAX(COALESCE(end_ts, ?)) AS last_ts FROM live_sessions WHERE room_id = ? GROUP BY room_id`
-      : `SELECT room_id, MAX(COALESCE(end_ts, ?)) AS last_ts FROM live_sessions GROUP BY room_id`,
-    ...(roomFilter ? [now, String(roomFilter)] : [now])
-  );
+  const [sessions, latestRows, startedAt] = await Promise.all([
+    qAll(
+      `SELECT room_id, start_ts, end_ts
+       FROM live_sessions
+       WHERE start_ts < ? AND (end_ts IS NULL OR end_ts > ?)${roomWhere}`,
+      ...params
+    ),
+    qAll(
+      roomFilter
+        ? 'SELECT room_id, MAX(COALESCE(end_ts, ?)) AS last_ts FROM live_sessions WHERE room_id = ? GROUP BY room_id'
+        : 'SELECT room_id, MAX(COALESCE(end_ts, ?)) AS last_ts FROM live_sessions GROUP BY room_id',
+      ...(roomFilter ? [now, String(roomFilter)] : [now])
+    ),
+    getCollectionStartedAt(),
+  ]);
   const latestMap = new Map(latestRows.map((r) => [String(r.room_id), num(r.last_ts)]));
 
   const dayMsByRoom = new Map();
@@ -1907,7 +1822,7 @@ function buildAttendance(roomFilter, daysRaw) {
     days,
     from: windowStart,
     to: windowEnd,
-    collection_started_at: getCollectionStartedAt(),
+    collection_started_at: startedAt,
     day_labels: dayLabels,
     rooms: roomsOut,
   };
@@ -1916,8 +1831,8 @@ function buildAttendance(roomFilter, daysRaw) {
 }
 
 // ---------- 双主播同周期 PK 对比 ----------
-function computeSharedUsers(roomA, roomB, from, to) {
-  const row = qGet(
+async function computeSharedUsers(roomA, roomB, from, to) {
+  const row = await qGet(
     `WITH u_a AS (
        SELECT uid FROM chats WHERE room_id = ? AND ts >= ? AND ts < ? AND uid IS NOT NULL AND uid <> ''
        UNION
@@ -1935,15 +1850,24 @@ function computeSharedUsers(roomA, roomB, from, to) {
   return num(row && row.c);
 }
 
-function buildPk(roomIdA, roomIdB, range) {
-  const rowA = qGet('SELECT * FROM rooms WHERE room_id = ?', roomIdA);
-  const rowB = qGet('SELECT * FROM rooms WHERE room_id = ?', roomIdB);
+async function buildPk(roomIdA, roomIdB, range) {
+  const [rowA, rowB] = await Promise.all([
+    qGet('SELECT * FROM rooms WHERE room_id = ?', roomIdA),
+    qGet('SELECT * FROM rooms WHERE room_id = ?', roomIdB),
+  ]);
   if (!rowA || !rowB) return null;
 
   const baseA = roomBase(rowA);
   const baseB = roomBase(rowB);
-  const statsA = { ...computeRoomStats(roomIdA, range.from, range.to), online_now: baseA.online_now };
-  const statsB = { ...computeRoomStats(roomIdB, range.from, range.to), online_now: baseB.online_now };
+  const [rawStatsA, rawStatsB, sharedUsers, trendA, trendB] = await Promise.all([
+    computeRoomStats(roomIdA, range.from, range.to),
+    computeRoomStats(roomIdB, range.from, range.to),
+    computeSharedUsers(roomIdA, roomIdB, range.from, range.to),
+    buildTrend(roomIdA, range),
+    buildTrend(roomIdB, range),
+  ]);
+  const statsA = { ...rawStatsA, online_now: baseA.online_now };
+  const statsB = { ...rawStatsB, online_now: baseB.online_now };
 
   const enrich = (st) => {
     const hrs = st.live_seconds / 3600;
@@ -1956,11 +1880,8 @@ function buildPk(roomIdA, roomIdB, range) {
   const sA = enrich(statsA);
   const sB = enrich(statsB);
 
-  const sharedUsers = computeSharedUsers(roomIdA, roomIdB, range.from, range.to);
   const unionUsers = Math.max(0, sA.active_users + sB.active_users - sharedUsers);
 
-  const trendA = buildTrend(roomIdA, range);
-  const trendB = buildTrend(roomIdB, range);
   const trend = trendA.map((pt, idx) => {
     const pb = trendB[idx] || { revenue: 0, chats: 0 };
     return {
@@ -2032,7 +1953,7 @@ function bossStaffSummaryFromRooms(rooms) {
   return { behind, boss, staff, headline };
 }
 
-function buildDigest(rawDate) {
+async function buildDigest(rawDate) {
   const now = Date.now();
   const todayStr = shYmd(now);
   let dateStr = String(rawDate || '').trim() || todayStr;
@@ -2043,20 +1964,19 @@ function buildDigest(rawDate) {
   const dayStart = shDayStartMs(dateStr);
   const dayEnd = dayStart + DAY_MS;
   const isToday = dateStr === todayStr;
-  const startedAt = getCollectionStartedAt();
+  const [startedAt, earliest, allRoomsRaw, maps] = await Promise.all([
+    getCollectionStartedAt(),
+    qGet('SELECT MIN(day) AS d FROM daily_room_stats'),
+    getRooms(),
+    collectOverviewMaps(dayStart, Math.min(dayEnd, now)),
+  ]);
   const minStartDate = startedAt ? shYmd(startedAt) : todayStr;
   let minDate = minStartDate;
-  if (hasDailyStatsTable()) {
-    const earliest = qGet('SELECT MIN(day) AS d FROM daily_room_stats');
-    if (earliest && earliest.d && String(earliest.d) < minDate) minDate = String(earliest.d);
-  }
+  if (earliest && earliest.d && String(earliest.d) < minDate) minDate = String(earliest.d);
 
-  const allRooms = getRooms().map(roomBase);
+  const allRooms = allRoomsRaw.map(roomBase);
   const roomMap = new Map(allRooms.map((r) => [String(r.room_id), r]));
-  const useUsers = hasUsersTable();
 
-  // 先查明细层是否有数据
-  const maps = collectOverviewMaps(dayStart, Math.min(dayEnd, now));
   let rawAny = false;
   for (const r of allRooms) {
     const rid = r.room_id;
@@ -2066,10 +1986,9 @@ function buildDigest(rawDate) {
     }
   }
 
-  // 若明细无数据，检查永久留存的 daily_room_stats 汇总表
   let rollupRows = [];
-  if (!rawAny && hasDailyStatsTable()) {
-    rollupRows = qAll('SELECT * FROM daily_room_stats WHERE day = ?', dateStr);
+  if (!rawAny) {
+    rollupRows = await qAll('SELECT * FROM daily_room_stats WHERE day = ?', dateStr);
   }
 
   if (!rawAny && !rollupRows.length) {
@@ -2131,39 +2050,44 @@ function buildDigest(rawDate) {
     totals.revenue = round2(totalFen / 100);
     totals.gift_revenue = round2(totalGiftFen / 100);
     totals.revenue_source = maps.revMaps.source;
-    // 全站去重活跃/送礼人数
-    const uniActive = qGet(
-      `SELECT COUNT(DISTINCT uid) AS u FROM (
-         SELECT uid FROM chats WHERE ts >= ? AND ts < ? AND uid IS NOT NULL AND uid <> ''
-         UNION
-         SELECT uid FROM gifts WHERE ts >= ? AND ts < ? AND uid IS NOT NULL AND uid <> ''
-       )`,
-      dayStart, dayEnd, dayStart, dayEnd
-    );
-    const uniGiftU = qGet(
-      `SELECT COUNT(DISTINCT uid) AS u FROM gifts WHERE ts >= ? AND ts < ? AND uid IS NOT NULL AND uid <> ''`,
-      dayStart, dayEnd
-    );
+
+    const [uniActive, uniGiftU, tcRow, dayPaidGifts, sampleMsgRows, hlRes] = await Promise.all([
+      qGet(
+        `SELECT COUNT(DISTINCT uid) AS u FROM (
+           SELECT uid FROM chats WHERE ts >= ? AND ts < ? AND uid IS NOT NULL AND uid <> ''
+           UNION
+           SELECT uid FROM gifts WHERE ts >= ? AND ts < ? AND uid IS NOT NULL AND uid <> ''
+         ) AS u_all`,
+        dayStart, dayEnd, dayStart, dayEnd
+      ),
+      qGet(
+        `SELECT COUNT(DISTINCT uid) AS u FROM gifts WHERE ts >= ? AND ts < ? AND uid IS NOT NULL AND uid <> ''`,
+        dayStart, dayEnd
+      ),
+      qGet(
+        `SELECT c.uid, COALESCE(NULLIF(u.nick, ''), MAX(NULLIF(c.nick, '')), '匿名') AS nick,
+                COALESCE(NULLIF(u.avatar, ''), MAX(NULLIF(c.avatar, '')), '') AS avatar,
+                COUNT(*) AS cnt
+         FROM chats c LEFT JOIN users u ON u.uid = c.uid
+         WHERE c.ts >= ? AND c.ts < ? AND c.uid IS NOT NULL AND c.uid <> ''
+         GROUP BY c.uid, u.nick, u.avatar ORDER BY cnt DESC LIMIT 1`,
+        dayStart, dayEnd
+      ),
+      queryPaidGifts('ts >= ? AND ts < ?', dayStart, dayEnd),
+      qAll('SELECT content FROM chats WHERE ts >= ? AND ts < ? ORDER BY ts DESC LIMIT 4500', dayStart, dayEnd),
+      buildHighlights(
+        { key: 'custom', from: dayStart, to: Math.min(dayEnd, now), label: dateStr, closed: !isToday },
+        { limit: 3, sort: 'peak' }
+      ),
+    ]);
     totals.active_users = num(uniActive && uniActive.u);
     totals.gift_users = num(uniGiftU && uniGiftU.u);
+    highlights = hlRes.items || [];
+    hotKeywords = extractTopKeywords(sampleMsgRows.map((r) => String(r.content ?? '')), 5);
 
-    // 话痨王
-    const tcRow = qGet(
-      useUsers
-        ? `SELECT c.uid, COALESCE(NULLIF(u.nick, ''), MAX(NULLIF(c.nick, '')), '匿名') AS nick,
-                  COALESCE(NULLIF(u.avatar, ''), MAX(NULLIF(c.avatar, '')), '') AS avatar,
-                  COUNT(*) AS cnt
-           FROM chats c LEFT JOIN users u ON u.uid = c.uid
-           WHERE c.ts >= ? AND c.ts < ? AND c.uid IS NOT NULL AND c.uid <> ''
-           GROUP BY c.uid ORDER BY cnt DESC LIMIT 1`
-        : `SELECT uid, MAX(nick) AS nick, COALESCE(MAX(NULLIF(avatar, '')), '') AS avatar, COUNT(*) AS cnt
-           FROM chats WHERE ts >= ? AND ts < ? AND uid IS NOT NULL AND uid <> ''
-           GROUP BY uid ORDER BY cnt DESC LIMIT 1`,
-      dayStart, dayEnd
-    );
     if (tcRow && num(tcRow.cnt) > 0) {
-      const topRm = qGet(
-        `SELECT room_id, COUNT(*) AS c FROM chats WHERE uid = ? AND ts >= ? AND ts < ? GROUP BY room_id ORDER BY c DESC LIMIT 1`,
+      const topRm = await qGet(
+        'SELECT room_id, COUNT(*) AS c FROM chats WHERE uid = ? AND ts >= ? AND ts < ? GROUP BY room_id ORDER BY c DESC LIMIT 1',
         String(tcRow.uid), dayStart, dayEnd
       );
       const rmInfo = topRm ? roomMap.get(String(topRm.room_id)) : null;
@@ -2177,8 +2101,6 @@ function buildDigest(rawDate) {
       };
     }
 
-    // 最大单笔豪礼 & 当日全宇宙榜一大哥（均按盲盒归因后真实产出统计，排除门票双算）
-    const dayPaidGifts = queryPaidGifts('ts >= ? AND ts < ?', dayStart, dayEnd);
     const dayAttributed = attributeGifts(dayPaidGifts);
     let bestSingle = null;
     const digestByUid = new Map();
@@ -2211,7 +2133,7 @@ function buildDigest(rawDate) {
     const digestProfUids = [];
     if (bestSingle && bestSingle.row.uid) digestProfUids.push(String(bestSingle.row.uid));
     if (bestGifter && bestGifter.uid) digestProfUids.push(bestGifter.uid);
-    const digestProfMap = getUserProfileMap(digestProfUids);
+    const digestProfMap = await getUserProfileMap(digestProfUids);
 
     if (bestSingle) {
       const r = bestSingle.row;
@@ -2233,8 +2155,8 @@ function buildDigest(rawDate) {
 
     if (bestGifter && bestGifter.outputFen > 0) {
       const p = digestProfMap.get(bestGifter.uid);
-      const cntRow = qGet(
-        `SELECT COUNT(*) AS cnt FROM gifts WHERE uid = ? AND ts >= ? AND ts < ?`,
+      const cntRow = await qGet(
+        'SELECT COUNT(*) AS cnt FROM gifts WHERE uid = ? AND ts >= ? AND ts < ?',
         bestGifter.uid, dayStart, dayEnd
       );
       topGifter = {
@@ -2245,22 +2167,7 @@ function buildDigest(rawDate) {
         count: num(cntRow && cntRow.cnt),
       };
     }
-
-    // 全宇宙 Top 5 弹幕热词（安全抽样最多 4500 条）
-    const sampleMsgs = qAll(
-      `SELECT content FROM chats WHERE ts >= ? AND ts < ? ORDER BY id DESC LIMIT 4500`,
-      dayStart, dayEnd
-    ).map((r) => String(r.content ?? ''));
-    hotKeywords = extractTopKeywords(sampleMsgs, 5);
-
-    // 当日 Top 3 高光名场面
-    const hlRes = buildHighlights(
-      { key: 'custom', from: dayStart, to: Math.min(dayEnd, now), label: dateStr, closed: !isToday },
-      { limit: 3, sort: 'peak' }
-    );
-    highlights = hlRes.items || [];
   } else {
-    // 长期归档回退（超过 60 天明细被清理后，依然可从 daily_room_stats 完整生成历史晚报）
     const rMap = new Map(rollupRows.map((r) => [String(r.room_id), r]));
     let totalFen = 0;
     let bestGifterUid = '';
@@ -2301,7 +2208,7 @@ function buildDigest(rawDate) {
     });
     totals.revenue = round2(totalFen / 100);
     if (bestGifterUid) {
-      const prof = getLatestUserProfile(bestGifterUid, 0, now, null);
+      const prof = await getLatestUserProfile(bestGifterUid, 0, now, null);
       topGifter = {
         uid: bestGifterUid,
         nick: prof.nick,
@@ -2343,9 +2250,7 @@ function buildDigest(rawDate) {
 }
 
 // ---------- 大哥消费总榜、个人消费档案与新活动嗅探 ----------
-function queryPaidGiftsForSpending({ from, to, roomIds = null, uid = null }) {
-  const useUsers = hasUsersTable();
-  const payIdExpr = hasGiftsPayIdCol() ? ', g.pay_id' : '';
+async function queryPaidGiftsForSpending({ from, to, roomIds = null, uid = null }) {
   const where = ['g.ts >= ?', 'g.ts < ?', 'g.amount_fen > 0'];
   const params = [from, to];
   if (uid) {
@@ -2359,31 +2264,58 @@ function queryPaidGiftsForSpending({ from, to, roomIds = null, uid = null }) {
     where.push(`g.room_id IN (${ph})`);
     params.push(...roomIds);
   }
-  const sql = useUsers
-    ? `SELECT g.id, g.ts, g.room_id, g.uid,
+  const sql = `SELECT g.id, g.ts, g.room_id, g.uid,
               COALESCE(NULLIF(u.nick, ''), NULLIF(g.nick, ''), '匿名') AS nick,
               COALESCE(NULLIF(u.avatar, ''), g.avatar, '') AS avatar,
-              g.item_id, g.item_name, g.count, g.amount_fen${payIdExpr}
+              g.item_id, g.item_name, g.count, g.amount_fen, g.pay_id
        FROM gifts g
        LEFT JOIN users u ON u.uid = g.uid
        WHERE ${where.join(' AND ')}
-       ORDER BY g.ts ASC, g.id ASC`
-    : `SELECT g.id, g.ts, g.room_id, g.uid,
-              COALESCE(NULLIF(g.nick, ''), '匿名') AS nick,
-              COALESCE(g.avatar, '') AS avatar,
-              g.item_id, g.item_name, g.count, g.amount_fen${payIdExpr}
-       FROM gifts g
-       WHERE ${where.join(' AND ')}
        ORDER BY g.ts ASC, g.id ASC`;
-  return qAll(sql, ...params).map((r) => ({
+  const rows = await qAll(sql, ...params);
+  return rows.map((r) => ({
     ...r,
     avatar: normalizeAvatar(r.avatar),
   }));
 }
 
-function buildConsumers(range, opts = {}) {
+const consumersBaseCache = new Map();
+const consumersInFlight = new Map();
+async function getConsumersBaseCached(range, group, roomIds, nickMap) {
+  const key = `${group}:${range.key}:${range.from}:${range.closed ? range.to : ''}`;
+  const ttl = range.closed ? 300000 : 30000;
+  const now = Date.now();
+  const hit = consumersBaseCache.get(key);
+  if (hit && hit.exp > now) return hit.val;
+  const inflight = consumersInFlight.get(key);
+  if (inflight) return inflight;
+  const p = queryPaidGiftsForSpending({ from: range.from, to: range.to, roomIds })
+    .then((rows) => {
+      const val = buildConsumersBase(rows, { roomNickMap: nickMap });
+      consumersBaseCache.set(key, { exp: Date.now() + ttl, val });
+      if (consumersBaseCache.size > 32) {
+        const tNow = Date.now();
+        for (const [k, v] of consumersBaseCache) {
+          if (v.exp <= tNow || consumersBaseCache.size > 24) consumersBaseCache.delete(k);
+        }
+      }
+      return val;
+    })
+    .finally(() => {
+      consumersInFlight.delete(key);
+    });
+  consumersInFlight.set(key, p);
+  return p;
+}
+
+async function buildConsumers(range, opts = {}) {
   const group = String(opts.group || 'all').trim() || 'all';
-  const allRooms = getRooms().map(roomBase);
+  const [allRoomsRaw, startedAt, retentionDays] = await Promise.all([
+    getRooms(),
+    getCollectionStartedAt(),
+    getRetentionDays(),
+  ]);
+  const allRooms = allRoomsRaw.map(roomBase);
   const targetRooms = allRooms.filter((r) => matchGroupFilter(r.group, group));
   const rangeOut = { key: range.key, from: range.from, to: range.to, label: range.label };
   if (!targetRooms.length) {
@@ -2399,9 +2331,8 @@ function buildConsumers(range, opts = {}) {
   const roomIds = group === 'all' ? null : targetRooms.map((r) => String(r.room_id));
   const nickMap = new Map(allRooms.map((r) => [String(r.room_id), String(r.nick || r.room_id)]));
   const qStr = String(opts.q || '').trim();
-  const rows = queryPaidGiftsForSpending({ from: range.from, to: range.to, roomIds });
-  let agg = aggregateConsumers(rows, {
-    roomNickMap: nickMap,
+  const base = await getConsumersBaseCached(range, group, roomIds, nickMap);
+  let agg = sliceConsumersBase(base, {
     q: qStr,
     sort: opts.sort,
     page: opts.page,
@@ -2411,9 +2342,8 @@ function buildConsumers(range, opts = {}) {
   if (qStr && agg.pagination.total === 0 && (range.key === 'today' || range.key === 'yesterday')) {
     for (const fbKey of ['7d', '30d']) {
       const fb = getRange(fbKey, null, null, false);
-      const fbRows = queryPaidGiftsForSpending({ from: fb.from, to: fb.to, roomIds });
-      const fbAgg = aggregateConsumers(fbRows, {
-        roomNickMap: nickMap,
+      const fbBase = await getConsumersBaseCached(fb, group, roomIds, nickMap);
+      const fbAgg = sliceConsumersBase(fbBase, {
         q: qStr,
         sort: opts.sort,
         page: opts.page,
@@ -2439,32 +2369,38 @@ function buildConsumers(range, opts = {}) {
     group,
     sort: opts.sort || 'spend',
     q: qStr,
-    collection_started_at: getCollectionStartedAt(),
-    retention_days: getRetentionDays(),
+    collection_started_at: startedAt,
+    retention_days: retentionDays,
     generated_at: Date.now(),
     ...agg,
   };
 }
 
-function buildConsumerDetail(uid, range, opts = {}) {
+async function buildConsumerDetail(uid, range, opts = {}) {
   const id = String(uid || '').trim();
   if (!id) return null;
   const group = String(opts.group || 'all').trim() || 'all';
-  const allRooms = getRooms().map(roomBase);
+  const allRooms = (await getRooms()).map(roomBase);
   const roomInfoMap = new Map(allRooms.map((r) => [String(r.room_id), r]));
   const targetRooms = allRooms.filter((r) => matchGroupFilter(r.group, group));
   const roomIds = group === 'all' ? null : targetRooms.map((r) => String(r.room_id));
 
-  const rows = queryPaidGiftsForSpending({ from: range.from, to: range.to, roomIds, uid: id });
-  const userKnown = hasUsersTable() && !!qGet('SELECT 1 AS ok FROM users WHERE uid = ?', id);
-  const anyEver = rows.length > 0 || userKnown || !!qGet('SELECT 1 AS ok FROM chats WHERE uid = ? LIMIT 1', id);
+  const [rows, userKnownRow, anyChatRow] = await Promise.all([
+    queryPaidGiftsForSpending({ from: range.from, to: range.to, roomIds, uid: id }),
+    qGet('SELECT 1 AS ok FROM users WHERE uid = ?', id),
+    qGet('SELECT 1 AS ok FROM chats WHERE uid = ? LIMIT 1', id),
+  ]);
+  const anyEver = rows.length > 0 || !!userKnownRow || !!anyChatRow;
   if (!anyEver) return null;
 
-  const prof = getLatestUserProfile(id, range.from, range.to, null);
+  const [prof, userFull, startedAt, retentionDays] = await Promise.all([
+    getLatestUserProfile(id, range.from, range.to, null),
+    buildUserDetail(id, range, { chatLimit: 1, giftLimit: 1 }),
+    getCollectionStartedAt(),
+    getRetentionDays(),
+  ]);
   const detail = aggregateConsumerDetail(rows, { roomInfoMap, sort: opts.sort });
 
-  // 附带牛牛宇宙跨房成分与趣味标签（复用用户弹窗相同口径）
-  const userFull = buildUserDetail(id, range, { chatLimit: 1, giftLimit: 1 });
   return {
     uid: id,
     nick: (userFull && userFull.nick) || prof.nick,
@@ -2472,8 +2408,8 @@ function buildConsumerDetail(uid, range, opts = {}) {
     group,
     sort: opts.sort || 'spend',
     range: { key: range.key, from: range.from, to: range.to, label: range.label },
-    collection_started_at: getCollectionStartedAt(),
-    retention_days: getRetentionDays(),
+    collection_started_at: startedAt,
+    retention_days: retentionDays,
     generated_at: Date.now(),
     universe_stats: userFull ? userFull.universe_stats : null,
     room_breakdown: userFull ? userFull.room_breakdown : [],
@@ -2482,8 +2418,8 @@ function buildConsumerDetail(uid, range, opts = {}) {
   };
 }
 
-function buildLotteryDiscover(range) {
-  const rows = queryPaidGiftsForSpending({ from: range.from, to: range.to });
+async function buildLotteryDiscover(range) {
+  const rows = await queryPaidGiftsForSpending({ from: range.from, to: range.to });
   return {
     range: { key: range.key, from: range.from, to: range.to, label: range.label },
     catalog_activities: loadLotteryCatalog().activities,
@@ -2492,30 +2428,35 @@ function buildLotteryDiscover(range) {
 }
 
 // ---------- 健康检查 ----------
-function buildHealth() {
+async function buildHealth() {
   const now = Date.now();
-  const rooms = num(qGet('SELECT COUNT(*) AS c FROM rooms').c);
-  const heartbeat = num(getMeta('collector_heartbeat'));
+  const [roomsRow, heartbeatStr, usersRow, sizeRow, startedAt, retentionDays] = await Promise.all([
+    qGet('SELECT COUNT(*) AS c FROM rooms'),
+    getMeta('collector_heartbeat'),
+    qGet('SELECT COUNT(*) AS c FROM users'),
+    qGet('SELECT pg_database_size(current_database()) AS b'),
+    getCollectionStartedAt(),
+    getRetentionDays(),
+  ]);
+  const rooms = num(roomsRow && roomsRow.c);
+  const heartbeat = num(heartbeatStr);
   const collectorLagMs = heartbeat > 0 ? Math.max(0, now - heartbeat) : null;
   const collectorOk = collectorLagMs !== null && collectorLagMs < 120 * 1000;
-  let dbBytes = 0;
-  let walBytes = 0;
-  try { dbBytes = fs.statSync(DB_PATH).size; } catch {}
-  try { walBytes = fs.statSync(DB_PATH + '-wal').size; } catch {}
-  const usersCount = hasUsersTable() ? num(qGet('SELECT COUNT(*) AS c FROM users').c) : null;
   return {
     ok: true,
+    db_engine: 'postgresql',
     status: collectorOk ? 'healthy' : 'degraded',
     collector_ok: collectorOk,
     collector_heartbeat: heartbeat || null,
     collector_lag_ms: collectorLagMs,
-    started_at: getCollectionStartedAt(),
-    retention_days: getRetentionDays(),
+    started_at: startedAt,
+    retention_days: retentionDays,
     rooms,
-    users: usersCount,
-    fts5: hasFtsTable(),
-    db_bytes: dbBytes,
-    wal_bytes: walBytes,
+    users: num(usersRow && usersRow.c),
+    fts5: true,
+    pg_trgm: true,
+    db_bytes: num(sizeRow && sizeRow.b),
+    wal_bytes: 0,
     now,
   };
 }
@@ -2621,7 +2562,7 @@ function fetchAvatarByUrl(rawUrl) {
 }
 
 async function fetchRoomAvatar(roomId) {
-  const row = qGet('SELECT avatar FROM rooms WHERE room_id = ?', roomId);
+  const row = await qGet('SELECT avatar FROM rooms WHERE room_id = ?', roomId);
   const url = normalizeAvatar(row && row.avatar);
   if (!url) return null;
   const hit = avatarCache.get(url);
@@ -2631,7 +2572,7 @@ async function fetchRoomAvatar(roomId) {
 
 async function warmRoomAvatars() {
   try {
-    const rooms = getRooms();
+    const rooms = await getRooms();
     let ok = 0;
     await Promise.all([
       ...rooms.map(async (r) => {
@@ -2771,32 +2712,37 @@ function sendHtmlPage(req, res, filename, vars) {
   res.end(req.method === 'HEAD' ? undefined : entry.buf);
 }
 
-const cosmos = createCosmosService({
+const cosmos = await createCosmosService({
+  db,
   dataDir: DATA_DIR,
   log,
-  getLiveOverviewToday: () => {
+  getLiveOverviewToday: async () => {
     const range = getRange('today', '', '', false);
     const cacheKey = `cosmos_ov:${range.from}`;
-    const raw = cachedJson(cacheKey, 15000, () => buildOverview(range, { compare: false }));
+    const raw = await cachedJson(cacheKey, 15000, () => buildOverview(range, { compare: false }));
     return JSON.parse(raw);
   },
-  getLivePulse: () => {
+  getLivePulse: async () => {
     const range = getRange('today', '', '', false);
     const cacheKey = `cosmos_pulse:${range.from}`;
-    const raw = cachedJson(cacheKey, 10000, () => {
+    const raw = await cachedJson(cacheKey, 10000, async () => {
       try {
-        const useUsers = hasUsersTable();
-        const chatRows = qAll(
-          useUsers
-            ? `SELECT c.room_id, c.ts, COALESCE(NULLIF(u.nick, ''), NULLIF(c.nick, ''), '水友') AS nick, c.content
-               FROM chats c LEFT JOIN users u ON u.uid = c.uid
-               WHERE c.ts >= ? AND length(c.content) BETWEEN 2 AND 36
-               ORDER BY c.ts DESC LIMIT 160`
-            : `SELECT room_id, ts, COALESCE(NULLIF(nick, ''), '水友') AS nick, content
-               FROM chats WHERE ts >= ? AND length(content) BETWEEN 2 AND 36
-               ORDER BY ts DESC LIMIT 160`,
-          range.from
-        );
+        const [chatRows, giftRows] = await Promise.all([
+          qAll(
+            `SELECT c.room_id, c.ts, COALESCE(NULLIF(u.nick, ''), NULLIF(c.nick, ''), '水友') AS nick, c.content
+             FROM chats c LEFT JOIN users u ON u.uid = c.uid
+             WHERE c.ts >= ? AND char_length(c.content) BETWEEN 2 AND 36
+             ORDER BY c.ts DESC LIMIT 160`,
+            range.from
+          ),
+          qAll(
+            `SELECT g.room_id, g.ts, COALESCE(NULLIF(u.nick, ''), NULLIF(g.nick, ''), '神秘大哥') AS nick, g.item_name, g.count, g.amount_fen
+             FROM gifts g LEFT JOIN users u ON u.uid = g.uid
+             WHERE g.ts >= ? AND g.amount_fen >= 600
+             ORDER BY g.ts DESC LIMIT 12`,
+            range.from
+          ),
+        ]);
         const seenChat = new Set();
         const byRoom = new Map();
         for (const r of chatRows) {
@@ -2812,7 +2758,6 @@ const cosmos = createCosmosService({
             arr.push({ room_id: rid, ts: num(r.ts), nick: String(r.nick || '水友'), content: txt });
           }
         }
-        // Round-robin interleave across active rooms so multiple stars get concurrent bubbles
         const chats = [];
         const roomBuckets = [...byRoom.values()];
         let round = 0;
@@ -2828,17 +2773,6 @@ const cosmos = createCosmosService({
           if (!added) break;
           round++;
         }
-        const giftRows = qAll(
-          useUsers
-            ? `SELECT g.room_id, g.ts, COALESCE(NULLIF(u.nick, ''), NULLIF(g.nick, ''), '神秘大哥') AS nick, g.item_name, g.count, g.amount_fen
-               FROM gifts g LEFT JOIN users u ON u.uid = g.uid
-               WHERE g.ts >= ? AND g.amount_fen >= 600
-               ORDER BY g.ts DESC LIMIT 12`
-            : `SELECT room_id, ts, COALESCE(NULLIF(nick, ''), '神秘大哥') AS nick, item_name, count, amount_fen
-               FROM gifts WHERE ts >= ? AND amount_fen >= 600
-               ORDER BY ts DESC LIMIT 12`,
-          range.from
-        );
         const gifts = giftRows.map((r) => ({
           room_id: String(r.room_id),
           ts: num(r.ts),
@@ -2854,9 +2788,9 @@ const cosmos = createCosmosService({
     });
     return JSON.parse(raw);
   },
-  getUserChatCountInRoom: (uid, roomId) => {
+  getUserChatCountInRoom: async (uid, roomId) => {
     try {
-      const r = qGet('SELECT COUNT(*) AS c FROM chats WHERE uid = ? AND room_id = ?', String(uid), String(roomId));
+      const r = await qGet('SELECT COUNT(*) AS c FROM chats WHERE uid = ? AND room_id = ?', String(uid), String(roomId));
       return num(r && r.c);
     } catch {
       return 0;
@@ -3005,7 +2939,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (pathname === '/api/health') {
-      sendJson(res, 200, buildHealth());
+      sendJson(res, 200, await buildHealth());
       return;
     }
 
@@ -3052,7 +2986,7 @@ const server = http.createServer(async (req, res) => {
       const compare = wantCompare(url.searchParams);
       const ttl = range.closed ? 300000 : 12000;
       const cacheKey = `overview:${range.key}:${range.from}:${range.closed ? range.to : ''}:${compare ? 1 : 0}`;
-      const payload = cachedJson(cacheKey, ttl, () => buildOverview(range, { compare }));
+      const payload = await cachedJson(cacheKey, ttl, () => buildOverview(range, { compare }));
       sendJson(res, 200, payload);
       return;
     }
@@ -3061,9 +2995,9 @@ const server = http.createServer(async (req, res) => {
       const range = rangeFromSearchParams(url.searchParams);
       const group = String(url.searchParams.get('group') || 'all').trim() || 'all';
       const limit = url.searchParams.get('limit');
-      const ttl = range.closed ? 60000 : 8000;
+      const ttl = range.closed ? 300000 : 15000;
       const cacheKey = `grp_gifters:${group}:${range.key}:${range.from}:${range.closed ? range.to : ''}:${limit || 30}`;
-      const payload = cachedJson(cacheKey, ttl, () => buildGroupGifters(range, group, limit));
+      const payload = await cachedJson(cacheKey, ttl, () => buildGroupGifters(range, group, limit));
       sendJson(res, 200, payload);
       return;
     }
@@ -3076,7 +3010,7 @@ const server = http.createServer(async (req, res) => {
       const sort = url.searchParams.get('sort') === 'peak' ? 'peak' : 'time';
       const ttl = range.closed ? 600000 : 30000;
       const cacheKey = `highlights:${range.key}:${range.from}:${range.closed ? range.to : ''}:${roomFilter || 'all'}:${limit || 30}:${sort}`;
-      const payload = cachedJson(cacheKey, ttl, () => buildHighlights(range, { roomId: roomFilter, limit, sort }));
+      const payload = await cachedJson(cacheKey, ttl, () => buildHighlights(range, { roomId: roomFilter, limit, sort }));
       sendJson(res, 200, payload);
       return;
     }
@@ -3089,7 +3023,7 @@ const server = http.createServer(async (req, res) => {
         return;
       }
       const winSec = url.searchParams.get('window_sec');
-      const replay = buildHighlightReplay(room, tsMs, winSec);
+      const replay = await buildHighlightReplay(room, tsMs, winSec);
       if (!replay) {
         sendJson(res, 404, { error: 'room not found' });
         return;
@@ -3103,7 +3037,7 @@ const server = http.createServer(async (req, res) => {
       const roomFilter = room && room !== 'all' ? room : null;
       const days = clampInt(url.searchParams.get('days'), 60, 7, 180);
       const cacheKey = `attendance:${roomFilter || 'all'}:${days}`;
-      const payload = cachedJson(cacheKey, 30000, () => buildAttendance(roomFilter, days));
+      const payload = await cachedJson(cacheKey, 30000, () => buildAttendance(roomFilter, days));
       if (payload === 'null') {
         apiCache.delete(cacheKey);
         sendJson(res, 404, { error: 'room not found' });
@@ -3125,9 +3059,9 @@ const server = http.createServer(async (req, res) => {
         return;
       }
       const range = rangeFromSearchParams(url.searchParams);
-      const ttl = range.closed ? 60000 : 15000;
+      const ttl = range.closed ? 300000 : 15000;
       const cacheKey = `pk:${a}:${b}:${range.key}:${range.from}:${range.closed ? range.to : ''}`;
-      const payload = cachedJson(cacheKey, ttl, () => buildPk(a, b, range));
+      const payload = await cachedJson(cacheKey, ttl, () => buildPk(a, b, range));
       if (payload === 'null') {
         apiCache.delete(cacheKey);
         sendJson(res, 404, { error: 'room not found' });
@@ -3143,7 +3077,7 @@ const server = http.createServer(async (req, res) => {
       const targetDate = dateParam || todayStr;
       const ttl = targetDate === todayStr ? 30000 : 300000;
       const cacheKey = `digest:${targetDate}`;
-      const payload = cachedJson(cacheKey, ttl, () => buildDigest(targetDate));
+      const payload = await cachedJson(cacheKey, ttl, () => buildDigest(targetDate));
       if (payload === 'null') {
         apiCache.delete(cacheKey);
         sendJson(res, 400, { error: 'invalid date format, expected YYYY-MM-DD' });
@@ -3166,12 +3100,12 @@ const server = http.createServer(async (req, res) => {
           sendJson(res, 429, { error: 'search rate limit exceeded' }, { 'Retry-After': '10' });
           return;
         }
-        sendJson(res, 200, buildConsumers(range, { group, q, sort, page, pageSize }));
+        sendJson(res, 200, await buildConsumers(range, { group, q, sort, page, pageSize }));
         return;
       }
       const ttl = range.closed ? 300000 : 20000;
       const cacheKey = `consumers:${group}:${sort}:${page}:${pageSize}:${range.key}:${range.from}:${range.closed ? range.to : ''}`;
-      const payload = cachedJson(cacheKey, ttl, () => buildConsumers(range, { group, q: '', sort, page, pageSize }));
+      const payload = await cachedJson(cacheKey, ttl, () => buildConsumers(range, { group, q: '', sort, page, pageSize }));
       sendJson(res, 200, payload);
       return;
     }
@@ -3185,7 +3119,7 @@ const server = http.createServer(async (req, res) => {
       const sort = url.searchParams.get('sort') === 'output' ? 'output' : 'spend';
       const ttl = range.closed ? 120000 : 15000;
       const cacheKey = `consumer:${uid}:${group}:${sort}:${range.key}:${range.from}:${range.closed ? range.to : ''}`;
-      const payload = cachedJson(cacheKey, ttl, () => buildConsumerDetail(uid, range, { group, sort }));
+      const payload = await cachedJson(cacheKey, ttl, () => buildConsumerDetail(uid, range, { group, sort }));
       if (payload === 'null') {
         apiCache.delete(cacheKey);
         sendJson(res, 404, { error: 'consumer not found' });
@@ -3198,7 +3132,7 @@ const server = http.createServer(async (req, res) => {
     if (pathname === '/api/lottery/discover') {
       const range = getRange(url.searchParams.get('range') || '7d', url.searchParams.get('from'), url.searchParams.get('to'), false);
       const cacheKey = `lottery_discover:${range.key}:${range.from}`;
-      const payload = cachedJson(cacheKey, 60000, () => buildLotteryDiscover(range));
+      const payload = await cachedJson(cacheKey, 60000, () => buildLotteryDiscover(range));
       sendJson(res, 200, payload);
       return;
     }
@@ -3210,7 +3144,7 @@ const server = http.createServer(async (req, res) => {
       }
       const range = rangeFromSearchParams(url.searchParams, true);
       const room = String(url.searchParams.get('room') || '').trim() || null;
-      sendJson(res, 200, searchUsers(range, url.searchParams.get('q'), room));
+      sendJson(res, 200, await searchUsers(range, url.searchParams.get('q'), room));
       return;
     }
 
@@ -3223,7 +3157,7 @@ const server = http.createServer(async (req, res) => {
       const room = String(url.searchParams.get('room') || '').trim() || null;
       const beforeId = url.searchParams.get('before_id');
       const limit = url.searchParams.get('limit');
-      sendJson(res, 200, searchChats(range, url.searchParams.get('q'), { roomId: room, beforeId, limit }));
+      sendJson(res, 200, await searchChats(range, url.searchParams.get('q'), { roomId: room, beforeId, limit }));
       return;
     }
 
@@ -3233,7 +3167,7 @@ const server = http.createServer(async (req, res) => {
       try { uid = decodeURIComponent(mu[1]); } catch { uid = mu[1]; }
       const range = rangeFromSearchParams(url.searchParams, true);
       const room = String(url.searchParams.get('room') || '').trim() || null;
-      const detail = buildUserDetail(uid, range, {
+      const detail = await buildUserDetail(uid, range, {
         roomId: room,
         chatBeforeId: url.searchParams.get('chat_before_id'),
         giftBeforeId: url.searchParams.get('gift_before_id'),
@@ -3256,7 +3190,7 @@ const server = http.createServer(async (req, res) => {
       const compare = wantCompare(url.searchParams);
       const ttl = range.closed ? 300000 : 12000;
       const cacheKey = `room:${roomId}:${range.key}:${range.from}:${range.closed ? range.to : ''}:${compare ? 1 : 0}`;
-      const payload = cachedJson(cacheKey, ttl, () => buildRoomDetail(roomId, range, { compare }));
+      const payload = await cachedJson(cacheKey, ttl, () => buildRoomDetail(roomId, range, { compare }));
       if (payload === 'null') {
         apiCache.delete(cacheKey);
         sendJson(res, 404, { error: 'room not found' });
@@ -3283,14 +3217,14 @@ function shutdown(sig) {
   shuttingDown = true;
   log(`[main] ${sig} received, closing http server`);
   clearInterval(rateCleanTimer);
-  server.close(() => {
+  server.close(async () => {
     try { cosmos.close(); } catch {}
-    try { db.close(); } catch {}
+    try { await db.pool.end(); } catch {}
     process.exit(0);
   });
-  setTimeout(() => {
+  setTimeout(async () => {
     try { cosmos.close(); } catch {}
-    try { db.close(); } catch {}
+    try { await db.pool.end(); } catch {}
     process.exit(0);
   }, 5000).unref();
 }
@@ -3298,7 +3232,7 @@ process.on('SIGINT', () => shutdown('SIGINT'));
 process.on('SIGTERM', () => shutdown('SIGTERM'));
 
 server.listen(PORT, HOST, () => {
-  log(`[main] server listening on http://${HOST}:${PORT} db=${DB_PATH} users=${hasUsersTable()} fts5=${hasFtsTable()}`);
+  log(`[main] server listening on http://${HOST}:${PORT} db=postgresql pg_trgm=true`);
   warmRoomAvatars();
   setInterval(warmRoomAvatars, AVATAR_TTL_MS).unref();
 });

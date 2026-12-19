@@ -69,39 +69,13 @@ export function extractTopKeywords(messages, topN = 3) {
     .slice(0, topN);
 }
 
-export function ensureDailyStatsTable(db) {
-  db.exec(`
-  CREATE TABLE IF NOT EXISTS daily_room_stats (
-    day TEXT NOT NULL,
-    room_id TEXT NOT NULL,
-    revenue_fen INTEGER NOT NULL DEFAULT 0,
-    exp_revenue_fen INTEGER NOT NULL DEFAULT 0,
-    chats INTEGER NOT NULL DEFAULT 0,
-    chat_users INTEGER NOT NULL DEFAULT 0,
-    gift_users INTEGER NOT NULL DEFAULT 0,
-    active_users INTEGER NOT NULL DEFAULT 0,
-    gift_count INTEGER NOT NULL DEFAULT 0,
-    peak_online INTEGER NOT NULL DEFAULT 0,
-    live_seconds INTEGER NOT NULL DEFAULT 0,
-    top_gifter_uid TEXT NOT NULL DEFAULT '',
-    top_gifter_fen INTEGER NOT NULL DEFAULT 0,
-    top_keyword TEXT NOT NULL DEFAULT '',
-    updated_at INTEGER NOT NULL DEFAULT 0,
-    PRIMARY KEY (day, room_id)
-  );
-  CREATE INDEX IF NOT EXISTS idx_daily_room_stats_room ON daily_room_stats(room_id, day);
-  `);
-  const cols = db.prepare('PRAGMA table_info(daily_room_stats)').all();
-  if (!cols.some((c) => c.name === 'exp_revenue_fen')) {
-    db.exec('ALTER TABLE daily_room_stats ADD COLUMN exp_revenue_fen INTEGER NOT NULL DEFAULT 0');
-  }
+export async function ensureDailyStatsTable() {
+  // 表与索引已由 db.mjs initPgSchema() 统一创建
 }
 
-export function getExpFullStartMs(db) {
+export async function getExpFullStartMs(db) {
   try {
-    const hasExp = !!db.prepare("SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name='exp_samples'").get();
-    if (!hasExp) return null;
-    const row = db.prepare('SELECT MIN(ts) AS t FROM exp_samples').get();
+    const row = await db.qGet('SELECT MIN(ts) AS t FROM exp_samples');
     const minTs = Number(row && row.t) || 0;
     if (!(minTs > 0)) return null;
     // 取首次采集经验后的下一个东八区 00:00 整点，确保全员 10 房在边界前均已有经验锚点
@@ -115,23 +89,21 @@ export function getExpFullStartMs(db) {
   }
 }
 
-export function computeExpRevenueMap(db, from, to) {
+export async function computeExpRevenueMap(db, from, to) {
   const out = new Map();
-  let hasExp = false;
-  try {
-    hasExp = !!db.prepare("SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name='exp_samples'").get();
-  } catch {
-    return out;
-  }
-  if (!hasExp) return out;
-  const rows = db.prepare(
-    'SELECT room_id, ts, exp FROM exp_samples WHERE ts >= ? AND ts < ? ORDER BY room_id, ts ASC, id ASC'
-  ).all(from, to);
+  const rows = await db.qAll(
+    'SELECT room_id, ts, exp FROM exp_samples WHERE ts >= ? AND ts < ? ORDER BY room_id, ts ASC, id ASC',
+    from, to
+  );
   if (!rows.length) return out;
 
-  const anchorStmt = db.prepare(
-    'SELECT exp FROM exp_samples WHERE room_id = ? AND ts < ? ORDER BY ts DESC, id DESC LIMIT 1'
+  // 一次批量查出各房间在 from 之前的最后一条经验锚点（PostgreSQL DISTINCT ON）
+  const anchors = await db.qAll(
+    'SELECT DISTINCT ON (room_id) room_id, exp FROM exp_samples WHERE ts < ? ORDER BY room_id, ts DESC, id DESC',
+    from
   );
+  const anchorMap = new Map(anchors.map((a) => [String(a.room_id), Number(a.exp) || 0]));
+
   const byRoom = new Map();
   for (const r of rows) {
     const rid = String(r.room_id);
@@ -139,9 +111,9 @@ export function computeExpRevenueMap(db, from, to) {
     byRoom.get(rid).push(Number(r.exp) || 0);
   }
   for (const [rid, exps] of byRoom.entries()) {
-    const anchor = anchorStmt.get(rid, from);
-    const hasAnchor = !!(anchor && Number(anchor.exp) > 0);
-    let prev = hasAnchor ? Number(anchor.exp) : null;
+    const anchorVal = anchorMap.get(rid) || 0;
+    const hasAnchor = anchorVal > 0;
+    let prev = hasAnchor ? anchorVal : null;
     let deltaExp = 0;
     let points = hasAnchor ? 1 : 0;
     for (const cur of exps) {
@@ -159,36 +131,62 @@ export function computeExpRevenueMap(db, from, to) {
   return out;
 }
 
-export function rollupDay(db, dayStr) {
+export async function rollupDay(db, dayStr) {
   const bounds = dayBoundsMs(dayStr);
   if (!bounds) return 0;
   const { start: from, end: to } = bounds;
   const now = Date.now();
   const liveTo = Math.min(to, now);
-  const rooms = db.prepare('SELECT room_id FROM rooms').all().map((r) => String(r.room_id));
+  const rooms = (await db.qAll('SELECT room_id FROM rooms')).map((r) => String(r.room_id));
   if (!rooms.length) return 0;
 
-  const chatMap = new Map(
-    db.prepare(
+  const [chatRows, giftRows, paidGiftRows, activeRows, peakRows, liveRows, expMap] = await Promise.all([
+    db.qAll(
       `SELECT room_id, COUNT(*) AS c,
               COUNT(DISTINCT CASE WHEN uid IS NOT NULL AND uid <> '' THEN uid END) AS u
-       FROM chats WHERE ts >= ? AND ts < ? GROUP BY room_id`
-    ).all(from, to).map((r) => [String(r.room_id), r])
-  );
-  const giftMap = new Map(
-    db.prepare(
+       FROM chats WHERE ts >= ? AND ts < ? GROUP BY room_id`,
+      from, to
+    ),
+    db.qAll(
       `SELECT room_id, COUNT(*) AS c,
               COUNT(DISTINCT CASE WHEN uid IS NOT NULL AND uid <> '' THEN uid END) AS u,
               COALESCE(SUM(amount_fen), 0) AS fen
-       FROM gifts WHERE ts >= ? AND ts < ? GROUP BY room_id`
-    ).all(from, to).map((r) => [String(r.room_id), r])
-  );
-  // 用实际产出修正门票+奖品双算（同时推导各房按真实产出的榜一大哥）
-  const giftCols = db.prepare('PRAGMA table_info(gifts)').all();
-  const hasPayId = giftCols.some((c) => c.name === 'pay_id');
-  const paidGiftRows = db.prepare(
-    `SELECT id, ts, room_id, uid, item_id, item_name, count, amount_fen${hasPayId ? ', pay_id' : ''} FROM gifts WHERE ts >= ? AND ts < ? AND amount_fen > 0`
-  ).all(from, to);
+       FROM gifts WHERE ts >= ? AND ts < ? GROUP BY room_id`,
+      from, to
+    ),
+    db.qAll(
+      `SELECT id, ts, room_id, uid, item_id, item_name, count, amount_fen, pay_id
+       FROM gifts WHERE ts >= ? AND ts < ? AND amount_fen > 0`,
+      from, to
+    ),
+    db.qAll(
+      `SELECT room_id, COUNT(DISTINCT uid) AS u FROM (
+         SELECT room_id, uid FROM chats WHERE ts >= ? AND ts < ? AND uid IS NOT NULL AND uid <> ''
+         UNION
+         SELECT room_id, uid FROM gifts WHERE ts >= ? AND ts < ? AND uid IS NOT NULL AND uid <> ''
+       ) AS u_all GROUP BY room_id`,
+      from, to, from, to
+    ),
+    db.qAll(
+      `SELECT room_id, MAX(online) AS p FROM online_samples WHERE ts >= ? AND ts < ? GROUP BY room_id`,
+      from, to
+    ),
+    db.qAll(
+      `SELECT room_id, SUM(GREATEST(0, LEAST(COALESCE(end_ts, ?), ?) - GREATEST(start_ts, ?))) AS sec
+       FROM live_sessions
+       WHERE start_ts < ? AND (end_ts IS NULL OR end_ts > ?)
+       GROUP BY room_id`,
+      liveTo, liveTo, from, liveTo, from
+    ),
+    computeExpRevenueMap(db, from, to),
+  ]);
+
+  const chatMap = new Map(chatRows.map((r) => [String(r.room_id), r]));
+  const giftMap = new Map(giftRows.map((r) => [String(r.room_id), r]));
+  const activeMap = new Map(activeRows.map((r) => [String(r.room_id), r]));
+  const peakMap = new Map(peakRows.map((r) => [String(r.room_id), r]));
+  const liveMap = new Map(liveRows.map((r) => [String(r.room_id), r]));
+
   const attributed = attributeGifts(paidGiftRows);
   const outputByRoom = new Map();
   const userOutByRoom = new Map();
@@ -206,58 +204,9 @@ export function rollupDay(db, dayStr) {
   for (const [rid, gf] of giftMap.entries()) {
     gf.fen = outputByRoom.get(rid) || 0;
   }
-  const activeMap = new Map(
-    db.prepare(
-      `SELECT room_id, COUNT(DISTINCT uid) AS u FROM (
-         SELECT room_id, uid FROM chats WHERE ts >= ? AND ts < ? AND uid IS NOT NULL AND uid <> ''
-         UNION
-         SELECT room_id, uid FROM gifts WHERE ts >= ? AND ts < ? AND uid IS NOT NULL AND uid <> ''
-       ) GROUP BY room_id`
-    ).all(from, to, from, to).map((r) => [String(r.room_id), r])
-  );
-  const peakMap = new Map(
-    db.prepare(
-      `SELECT room_id, MAX(online) AS p FROM online_samples WHERE ts >= ? AND ts < ? GROUP BY room_id`
-    ).all(from, to).map((r) => [String(r.room_id), r])
-  );
-  const liveMap = new Map(
-    db.prepare(
-      `SELECT room_id, SUM(MAX(0, MIN(COALESCE(end_ts, ?), ?) - MAX(start_ts, ?))) AS sec
-       FROM live_sessions
-       WHERE start_ts < ? AND (end_ts IS NULL OR end_ts > ?)
-       GROUP BY room_id`
-    ).all(liveTo, liveTo, from, liveTo, from).map((r) => [String(r.room_id), r])
-  );
-
-  const expMap = computeExpRevenueMap(db, from, to);
-
-  const sampleChatsStmt = db.prepare(
-    `SELECT content FROM chats WHERE room_id = ? AND ts >= ? AND ts < ? ORDER BY id DESC LIMIT 3000`
-  );
-  const upsertStmt = db.prepare(`
-    INSERT INTO daily_room_stats(
-      day, room_id, revenue_fen, exp_revenue_fen, chats, chat_users, gift_users, active_users,
-      gift_count, peak_online, live_seconds, top_gifter_uid, top_gifter_fen, top_keyword, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT(day, room_id) DO UPDATE SET
-      revenue_fen = excluded.revenue_fen,
-      exp_revenue_fen = excluded.exp_revenue_fen,
-      chats = excluded.chats,
-      chat_users = excluded.chat_users,
-      gift_users = excluded.gift_users,
-      active_users = excluded.active_users,
-      gift_count = excluded.gift_count,
-      peak_online = excluded.peak_online,
-      live_seconds = excluded.live_seconds,
-      top_gifter_uid = excluded.top_gifter_uid,
-      top_gifter_fen = excluded.top_gifter_fen,
-      top_keyword = excluded.top_keyword,
-      updated_at = excluded.updated_at
-  `);
 
   let written = 0;
-  db.exec('BEGIN IMMEDIATE');
-  try {
+  await db.withTx(async (tx) => {
     for (const rid of rooms) {
       const ch = chatMap.get(rid);
       const gf = giftMap.get(rid);
@@ -279,11 +228,34 @@ export function rollupDay(db, dayStr) {
           if (f > topGifterFen) { topGifterFen = f; topGifterUid = u; }
         }
       }
-      const msgs = chatsCnt > 0 ? sampleChatsStmt.all(rid, from, to).map((x) => x.content) : [];
+      const msgs = chatsCnt > 0
+        ? (await tx.qAll(
+            'SELECT content FROM chats WHERE room_id = ? AND ts >= ? AND ts < ? ORDER BY ts DESC LIMIT 3000',
+            rid, from, to
+          )).map((x) => x.content)
+        : [];
       const kws = extractTopKeywords(msgs, 1);
       const topKw = kws.length ? kws[0].text : '';
 
-      upsertStmt.run(
+      await tx.qRun(
+        `INSERT INTO daily_room_stats(
+           day, room_id, revenue_fen, exp_revenue_fen, chats, chat_users, gift_users, active_users,
+           gift_count, peak_online, live_seconds, top_gifter_uid, top_gifter_fen, top_keyword, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(day, room_id) DO UPDATE SET
+           revenue_fen = EXCLUDED.revenue_fen,
+           exp_revenue_fen = EXCLUDED.exp_revenue_fen,
+           chats = EXCLUDED.chats,
+           chat_users = EXCLUDED.chat_users,
+           gift_users = EXCLUDED.gift_users,
+           active_users = EXCLUDED.active_users,
+           gift_count = EXCLUDED.gift_count,
+           peak_online = EXCLUDED.peak_online,
+           live_seconds = EXCLUDED.live_seconds,
+           top_gifter_uid = EXCLUDED.top_gifter_uid,
+           top_gifter_fen = EXCLUDED.top_gifter_fen,
+           top_keyword = EXCLUDED.top_keyword,
+           updated_at = EXCLUDED.updated_at`,
         dayStr,
         rid,
         Number(gf && gf.fen) || 0,
@@ -302,10 +274,6 @@ export function rollupDay(db, dayStr) {
       );
       written++;
     }
-    db.exec('COMMIT');
-  } catch (e) {
-    try { db.exec('ROLLBACK'); } catch {}
-    throw e;
-  }
+  });
   return written;
 }

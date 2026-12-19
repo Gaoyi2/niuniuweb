@@ -1,6 +1,4 @@
-// 牛牛宇宙 · NIUNIU COSMOS 社区后端模块（独立 SQLite cosmos.db + 本地图片/视频上传托管 + 多水友管理员 RBAC 协作审核）
-// 与 niuniu.db 物理隔离，绝不与 collector.mjs 争抢写锁。
-import { DatabaseSync } from 'node:sqlite';
+// 牛牛宇宙 · NIUNIU COSMOS 社区后端模块（PostgreSQL 16 异步连接池 + 本地图片/视频上传托管 + 多水友管理员 RBAC 协作）
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -321,163 +319,10 @@ function detectPlatform(urlStr) {
   return 'other';
 }
 
-export function createCosmosService({ dataDir, log, getLiveOverviewToday, getLivePulse, getUserChatCountInRoom, checkRateLimit, getClientIp }) {
-  const dbPath = process.env.COSMOS_DB || path.join(dataDir, 'cosmos.db');
+export async function createCosmosService({ db, dataDir, log, getLiveOverviewToday, getLivePulse, getUserChatCountInRoom, checkRateLimit, getClientIp }) {
   const uploadsDir = path.join(dataDir, 'uploads');
   fs.mkdirSync(dataDir, { recursive: true });
   fs.mkdirSync(uploadsDir, { recursive: true });
-
-  const cdb = new DatabaseSync(dbPath);
-  cdb.exec('PRAGMA journal_mode = WAL;');
-  cdb.exec('PRAGMA synchronous = NORMAL;');
-  cdb.exec('PRAGMA busy_timeout = 5000;');
-  cdb.exec('PRAGMA temp_store = MEMORY;');
-
-  cdb.exec(`
-    CREATE TABLE IF NOT EXISTS admin_users (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      username TEXT NOT NULL UNIQUE,
-      display_name TEXT NOT NULL,
-      password_hash TEXT NOT NULL,
-      role TEXT NOT NULL DEFAULT 'editor',
-      allowed_stars TEXT NOT NULL DEFAULT '[]',
-      disabled INTEGER NOT NULL DEFAULT 0,
-      created_at INTEGER NOT NULL,
-      last_login_at INTEGER DEFAULT 0
-    );
-
-    CREATE TABLE IF NOT EXISTS admin_sessions (
-      token TEXT PRIMARY KEY,
-      admin_id INTEGER NOT NULL,
-      expires_at INTEGER NOT NULL,
-      created_at INTEGER NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS idx_admin_sessions_exp ON admin_sessions(expires_at);
-
-    CREATE TABLE IF NOT EXISTS star_profiles (
-      slug TEXT PRIMARY KEY,
-      room_id TEXT NOT NULL,
-      name TEXT NOT NULL,
-      badge_name TEXT NOT NULL DEFAULT '',
-      role TEXT NOT NULL DEFAULT '',
-      category TEXT NOT NULL DEFAULT '',
-      is_core INTEGER NOT NULL DEFAULT 0,
-      orbit_tier INTEGER NOT NULL DEFAULT 1,
-      orbit_angle REAL NOT NULL DEFAULT 0,
-      theme_key TEXT NOT NULL DEFAULT 'film-zine',
-      accent_color TEXT NOT NULL DEFAULT '#FF6A1A',
-      tagline TEXT NOT NULL DEFAULT '',
-      bio TEXT NOT NULL DEFAULT '',
-      schedule_text TEXT NOT NULL DEFAULT '',
-      announcement TEXT NOT NULL DEFAULT '',
-      tags_json TEXT NOT NULL DEFAULT '[]',
-      cover_url TEXT NOT NULL DEFAULT '',
-      updated_at INTEGER NOT NULL
-    );
-
-    CREATE TABLE IF NOT EXISTS memes (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      star_slug TEXT NOT NULL,
-      term TEXT NOT NULL,
-      meaning TEXT NOT NULL,
-      category TEXT NOT NULL DEFAULT '弹幕黑话',
-      example TEXT NOT NULL DEFAULT '',
-      author_nick TEXT NOT NULL DEFAULT '站长整理',
-      status TEXT NOT NULL DEFAULT 'approved',
-      created_at INTEGER NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS idx_memes_star_status ON memes(star_slug, status, created_at DESC);
-
-    CREATE TABLE IF NOT EXISTS clips (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      star_slug TEXT NOT NULL,
-      title TEXT NOT NULL,
-      platform TEXT NOT NULL DEFAULT 'bilibili',
-      url TEXT NOT NULL,
-      cover_url TEXT NOT NULL DEFAULT '',
-      duration TEXT NOT NULL DEFAULT '',
-      tags TEXT NOT NULL DEFAULT '',
-      featured INTEGER NOT NULL DEFAULT 0,
-      author_nick TEXT NOT NULL DEFAULT '站长推荐',
-      status TEXT NOT NULL DEFAULT 'approved',
-      created_at INTEGER NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS idx_clips_star_status ON clips(star_slug, status, featured DESC, created_at DESC);
-
-    CREATE TABLE IF NOT EXISTS gallery_items (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      star_slug TEXT NOT NULL,
-      kind TEXT NOT NULL DEFAULT 'wallpaper',
-      title TEXT NOT NULL,
-      image_url TEXT NOT NULL,
-      aspect TEXT NOT NULL DEFAULT 'desktop',
-      tags TEXT NOT NULL DEFAULT '',
-      author_nick TEXT NOT NULL DEFAULT '水友分享',
-      source_url TEXT NOT NULL DEFAULT '',
-      downloads INTEGER NOT NULL DEFAULT 0,
-      likes INTEGER NOT NULL DEFAULT 0,
-      status TEXT NOT NULL DEFAULT 'approved',
-      created_at INTEGER NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS idx_gallery_star_kind_status ON gallery_items(star_slug, kind, status, created_at DESC);
-
-    CREATE TABLE IF NOT EXISTS wall_notes (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      star_slug TEXT NOT NULL,
-      nick TEXT NOT NULL,
-      huya_uid TEXT NOT NULL DEFAULT '',
-      content TEXT NOT NULL,
-      pinned INTEGER NOT NULL DEFAULT 0,
-      likes INTEGER NOT NULL DEFAULT 0,
-      status TEXT NOT NULL DEFAULT 'pending',
-      ip_hash TEXT NOT NULL DEFAULT '',
-      created_at INTEGER NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS idx_wall_star_status ON wall_notes(star_slug, status, pinned DESC, created_at DESC);
-
-    CREATE TABLE IF NOT EXISTS audit_logs (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      admin_id INTEGER NOT NULL,
-      admin_name TEXT NOT NULL,
-      action TEXT NOT NULL,
-      target_type TEXT NOT NULL DEFAULT '',
-      target_id TEXT NOT NULL DEFAULT '',
-      detail TEXT NOT NULL DEFAULT '',
-      created_at INTEGER NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs(created_at DESC);
-  `);
-
-  // 0. 安全增量迁移：为 star_profiles 补充排班、公告时间线、人设标签卡、高光里程碑字段
-  const starCols = new Set(cdb.prepare('PRAGMA table_info(star_profiles)').all().map((c) => String(c.name)));
-  for (const col of ['schedule_json', 'notices_json', 'persona_json', 'milestones_json']) {
-    if (!starCols.has(col)) {
-      cdb.exec(`ALTER TABLE star_profiles ADD COLUMN ${col} TEXT NOT NULL DEFAULT ''`);
-    }
-  }
-
-  // 0.1 安全增量迁移：为 clips 补充 B站 BV号、简介、播放量、发布时间、来源字段 + 屏蔽表
-  const clipCols = new Set(cdb.prepare('PRAGMA table_info(clips)').all().map((c) => String(c.name)));
-  for (const [col, def] of [
-    ['bvid', "TEXT NOT NULL DEFAULT ''"],
-    ['description', "TEXT NOT NULL DEFAULT ''"],
-    ['play_count', 'INTEGER NOT NULL DEFAULT 0'],
-    ['pub_ts', 'INTEGER NOT NULL DEFAULT 0'],
-    ['source', "TEXT NOT NULL DEFAULT 'manual'"],
-  ]) {
-    if (!clipCols.has(col)) {
-      cdb.exec(`ALTER TABLE clips ADD COLUMN ${col} ${def}`);
-    }
-  }
-  cdb.exec(`
-    CREATE INDEX IF NOT EXISTS idx_clips_bvid ON clips(star_slug, bvid);
-    CREATE TABLE IF NOT EXISTS bili_blocked (
-      star_slug TEXT NOT NULL,
-      bvid TEXT NOT NULL,
-      created_at INTEGER NOT NULL,
-      PRIMARY KEY (star_slug, bvid)
-    );
-  `);
 
   const biliCacheDir = path.join(uploadsDir, 'bili_cache');
   fs.mkdirSync(biliCacheDir, { recursive: true });
@@ -514,14 +359,13 @@ export function createCosmosService({ dataDir, log, getLiveOverviewToday, getLiv
 
   // 1. 初始化 10 位主播默认档案（幂等，不覆盖管理员已修改内容）
   const now = Date.now();
-  const insStar = cdb.prepare(`
-    INSERT OR IGNORE INTO star_profiles (
-      slug, room_id, name, badge_name, role, category, is_core, orbit_tier, orbit_angle,
-      theme_key, accent_color, tagline, bio, schedule_text, announcement, tags_json, cover_url, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?)
-  `);
   for (const s of STAR_ROSTER) {
-    insStar.run(
+    await db.qRun(
+      `INSERT INTO star_profiles (
+         slug, room_id, name, badge_name, role, category, is_core, orbit_tier, orbit_angle,
+         theme_key, accent_color, tagline, bio, schedule_text, announcement, tags_json, cover_url, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?)
+       ON CONFLICT (slug) DO NOTHING`,
       s.slug, s.room_id, s.name, s.badge_name, s.role, s.category, s.is_core, s.orbit_tier, s.orbit_angle,
       s.theme_key, s.accent_color, s.tagline, s.bio, s.schedule_text, s.announcement,
       JSON.stringify(s.tags || []), now
@@ -529,14 +373,15 @@ export function createCosmosService({ dataDir, log, getLiveOverviewToday, getLiv
   }
 
   // 2. 初始化总站长账号（仅当 admin_users 为空时创建一次）
-  const adminCountRow = cdb.prepare('SELECT COUNT(*) AS c FROM admin_users').get();
+  const adminCountRow = await db.qGet('SELECT COUNT(*) AS c FROM admin_users');
   if (!adminCountRow || Number(adminCountRow.c) === 0) {
     const initUser = safeStr(process.env.COSMOS_ADMIN_USER || 'admin', 32) || 'admin';
     const initPass = String(process.env.COSMOS_ADMIN_PASSWORD || '').trim() || crypto.randomBytes(9).toString('base64url');
-    cdb.prepare(`
-      INSERT INTO admin_users (username, display_name, password_hash, role, allowed_stars, disabled, created_at)
-      VALUES (?, ?, ?, 'super_admin', '["*"]', 0, ?)
-    `).run(initUser, '牛牛宇宙总站长', hashPassword(initPass), now);
+    await db.qRun(
+      `INSERT INTO admin_users (username, display_name, password_hash, role, allowed_stars, disabled, created_at)
+       VALUES (?, ?, ?, 'super_admin', '["*"]', 0, ?)`,
+      initUser, '牛牛宇宙总站长', hashPassword(initPass), now
+    );
     const credFile = path.join(dataDir, '.cosmos_init_admin.txt');
     try {
       fs.writeFileSync(credFile, `username=${initUser}\npassword=${initPass}\ncreated_at=${new Date(now).toISOString()}\n`, { mode: 0o600 });
@@ -545,40 +390,47 @@ export function createCosmosService({ dataDir, log, getLiveOverviewToday, getLiv
   }
 
   // 3. 首发示例应援留言（仅当 wall_notes 为空时写入 3 条欢迎语，避免空页冷启动）
-  const noteCountRow = cdb.prepare('SELECT COUNT(*) AS c FROM wall_notes').get();
+  const noteCountRow = await db.qGet('SELECT COUNT(*) AS c FROM wall_notes');
   if (!noteCountRow || Number(noteCountRow.c) === 0) {
-    const insNote = cdb.prepare(`
-      INSERT INTO wall_notes (star_slug, nick, huya_uid, content, pinned, likes, status, created_at)
-      VALUES (?, ?, '', ?, 1, ?, 'approved', ?)
-    `);
-    insNote.run('liaoliao', '牛牛宇宙值班员', '欢迎来到「了了」的法式胶片画报星球！名场面切片、高清壁纸和表情包正在火热征集中，快来留下你的第一张应援信签吧！', 12, now - 600000);
-    insNote.run('qiaoqiao', '牛牛宇宙值班员', '欢迎光临乔乔乔大王的奶油猫咖星球！ihu 们可以在这里翻梗、收表情包，也可以直接免注册留一句话上墙！', 9, now - 540000);
-    insNote.run('huashengmi', '牛牛宇宙值班员', '米崽集合！花生米的暖阳手账星球开张啦，欢迎贴便签、分享可爱壁纸和名场面！', 8, now - 480000);
+    const seedNotes = [
+      ['liaoliao', '牛牛宇宙值班员', '欢迎来到「了了」的法式胶片画报星球！名场面切片、高清壁纸和表情包正在火热征集中，快来留下你的第一张应援信签吧！', 12, now - 600000],
+      ['qiaoqiao', '牛牛宇宙值班员', '欢迎光临乔乔乔大王的奶油猫咖星球！ihu 们可以在这里翻梗、收表情包，也可以直接免注册留一句话上墙！', 9, now - 540000],
+      ['huashengmi', '牛牛宇宙值班员', '米崽集合！花生米的暖阳手账星球开张啦，欢迎贴便签、分享可爱壁纸和名场面！', 8, now - 480000],
+    ];
+    for (const sn of seedNotes) {
+      await db.qRun(
+        `INSERT INTO wall_notes (star_slug, nick, huya_uid, content, pinned, likes, status, created_at)
+         VALUES (?, ?, '', ?, 1, ?, 'approved', ?)`,
+        ...sn
+      );
+    }
   }
 
   // ---------- 辅助函数 ----------
-  function addAudit(admin, action, targetType, targetId, detail) {
+  async function addAudit(admin, action, targetType, targetId, detail) {
     try {
-      cdb.prepare(`
-        INSERT INTO audit_logs (admin_id, admin_name, action, target_type, target_id, detail, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-      `).run(admin.id, admin.display_name || admin.username, action, targetType, String(targetId || ''), safeStr(detail, 240), Date.now());
+      await db.qRun(
+        `INSERT INTO audit_logs (admin_id, admin_name, action, target_type, target_id, detail, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        admin.id, admin.display_name || admin.username, action, targetType, String(targetId || ''), safeStr(detail, 240), Date.now()
+      );
     } catch {}
   }
 
-  function getAdminFromReq(req) {
+  async function getAdminFromReq(req) {
     const cookies = parseCookies(req);
     const token = String(cookies.nn_admin_sid || '').trim();
     if (!token || token.length < 20) return null;
-    const row = cdb.prepare(`
-      SELECT s.token, s.expires_at, u.id, u.username, u.display_name, u.role, u.allowed_stars, u.disabled
-      FROM admin_sessions s
-      JOIN admin_users u ON u.id = s.admin_id
-      WHERE s.token = ?
-    `).get(token);
+    const row = await db.qGet(
+      `SELECT s.token, s.expires_at, u.id, u.username, u.display_name, u.role, u.allowed_stars, u.disabled
+       FROM admin_sessions s
+       JOIN admin_users u ON u.id = s.admin_id
+       WHERE s.token = ?`,
+      token
+    );
     if (!row) return null;
     if (Number(row.disabled) || Number(row.expires_at) < Date.now()) {
-      try { cdb.prepare('DELETE FROM admin_sessions WHERE token = ?').run(token); } catch {}
+      try { await db.qRun('DELETE FROM admin_sessions WHERE token = ?', token); } catch {}
       return null;
     }
     const allowed = safeJsonParse(row.allowed_stars, []);
@@ -673,9 +525,9 @@ export function createCosmosService({ dataDir, log, getLiveOverviewToday, getLiv
     };
   }
 
-  function getLiveMap() {
+  async function getLiveMap() {
     try {
-      const ov = getLiveOverviewToday();
+      const ov = await getLiveOverviewToday();
       const map = new Map();
       if (ov && Array.isArray(ov.rooms)) {
         for (const r of ov.rooms) map.set(String(r.room_id), r);
@@ -686,19 +538,51 @@ export function createCosmosService({ dataDir, log, getLiveOverviewToday, getLiv
     }
   }
 
-  function buildCosmosHome() {
-    const { overview, byRoom } = getLiveMap();
-    const rows = cdb.prepare('SELECT * FROM star_profiles ORDER BY is_core DESC, orbit_tier ASC, orbit_angle ASC').all();
+  async function buildCosmosHome() {
+    const [
+      { overview, byRoom },
+      rows,
+      memeCnts,
+      clipCnts,
+      galCnts,
+      noteCnts,
+      allApprovedClips,
+      totalClipsRow,
+      latestGalleryRaw,
+      latestNotesRaw,
+      rawPulse,
+    ] = await Promise.all([
+      getLiveMap(),
+      db.qAll('SELECT * FROM star_profiles ORDER BY is_core DESC, orbit_tier ASC, orbit_angle ASC'),
+      db.qAll("SELECT star_slug, COUNT(*) AS c FROM memes WHERE status='approved' GROUP BY star_slug"),
+      db.qAll("SELECT star_slug, COUNT(*) AS c FROM clips WHERE status='approved' GROUP BY star_slug"),
+      db.qAll("SELECT star_slug, COUNT(*) AS c FROM gallery_items WHERE status='approved' GROUP BY star_slug"),
+      db.qAll("SELECT star_slug, COUNT(*) AS c FROM wall_notes WHERE status='approved' GROUP BY star_slug"),
+      db.qAll(`
+        SELECT id, star_slug, title, platform, url, cover_url, duration, tags, featured, author_nick,
+               bvid, description, play_count, pub_ts, source, created_at
+        FROM clips WHERE status = 'approved'
+        ORDER BY featured DESC, COALESCE(NULLIF(pub_ts, 0), created_at) DESC, play_count DESC LIMIT 360
+      `),
+      db.qGet("SELECT COUNT(*) AS c FROM clips WHERE status = 'approved'"),
+      db.qAll(`
+        SELECT id, star_slug, kind, title, image_url, aspect, tags, author_nick, downloads, likes, created_at
+        FROM gallery_items WHERE status = 'approved'
+        ORDER BY created_at DESC LIMIT 9
+      `),
+      db.qAll(`
+        SELECT id, star_slug, nick, huya_uid, content, pinned, likes, created_at
+        FROM wall_notes WHERE status = 'approved'
+        ORDER BY pinned DESC, created_at DESC LIMIT 12
+      `),
+      typeof getLivePulse === 'function' ? Promise.resolve(getLivePulse()).catch(() => ({ chats: [], gifts: [] })) : Promise.resolve({ chats: [], gifts: [] }),
+    ]);
+
     const countMap = new Map();
-    for (const t of [
-      ['memes', "SELECT star_slug, COUNT(*) AS c FROM memes WHERE status='approved' GROUP BY star_slug"],
-      ['clips', "SELECT star_slug, COUNT(*) AS c FROM clips WHERE status='approved' GROUP BY star_slug"],
-      ['gallery', "SELECT star_slug, COUNT(*) AS c FROM gallery_items WHERE status='approved' GROUP BY star_slug"],
-      ['notes', "SELECT star_slug, COUNT(*) AS c FROM wall_notes WHERE status='approved' GROUP BY star_slug"],
-    ]) {
-      for (const r of cdb.prepare(t[1]).all()) {
+    for (const [k, list] of [['memes', memeCnts], ['clips', clipCnts], ['gallery', galCnts], ['notes', noteCnts]]) {
+      for (const r of list) {
         const cur = countMap.get(r.star_slug) || { memes: 0, clips: 0, gallery: 0, notes: 0 };
-        cur[t[0]] = Number(r.c) || 0;
+        cur[k] = Number(r.c) || 0;
         countMap.set(r.star_slug, cur);
       }
     }
@@ -709,14 +593,7 @@ export function createCosmosService({ dataDir, log, getLiveOverviewToday, getLiv
     }));
 
     const starNameMap = new Map(stars.map((s) => [s.slug, { name: s.name, accent_color: s.accent_color, avatar_proxy: s.avatar_proxy }]));
-    const allApprovedClips = cdb.prepare(`
-      SELECT id, star_slug, title, platform, url, cover_url, duration, tags, featured, author_nick,
-             bvid, description, play_count, pub_ts, source, created_at
-      FROM clips WHERE status = 'approved'
-      ORDER BY featured DESC, COALESCE(NULLIF(pub_ts, 0), created_at) DESC, play_count DESC LIMIT 360
-    `).all();
-    const totalClipsCount = Number((cdb.prepare("SELECT COUNT(*) AS c FROM clips WHERE status = 'approved'").get() || {}).c) || allApprovedClips.length;
-    // 保证每位主播在首页都有最多 6 条精选卡片，同时全部精选按最新排序
+    const totalClipsCount = Number(totalClipsRow && totalClipsRow.c) || allApprovedClips.length;
     const perStarCount = new Map();
     const latestClips = [];
     for (const r of allApprovedClips) {
@@ -726,17 +603,8 @@ export function createCosmosService({ dataDir, log, getLiveOverviewToday, getLiv
       latestClips.push({ ...r, star: starNameMap.get(r.star_slug) || null });
     }
 
-    const latestGallery = cdb.prepare(`
-      SELECT id, star_slug, kind, title, image_url, aspect, tags, author_nick, downloads, likes, created_at
-      FROM gallery_items WHERE status = 'approved'
-      ORDER BY created_at DESC LIMIT 9
-    `).all().map((r) => ({ ...r, star: starNameMap.get(r.star_slug) || null }));
-
-    const latestNotes = cdb.prepare(`
-      SELECT id, star_slug, nick, huya_uid, content, pinned, likes, created_at
-      FROM wall_notes WHERE status = 'approved'
-      ORDER BY pinned DESC, created_at DESC LIMIT 12
-    `).all().map((r) => ({ ...r, star: starNameMap.get(r.star_slug) || null }));
+    const latestGallery = latestGalleryRaw.map((r) => ({ ...r, star: starNameMap.get(r.star_slug) || null }));
+    const latestNotes = latestNotesRaw.map((r) => ({ ...r, star: starNameMap.get(r.star_slug) || null }));
 
     const T = (overview && overview.totals) || {};
     const topRoom = (overview && Array.isArray(overview.rooms) && overview.rooms.length && Number(overview.rooms[0].revenue) > 0)
@@ -777,8 +645,7 @@ export function createCosmosService({ dataDir, log, getLiveOverviewToday, getLiv
       duelHeadline = '全员休整蓄力中，晚间黄金档见分晓';
     }
 
-    // 实时弹幕气泡 & 高能礼物快讯
-    const rawPulse = typeof getLivePulse === 'function' ? (getLivePulse() || { chats: [], gifts: [] }) : { chats: [], gifts: [] };
+    const pulseSafe = rawPulse || { chats: [], gifts: [] };
     const enrichPulse = (item) => {
       const meta = STAR_BY_ROOM.get(String(item.room_id));
       return {
@@ -809,8 +676,8 @@ export function createCosmosService({ dataDir, log, getLiveOverviewToday, getLiv
         headline: duelHeadline,
       },
       pulse: {
-        chats: (rawPulse.chats || []).map(enrichPulse),
-        gifts: (rawPulse.gifts || []).map(enrichPulse),
+        chats: (pulseSafe.chats || []).map(enrichPulse),
+        gifts: (pulseSafe.gifts || []).map(enrichPulse),
       },
       stars,
       highlights: {
@@ -822,53 +689,52 @@ export function createCosmosService({ dataDir, log, getLiveOverviewToday, getLiv
     };
   }
 
-  function buildStarDetail(slug) {
+  async function buildStarDetail(slug) {
     const cleanSlug = String(slug || '').trim().toLowerCase();
-    const row = cdb.prepare('SELECT * FROM star_profiles WHERE slug = ?').get(cleanSlug);
+    const row = await db.qGet('SELECT * FROM star_profiles WHERE slug = ?', cleanSlug);
     if (!row) return null;
-    const { byRoom } = getLiveMap();
+
+    const [{ byRoom }, memes, clips, gallery, rawNotes, allStarsRaw] = await Promise.all([
+      getLiveMap(),
+      db.qAll(`
+        SELECT id, term, meaning, category, example, author_nick, created_at
+        FROM memes WHERE star_slug = ? AND status = 'approved'
+        ORDER BY id DESC LIMIT 100
+      `, cleanSlug),
+      db.qAll(`
+        SELECT id, title, platform, url, cover_url, duration, tags, featured, author_nick,
+               bvid, description, play_count, pub_ts, source, created_at
+        FROM clips WHERE star_slug = ? AND status = 'approved'
+        ORDER BY featured DESC, COALESCE(NULLIF(pub_ts, 0), created_at) DESC, play_count DESC LIMIT 200
+      `, cleanSlug),
+      db.qAll(`
+        SELECT id, kind, title, image_url, aspect, tags, author_nick, source_url, downloads, likes, created_at
+        FROM gallery_items WHERE star_slug = ? AND status = 'approved'
+        ORDER BY created_at DESC LIMIT 120
+      `, cleanSlug),
+      db.qAll(`
+        SELECT id, nick, huya_uid, content, pinned, likes, created_at
+        FROM wall_notes WHERE star_slug = ? AND status = 'approved'
+        ORDER BY pinned DESC, created_at DESC LIMIT 100
+      `, cleanSlug),
+      db.qAll('SELECT slug, room_id, name, badge_name, is_core, theme_key, accent_color FROM star_profiles ORDER BY is_core DESC, orbit_tier ASC, orbit_angle ASC'),
+    ]);
+
     const star = serializeStarProfile(row, byRoom.get(String(row.room_id)));
-
-    const memes = cdb.prepare(`
-      SELECT id, term, meaning, category, example, author_nick, created_at
-      FROM memes WHERE star_slug = ? AND status = 'approved'
-      ORDER BY id DESC LIMIT 100
-    `).all(cleanSlug);
-
-    const clips = cdb.prepare(`
-      SELECT id, title, platform, url, cover_url, duration, tags, featured, author_nick,
-             bvid, description, play_count, pub_ts, source, created_at
-      FROM clips WHERE star_slug = ? AND status = 'approved'
-      ORDER BY featured DESC, COALESCE(NULLIF(pub_ts, 0), created_at) DESC, play_count DESC LIMIT 200
-    `).all(cleanSlug);
-
-    const gallery = cdb.prepare(`
-      SELECT id, kind, title, image_url, aspect, tags, author_nick, source_url, downloads, likes, created_at
-      FROM gallery_items WHERE star_slug = ? AND status = 'approved'
-      ORDER BY created_at DESC LIMIT 120
-    `).all(cleanSlug);
-
-    const rawNotes = cdb.prepare(`
-      SELECT id, nick, huya_uid, content, pinned, likes, created_at
-      FROM wall_notes WHERE star_slug = ? AND status = 'approved'
-      ORDER BY pinned DESC, created_at DESC LIMIT 100
-    `).all(cleanSlug);
-
-    const notes = rawNotes.map((n) => {
+    const notes = await Promise.all(rawNotes.map(async (n) => {
       let chatCount = 0;
       if (n.huya_uid && getUserChatCountInRoom) {
-        try { chatCount = Number(getUserChatCountInRoom(String(n.huya_uid), String(row.room_id))) || 0; } catch {}
+        try { chatCount = Number(await getUserChatCountInRoom(String(n.huya_uid), String(row.room_id))) || 0; } catch {}
       }
       return { ...n, verified_chats: chatCount };
-    });
+    }));
 
-    const allStars = cdb.prepare('SELECT slug, room_id, name, badge_name, is_core, theme_key, accent_color FROM star_profiles ORDER BY is_core DESC, orbit_tier ASC, orbit_angle ASC').all()
-      .map((s) => ({
-        ...s,
-        is_core: Number(s.is_core) === 1,
-        avatar_proxy: `/api/room-avatar/${encodeURIComponent(s.room_id)}`,
-        live_status: (byRoom.get(String(s.room_id)) || {}).live_status || 'OFF',
-      }));
+    const allStars = allStarsRaw.map((s) => ({
+      ...s,
+      is_core: Number(s.is_core) === 1,
+      avatar_proxy: `/api/room-avatar/${encodeURIComponent(s.room_id)}`,
+      live_status: (byRoom.get(String(s.room_id)) || {}).live_status || 'OFF',
+    }));
 
     return {
       star,
@@ -1134,7 +1000,7 @@ export function createCosmosService({ dataDir, log, getLiveOverviewToday, getLiv
 
       for (const slug of slugs) {
         const rule = BILI_STAR_RULES[slug];
-        const blocked = new Set(cdb.prepare('SELECT bvid FROM bili_blocked WHERE star_slug = ?').all(slug).map((x) => x.bvid));
+        const blocked = new Set((await db.qAll('SELECT bvid FROM bili_blocked WHERE star_slug = ?', slug)).map((x) => x.bvid));
         const byBvid = new Map();
 
         for (const x of poolItems) {
@@ -1174,18 +1040,18 @@ export function createCosmosService({ dataDir, log, getLiveOverviewToday, getLiv
 
         let starAdded = 0;
         for (const c of picked) {
-          const exists = cdb.prepare('SELECT id FROM clips WHERE star_slug = ? AND bvid = ?').get(slug, c.bvid);
+          const exists = await db.qGet('SELECT id FROM clips WHERE star_slug = ? AND bvid = ?', slug, c.bvid);
           if (exists) {
-            cdb.prepare(`
+            await db.qRun(`
               UPDATE clips SET title = ?, description = ?, cover_url = ?, duration = ?, tags = ?, author_nick = ?, play_count = ?, pub_ts = ?
               WHERE id = ?
-            `).run(c.title, c.description, c.cover_url, c.duration, c.tags, c.author_nick, c.play_count, c.pub_ts, exists.id);
+            `, c.title, c.description, c.cover_url, c.duration, c.tags, c.author_nick, c.play_count, c.pub_ts, exists.id);
             updated++;
           } else {
-            cdb.prepare(`
+            await db.qRun(`
               INSERT INTO clips (star_slug, title, platform, url, cover_url, duration, tags, featured, author_nick, status, bvid, description, play_count, pub_ts, source, created_at)
               VALUES (?, ?, 'bilibili', ?, ?, ?, ?, 0, ?, 'approved', ?, ?, ?, ?, 'bili_auto', ?)
-            `).run(slug, c.title, c.url, c.cover_url, c.duration, c.tags, c.author_nick, c.bvid, c.description, c.play_count, c.pub_ts, c.pub_ts || Date.now());
+            `, slug, c.title, c.url, c.cover_url, c.duration, c.tags, c.author_nick, c.bvid, c.description, c.play_count, c.pub_ts, c.pub_ts || Date.now());
             added++;
             starAdded++;
           }
@@ -1194,6 +1060,7 @@ export function createCosmosService({ dataDir, log, getLiveOverviewToday, getLiv
       }
 
       lastBiliSyncAt = Date.now();
+      invalidateHomeCache();
       if (log) log('info', `bili sync done: added=${added} updated=${updated}`);
       return { ok: true, added, updated, per_star: perStar, synced_at: lastBiliSyncAt };
     } catch (e) {
@@ -1205,16 +1072,17 @@ export function createCosmosService({ dataDir, log, getLiveOverviewToday, getLiv
   }
 
   // 启动 6 秒后若站内暂无 B站切片则自动补齐，之后每 2 小时静默增量同步
-  const biliBootTimer = setTimeout(() => {
+  const biliBootTimer = setTimeout(async () => {
     try {
-      const cnt = Number((cdb.prepare("SELECT COUNT(*) AS c FROM clips WHERE source = 'bili_auto' AND status = 'approved'").get() || {}).c) || 0;
-      if (cnt < 6) syncBiliClips();
+      const cnt = Number(((await db.qGet("SELECT COUNT(*) AS c FROM clips WHERE source = 'bili_auto' AND status = 'approved'")) || {}).c) || 0;
+      if (cnt < 6) await syncBiliClips();
     } catch {}
   }, 6000);
   const biliSyncTimer = setInterval(() => { syncBiliClips(); }, 2 * 3600 * 1000);
 
   let homeCacheStr = '';
   let homeCacheAt = 0;
+  let homeInFlight = null;
   function invalidateHomeCache() { homeCacheStr = ''; homeCacheAt = 0; }
 
   // ---------- HTTP 路由分发（返回 true 表示已处理） ----------
@@ -1248,8 +1116,16 @@ export function createCosmosService({ dataDir, log, getLiveOverviewToday, getLiv
     if (pathname === '/api/cosmos/home' && req.method === 'GET') {
       const nowMs = Date.now();
       if (!homeCacheStr || (nowMs - homeCacheAt) > 8000) {
-        homeCacheStr = JSON.stringify(buildCosmosHome());
-        homeCacheAt = nowMs;
+        if (!homeInFlight) {
+          homeInFlight = buildCosmosHome()
+            .then((obj) => {
+              homeCacheStr = JSON.stringify(obj);
+              homeCacheAt = Date.now();
+              return homeCacheStr;
+            })
+            .finally(() => { homeInFlight = null; });
+        }
+        await homeInFlight;
       }
       sendJson(res, 200, homeCacheStr);
       return true;
@@ -1257,7 +1133,7 @@ export function createCosmosService({ dataDir, log, getLiveOverviewToday, getLiv
 
     const ms = pathname.match(/^\/api\/cosmos\/star\/([a-z0-9_-]+)$/i);
     if (ms && req.method === 'GET') {
-      const detail = buildStarDetail(ms[1]);
+      const detail = await buildStarDetail(ms[1]);
       if (!detail) { sendJson(res, 404, { error: 'star not found' }); return true; }
       sendJson(res, 200, detail);
       return true;
@@ -1278,10 +1154,10 @@ export function createCosmosService({ dataDir, log, getLiveOverviewToday, getLiv
       if (!nick || nick.length < 1) { sendJson(res, 400, { error: '请填写你的昵称' }); return true; }
       if (!content || content.length < 2) { sendJson(res, 400, { error: '应援留言至少写 2 个字哦' }); return true; }
       const ipHash = crypto.createHash('sha1').update(String(ip)).digest('hex').slice(0, 12);
-      const info = cdb.prepare(`
+      const info = await db.qRun(`
         INSERT INTO wall_notes (star_slug, nick, huya_uid, content, pinned, likes, status, ip_hash, created_at)
-        VALUES (?, ?, ?, ?, 0, 0, 'approved', ?, ?)
-      `).run(slug, nick, huyaUid, content, ipHash, Date.now());
+        VALUES (?, ?, ?, ?, 0, 0, 'approved', ?, ?) RETURNING id
+      `, slug, nick, huyaUid, content, ipHash, Date.now());
       sendJson(res, 201, { ok: true, id: Number(info.lastInsertRowid), status: 'approved', message: '留言已发布，已立刻挂上应援墙！' });
       return true;
     }
@@ -1300,10 +1176,10 @@ export function createCosmosService({ dataDir, log, getLiveOverviewToday, getLiv
       const authorNick = safeStr(body.author_nick || '匿名水友', 24) || '匿名水友';
       if (!STAR_BY_SLUG.has(slug)) { sendJson(res, 400, { error: '无效的主播星球' }); return true; }
       if (!term || !meaning) { sendJson(res, 400, { error: '请填写梗名和解释' }); return true; }
-      const info = cdb.prepare(`
+      const info = await db.qRun(`
         INSERT INTO memes (star_slug, term, meaning, category, example, author_nick, status, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, 'approved', ?)
-      `).run(slug, term, meaning, category, example, authorNick, Date.now());
+        VALUES (?, ?, ?, ?, ?, ?, 'approved', ?) RETURNING id
+      `, slug, term, meaning, category, example, authorNick, Date.now());
       sendJson(res, 201, { ok: true, id: Number(info.lastInsertRowid), status: 'approved', message: '新梗已发布，已立刻收录到梗百科！' });
       return true;
     }
@@ -1329,10 +1205,10 @@ export function createCosmosService({ dataDir, log, getLiveOverviewToday, getLiv
         coverUrl = up.url;
       }
       const platform = safeStr(body.platform, 20) || detectPlatform(clipUrl);
-      const info = cdb.prepare(`
+      const info = await db.qRun(`
         INSERT INTO clips (star_slug, title, platform, url, cover_url, duration, tags, featured, author_nick, status, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, 'approved', ?)
-      `).run(slug, title, platform, clipUrl, coverUrl, duration, tags, authorNick, Date.now());
+        VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, 'approved', ?) RETURNING id
+      `, slug, title, platform, clipUrl, coverUrl, duration, tags, authorNick, Date.now());
       sendJson(res, 201, { ok: true, id: Number(info.lastInsertRowid), status: 'approved', message: '名场面切片已发布，已立刻上架！' });
       return true;
     }
@@ -1363,10 +1239,10 @@ export function createCosmosService({ dataDir, log, getLiveOverviewToday, getLiv
         imageUrl = safeImageUrl(body.image_url);
       }
       if (!imageUrl) { sendJson(res, 400, { error: '请上传图片文件' }); return true; }
-      const info = cdb.prepare(`
+      const info = await db.qRun(`
         INSERT INTO gallery_items (star_slug, kind, title, image_url, aspect, tags, author_nick, source_url, status, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'approved', ?)
-      `).run(slug, kind, title, imageUrl, aspect, tags, authorNick, sourceUrl, Date.now());
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'approved', ?) RETURNING id
+      `, slug, kind, title, imageUrl, aspect, tags, authorNick, sourceUrl, Date.now());
       sendJson(res, 201, { ok: true, id: Number(info.lastInsertRowid), status: 'approved', message: '图片投稿成功，已立刻公开展示！' });
       return true;
     }
@@ -1378,8 +1254,8 @@ export function createCosmosService({ dataDir, log, getLiveOverviewToday, getLiv
         return true;
       }
       const id = Number(ml[1]);
-      cdb.prepare("UPDATE wall_notes SET likes = likes + 1 WHERE id = ? AND status = 'approved'").run(id);
-      const r = cdb.prepare('SELECT likes FROM wall_notes WHERE id = ?').get(id);
+      await db.qRun("UPDATE wall_notes SET likes = likes + 1 WHERE id = ? AND status = 'approved'", id);
+      const r = await db.qGet('SELECT likes FROM wall_notes WHERE id = ?', id);
       sendJson(res, 200, { ok: true, likes: Number(r && r.likes) || 0 });
       return true;
     }
@@ -1392,8 +1268,8 @@ export function createCosmosService({ dataDir, log, getLiveOverviewToday, getLiv
       }
       const id = Number(md[1]);
       const col = md[2] === 'download' ? 'downloads' : 'likes';
-      cdb.prepare(`UPDATE gallery_items SET ${col} = ${col} + 1 WHERE id = ? AND status = 'approved'`).run(id);
-      const r = cdb.prepare(`SELECT ${col} AS v FROM gallery_items WHERE id = ?`).get(id);
+      await db.qRun(`UPDATE gallery_items SET ${col} = ${col} + 1 WHERE id = ? AND status = 'approved'`, id);
+      const r = await db.qGet(`SELECT ${col} AS v FROM gallery_items WHERE id = ?`, id);
       sendJson(res, 200, { ok: true, value: Number(r && r.v) || 0 });
       return true;
     }
@@ -1407,17 +1283,16 @@ export function createCosmosService({ dataDir, log, getLiveOverviewToday, getLiv
       const body = await readJsonBody(req, 16 * 1024);
       const username = safeStr(body.username, 32);
       const password = String(body.password || '');
-      const user = cdb.prepare('SELECT * FROM admin_users WHERE username = ?').get(username);
+      const user = await db.qGet('SELECT * FROM admin_users WHERE username = ?', username);
       if (!user || Number(user.disabled) || !verifyPassword(password, user.password_hash)) {
         sendJson(res, 401, { error: '账号或密码错误' });
         return true;
       }
       const token = crypto.randomBytes(32).toString('hex');
       const nowMs = Date.now();
-      cdb.prepare('INSERT INTO admin_sessions (token, admin_id, expires_at, created_at) VALUES (?, ?, ?, ?)')
-        .run(token, user.id, nowMs + SESSION_TTL_MS, nowMs);
-      cdb.prepare('UPDATE admin_users SET last_login_at = ? WHERE id = ?').run(nowMs, user.id);
-      cdb.prepare('DELETE FROM admin_sessions WHERE expires_at < ?').run(nowMs);
+      await db.qRun('INSERT INTO admin_sessions (token, admin_id, expires_at, created_at) VALUES (?, ?, ?, ?)', token, user.id, nowMs + SESSION_TTL_MS, nowMs);
+      await db.qRun('UPDATE admin_users SET last_login_at = ? WHERE id = ?', nowMs, user.id);
+      await db.qRun('DELETE FROM admin_sessions WHERE expires_at < ?', nowMs);
       const isHttps = String(req.headers['x-forwarded-proto'] || '').includes('https');
       const cookie = `nn_admin_sid=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}${isHttps ? '; Secure' : ''}`;
       sendJson(res, 200, {
@@ -1434,18 +1309,18 @@ export function createCosmosService({ dataDir, log, getLiveOverviewToday, getLiv
     }
 
     if (pathname === '/api/admin/logout' && req.method === 'POST') {
-      const admin = getAdminFromReq(req);
+      const admin = await getAdminFromReq(req);
       if (admin) {
-        cdb.prepare('DELETE FROM admin_sessions WHERE token = ?').run(admin.token);
+        await db.qRun('DELETE FROM admin_sessions WHERE token = ?', admin.token);
       }
       sendJson(res, 200, { ok: true }, { 'Set-Cookie': 'nn_admin_sid=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0' });
       return true;
     }
 
     if (pathname === '/api/admin/me' && req.method === 'GET') {
-      const admin = getAdminFromReq(req);
+      const admin = await getAdminFromReq(req);
       if (!admin) { sendJson(res, 401, { error: '未登录' }); return true; }
-      const stars = cdb.prepare('SELECT slug, room_id, name, badge_name, is_core, theme_key, accent_color FROM star_profiles ORDER BY is_core DESC, orbit_tier ASC, orbit_angle ASC').all()
+      const stars = (await db.qAll('SELECT slug, room_id, name, badge_name, is_core, theme_key, accent_color FROM star_profiles ORDER BY is_core DESC, orbit_tier ASC, orbit_angle ASC'))
         .filter((s) => canManageStar(admin, s.slug))
         .map((s) => ({ ...s, is_core: Number(s.is_core) === 1, avatar_proxy: `/api/room-avatar/${encodeURIComponent(s.room_id)}` }));
       sendJson(res, 200, {
@@ -1462,7 +1337,7 @@ export function createCosmosService({ dataDir, log, getLiveOverviewToday, getLiv
     }
 
     // 以下全部需要管理员登录态
-    const admin = getAdminFromReq(req);
+    const admin = await getAdminFromReq(req);
     if (!admin) {
       sendJson(res, 401, { error: '请先登录管理员账号' });
       return true;
@@ -1480,31 +1355,49 @@ export function createCosmosService({ dataDir, log, getLiveOverviewToday, getLiv
     // 投稿巡检与收件箱（支持待审核历史稿件 + 最新自动上架巡检流 + 已下架恢复）
     if (pathname === '/api/admin/pending' && req.method === 'GET') {
       const filt = (rows) => rows.filter((r) => canManageStar(admin, r.star_slug));
-      const notes = filt(cdb.prepare("SELECT * FROM wall_notes WHERE status = 'pending' ORDER BY created_at DESC LIMIT 100").all());
-      const memes = filt(cdb.prepare("SELECT * FROM memes WHERE status = 'pending' ORDER BY created_at DESC LIMIT 100").all());
-      const clips = filt(cdb.prepare("SELECT * FROM clips WHERE status = 'pending' ORDER BY created_at DESC LIMIT 100").all());
-      const gallery = filt(cdb.prepare("SELECT * FROM gallery_items WHERE status = 'pending' ORDER BY created_at DESC LIMIT 100").all());
-
+      const [
+        pNotes, pMemes, pClips, pGal,
+        rNotes, rGal, rMemes, rClips,
+        tNotes, tGal, tMemes, tClips,
+        aNotes, aMemes, aClips, aGal,
+      ] = await Promise.all([
+        db.qAll("SELECT * FROM wall_notes WHERE status = 'pending' ORDER BY created_at DESC LIMIT 100"),
+        db.qAll("SELECT * FROM memes WHERE status = 'pending' ORDER BY created_at DESC LIMIT 100"),
+        db.qAll("SELECT * FROM clips WHERE status = 'pending' ORDER BY created_at DESC LIMIT 100"),
+        db.qAll("SELECT * FROM gallery_items WHERE status = 'pending' ORDER BY created_at DESC LIMIT 100"),
+        db.qAll("SELECT * FROM wall_notes WHERE status = 'approved' ORDER BY created_at DESC LIMIT 40"),
+        db.qAll("SELECT * FROM gallery_items WHERE status = 'approved' ORDER BY created_at DESC LIMIT 40"),
+        db.qAll("SELECT * FROM memes WHERE status = 'approved' ORDER BY created_at DESC LIMIT 30"),
+        db.qAll("SELECT * FROM clips WHERE status = 'approved' AND COALESCE(source, '') != 'bili_auto' ORDER BY created_at DESC LIMIT 30"),
+        db.qAll("SELECT * FROM wall_notes WHERE status = 'rejected' ORDER BY created_at DESC LIMIT 20"),
+        db.qAll("SELECT * FROM gallery_items WHERE status = 'rejected' ORDER BY created_at DESC LIMIT 20"),
+        db.qAll("SELECT * FROM memes WHERE status = 'rejected' ORDER BY created_at DESC LIMIT 20"),
+        db.qAll("SELECT * FROM clips WHERE status = 'rejected' ORDER BY created_at DESC LIMIT 20"),
+        db.qAll("SELECT star_slug FROM wall_notes WHERE status = 'approved'"),
+        db.qAll("SELECT star_slug FROM memes WHERE status = 'approved'"),
+        db.qAll("SELECT star_slug FROM clips WHERE status = 'approved'"),
+        db.qAll("SELECT star_slug FROM gallery_items WHERE status = 'approved'"),
+      ]);
+      const notes = filt(pNotes);
+      const memes = filt(pMemes);
+      const clips = filt(pClips);
+      const gallery = filt(pGal);
       const tagType = (rows, t) => rows.map((r) => ({ ...r, _type: t }));
       const recent = [
-        ...tagType(filt(cdb.prepare("SELECT * FROM wall_notes WHERE status = 'approved' ORDER BY created_at DESC LIMIT 40").all()), 'wall'),
-        ...tagType(filt(cdb.prepare("SELECT * FROM gallery_items WHERE status = 'approved' ORDER BY created_at DESC LIMIT 40").all()), 'gallery'),
-        ...tagType(filt(cdb.prepare("SELECT * FROM memes WHERE status = 'approved' ORDER BY created_at DESC LIMIT 30").all()), 'meme'),
-        ...tagType(filt(cdb.prepare("SELECT * FROM clips WHERE status = 'approved' AND COALESCE(source, '') != 'bilibili_auto' ORDER BY created_at DESC LIMIT 30").all()), 'clip'),
+        ...tagType(filt(rNotes), 'wall'),
+        ...tagType(filt(rGal), 'gallery'),
+        ...tagType(filt(rMemes), 'meme'),
+        ...tagType(filt(rClips), 'clip'),
       ].sort((a, b) => (Number(b.created_at) || 0) - (Number(a.created_at) || 0)).slice(0, 60);
 
       const takedowns = [
-        ...tagType(filt(cdb.prepare("SELECT * FROM wall_notes WHERE status = 'rejected' ORDER BY created_at DESC LIMIT 20").all()), 'wall'),
-        ...tagType(filt(cdb.prepare("SELECT * FROM gallery_items WHERE status = 'rejected' ORDER BY created_at DESC LIMIT 20").all()), 'gallery'),
-        ...tagType(filt(cdb.prepare("SELECT * FROM memes WHERE status = 'rejected' ORDER BY created_at DESC LIMIT 20").all()), 'meme'),
-        ...tagType(filt(cdb.prepare("SELECT * FROM clips WHERE status = 'rejected' ORDER BY created_at DESC LIMIT 20").all()), 'clip'),
+        ...tagType(filt(tNotes), 'wall'),
+        ...tagType(filt(tGal), 'gallery'),
+        ...tagType(filt(tMemes), 'meme'),
+        ...tagType(filt(tClips), 'clip'),
       ].sort((a, b) => (Number(b.created_at) || 0) - (Number(a.created_at) || 0)).slice(0, 30);
 
-      const approvedCount =
-        filt(cdb.prepare("SELECT star_slug FROM wall_notes WHERE status = 'approved'").all()).length +
-        filt(cdb.prepare("SELECT star_slug FROM memes WHERE status = 'approved'").all()).length +
-        filt(cdb.prepare("SELECT star_slug FROM clips WHERE status = 'approved'").all()).length +
-        filt(cdb.prepare("SELECT star_slug FROM gallery_items WHERE status = 'approved'").all()).length;
+      const approvedCount = filt(aNotes).length + filt(aMemes).length + filt(aClips).length + filt(aGal).length;
       sendJson(res, 200, {
         total: notes.length + memes.length + clips.length + gallery.length,
         approved_total: approvedCount,
@@ -1525,38 +1418,38 @@ export function createCosmosService({ dataDir, log, getLiveOverviewToday, getLiv
       const tableMap = { wall: 'wall_notes', meme: 'memes', clip: 'clips', gallery: 'gallery_items' };
       const tbl = tableMap[type];
       if (!tbl || !(id > 0)) { sendJson(res, 400, { error: '参数错误' }); return true; }
-      const item = cdb.prepare(`SELECT * FROM ${tbl} WHERE id = ?`).get(id);
+      const item = await db.qGet(`SELECT * FROM ${tbl} WHERE id = ?`, id);
       if (!item) { sendJson(res, 404, { error: '记录不存在' }); return true; }
       if (!canManageStar(admin, item.star_slug)) { sendJson(res, 403, { error: '无权管理该主播内容' }); return true; }
 
       if (action === 'approve') {
-        cdb.prepare(`UPDATE ${tbl} SET status = 'approved' WHERE id = ?`).run(id);
+        await db.qRun(`UPDATE ${tbl} SET status = 'approved' WHERE id = ?`, id);
         if (tbl === 'clips' && item.bvid) {
-          cdb.prepare('DELETE FROM bili_blocked WHERE star_slug = ? AND bvid = ?').run(item.star_slug, item.bvid);
+          await db.qRun('DELETE FROM bili_blocked WHERE star_slug = ? AND bvid = ?', item.star_slug, item.bvid);
         }
       } else if (action === 'reject' || action === 'takedown') {
-        cdb.prepare(`UPDATE ${tbl} SET status = 'rejected' WHERE id = ?`).run(id);
+        await db.qRun(`UPDATE ${tbl} SET status = 'rejected' WHERE id = ?`, id);
         if (tbl === 'clips' && item.bvid) {
-          cdb.prepare('INSERT OR IGNORE INTO bili_blocked (star_slug, bvid, created_at) VALUES (?, ?, ?)').run(item.star_slug, item.bvid, Date.now());
+          await db.qRun('INSERT INTO bili_blocked (star_slug, bvid, created_at) VALUES (?, ?, ?) ON CONFLICT (star_slug, bvid) DO NOTHING', item.star_slug, item.bvid, Date.now());
         }
       } else if (action === 'delete') {
-        cdb.prepare(`DELETE FROM ${tbl} WHERE id = ?`).run(id);
+        await db.qRun(`DELETE FROM ${tbl} WHERE id = ?`, id);
         if (tbl === 'clips' && item.bvid) {
-          cdb.prepare('INSERT OR IGNORE INTO bili_blocked (star_slug, bvid, created_at) VALUES (?, ?, ?)').run(item.star_slug, item.bvid, Date.now());
+          await db.qRun('INSERT INTO bili_blocked (star_slug, bvid, created_at) VALUES (?, ?, ?) ON CONFLICT (star_slug, bvid) DO NOTHING', item.star_slug, item.bvid, Date.now());
         }
       } else if (action === 'pin' && tbl === 'wall_notes') {
-        cdb.prepare('UPDATE wall_notes SET pinned = 1 WHERE id = ?').run(id);
+        await db.qRun('UPDATE wall_notes SET pinned = 1 WHERE id = ?', id);
       } else if (action === 'unpin' && tbl === 'wall_notes') {
-        cdb.prepare('UPDATE wall_notes SET pinned = 0 WHERE id = ?').run(id);
+        await db.qRun('UPDATE wall_notes SET pinned = 0 WHERE id = ?', id);
       } else if (action === 'feature' && tbl === 'clips') {
-        cdb.prepare('UPDATE clips SET featured = 1 WHERE id = ?').run(id);
+        await db.qRun('UPDATE clips SET featured = 1 WHERE id = ?', id);
       } else if (action === 'unfeature' && tbl === 'clips') {
-        cdb.prepare('UPDATE clips SET featured = 0 WHERE id = ?').run(id);
+        await db.qRun('UPDATE clips SET featured = 0 WHERE id = ?', id);
       } else {
         sendJson(res, 400, { error: '不支持的操作' });
         return true;
       }
-      addAudit(admin, `moderate:${action}`, type, id, `${item.star_slug}: ${item.title || item.term || item.content || ''}`);
+      await addAudit(admin, `moderate:${action}`, type, id, `${item.star_slug}: ${item.title || item.term || item.content || ''}`);
       sendJson(res, 200, { ok: true });
       return true;
     }
@@ -1566,8 +1459,14 @@ export function createCosmosService({ dataDir, log, getLiveOverviewToday, getLiv
     if (mas && req.method === 'GET') {
       const slug = mas[1].toLowerCase();
       if (!canManageStar(admin, slug)) { sendJson(res, 403, { error: '无权查看该主播后台' }); return true; }
-      const profile = cdb.prepare('SELECT * FROM star_profiles WHERE slug = ?').get(slug);
+      const profile = await db.qGet('SELECT * FROM star_profiles WHERE slug = ?', slug);
       if (!profile) { sendJson(res, 404, { error: 'star not found' }); return true; }
+      const [memes, clips, gallery, notes] = await Promise.all([
+        db.qAll("SELECT * FROM memes WHERE star_slug = ? AND status != 'rejected' ORDER BY id DESC LIMIT 120", slug),
+        db.qAll("SELECT * FROM clips WHERE star_slug = ? AND status != 'rejected' ORDER BY featured DESC, id DESC LIMIT 120", slug),
+        db.qAll("SELECT * FROM gallery_items WHERE star_slug = ? AND status != 'rejected' ORDER BY id DESC LIMIT 150", slug),
+        db.qAll("SELECT * FROM wall_notes WHERE star_slug = ? AND status != 'rejected' ORDER BY pinned DESC, id DESC LIMIT 120", slug),
+      ]);
       const isCore = Number(profile.is_core) === 1;
       const defaultCover = isCore ? '' : `/stars/${encodeURIComponent(profile.slug)}/cover.jpg`;
       const defs = defaultModulesFor(profile);
@@ -1589,10 +1488,10 @@ export function createCosmosService({ dataDir, log, getLiveOverviewToday, getLiv
           effective_cover_url: profile.cover_url || defaultCover,
           has_custom_cover: !!profile.cover_url,
         },
-        memes: cdb.prepare("SELECT * FROM memes WHERE star_slug = ? AND status != 'rejected' ORDER BY id DESC LIMIT 120").all(slug),
-        clips: cdb.prepare("SELECT * FROM clips WHERE star_slug = ? AND status != 'rejected' ORDER BY featured DESC, id DESC LIMIT 120").all(slug),
-        gallery: cdb.prepare("SELECT * FROM gallery_items WHERE star_slug = ? AND status != 'rejected' ORDER BY id DESC LIMIT 150").all(slug),
-        notes: cdb.prepare("SELECT * FROM wall_notes WHERE star_slug = ? AND status != 'rejected' ORDER BY pinned DESC, id DESC LIMIT 120").all(slug),
+        memes,
+        clips,
+        gallery,
+        notes,
       });
       return true;
     }
@@ -1602,7 +1501,7 @@ export function createCosmosService({ dataDir, log, getLiveOverviewToday, getLiv
     if (mamod && req.method === 'POST') {
       const slug = mamod[1].toLowerCase();
       if (!canManageStar(admin, slug)) { sendJson(res, 403, { error: '无权编辑该主播模块' }); return true; }
-      const existing = cdb.prepare('SELECT schedule_json, notices_json, persona_json, milestones_json FROM star_profiles WHERE slug = ?').get(slug);
+      const existing = await db.qGet('SELECT schedule_json, notices_json, persona_json, milestones_json FROM star_profiles WHERE slug = ?', slug);
       if (!existing) { sendJson(res, 404, { error: 'star not found' }); return true; }
       const body = await readJsonBody(req, 512 * 1024);
       let nextSched = existing.schedule_json || '';
@@ -1647,12 +1546,12 @@ export function createCosmosService({ dataDir, log, getLiveOverviewToday, getLiv
         })).filter((x) => x.title);
         nextMiles = JSON.stringify(clean);
       }
-      cdb.prepare(`
+      await db.qRun(`
         UPDATE star_profiles
         SET schedule_json = ?, notices_json = ?, persona_json = ?, milestones_json = ?, updated_at = ?
         WHERE slug = ?
-      `).run(nextSched, nextNotices, nextPersona, nextMiles, Date.now(), slug);
-      addAudit(admin, 'update_modules', 'star', slug, Object.keys(body).join(','));
+      `, nextSched, nextNotices, nextPersona, nextMiles, Date.now(), slug);
+      await addAudit(admin, 'update_modules', 'star', slug, Object.keys(body).join(','));
       sendJson(res, 200, { ok: true });
       return true;
     }
@@ -1662,13 +1561,13 @@ export function createCosmosService({ dataDir, log, getLiveOverviewToday, getLiv
     if (macov && req.method === 'POST') {
       const slug = macov[1].toLowerCase();
       if (!canManageStar(admin, slug)) { sendJson(res, 403, { error: '无权修改该主播封面' }); return true; }
-      const profile = cdb.prepare('SELECT slug, is_core FROM star_profiles WHERE slug = ?').get(slug);
+      const profile = await db.qGet('SELECT slug, is_core FROM star_profiles WHERE slug = ?', slug);
       if (!profile) { sendJson(res, 404, { error: 'star not found' }); return true; }
       const body = await readJsonBody(req, MAX_JSON_BODY);
       const defaultCover = Number(profile.is_core) === 1 ? '' : `/stars/${encodeURIComponent(slug)}/cover.jpg`;
       if (body.reset === true) {
-        cdb.prepare('UPDATE star_profiles SET cover_url = ?, updated_at = ? WHERE slug = ?').run('', Date.now(), slug);
-        addAudit(admin, 'reset_cover', 'star', slug, '恢复默认封面');
+        await db.qRun('UPDATE star_profiles SET cover_url = ?, updated_at = ? WHERE slug = ?', '', Date.now(), slug);
+        await addAudit(admin, 'reset_cover', 'star', slug, '恢复默认封面');
         sendJson(res, 200, { ok: true, cover_url: defaultCover, has_custom_cover: false });
         return true;
       }
@@ -1681,8 +1580,8 @@ export function createCosmosService({ dataDir, log, getLiveOverviewToday, getLiv
         nextUrl = safeImageUrl(body.cover_url);
       }
       if (!nextUrl) { sendJson(res, 400, { error: '请选择一张有效的图片文件' }); return true; }
-      cdb.prepare('UPDATE star_profiles SET cover_url = ?, updated_at = ? WHERE slug = ?').run(nextUrl, Date.now(), slug);
-      addAudit(admin, 'update_cover', 'star', slug, nextUrl);
+      await db.qRun('UPDATE star_profiles SET cover_url = ?, updated_at = ? WHERE slug = ?', nextUrl, Date.now(), slug);
+      await addAudit(admin, 'update_cover', 'star', slug, nextUrl);
       sendJson(res, 200, { ok: true, cover_url: nextUrl, has_custom_cover: true });
       return true;
     }
@@ -1692,7 +1591,7 @@ export function createCosmosService({ dataDir, log, getLiveOverviewToday, getLiv
     if (maprof && req.method === 'POST') {
       const slug = maprof[1].toLowerCase();
       if (!canManageStar(admin, slug)) { sendJson(res, 403, { error: '无权编辑该主播档案' }); return true; }
-      const existing = cdb.prepare('SELECT cover_url FROM star_profiles WHERE slug = ?').get(slug);
+      const existing = await db.qGet('SELECT cover_url FROM star_profiles WHERE slug = ?', slug);
       const body = await readJsonBody(req, MAX_JSON_BODY);
       const tagline = safeStr(body.tagline, 120);
       const bio = safeStr(body.bio, 500);
@@ -1711,12 +1610,12 @@ export function createCosmosService({ dataDir, log, getLiveOverviewToday, getLiv
       } else if (body.cover_url !== undefined) {
         coverUrl = safeImageUrl(body.cover_url);
       }
-      cdb.prepare(`
+      await db.qRun(`
         UPDATE star_profiles
         SET tagline = ?, bio = ?, schedule_text = ?, announcement = ?, tags_json = ?, cover_url = ?, updated_at = ?
         WHERE slug = ?
-      `).run(tagline, bio, scheduleText, announcement, JSON.stringify(tagsArr), coverUrl, Date.now(), slug);
-      addAudit(admin, 'update_profile', 'star', slug, tagline);
+      `, tagline, bio, scheduleText, announcement, JSON.stringify(tagsArr), coverUrl, Date.now(), slug);
+      await addAudit(admin, 'update_profile', 'star', slug, tagline);
       sendJson(res, 200, { ok: true });
       return true;
     }
@@ -1736,11 +1635,11 @@ export function createCosmosService({ dataDir, log, getLiveOverviewToday, getLiv
         const category = safeStr(body.category || '弹幕黑话', 20) || '弹幕黑话';
         const example = safeStr(body.example, 160);
         if (!term || !meaning) { sendJson(res, 400, { error: '请填写梗名和解释' }); return true; }
-        const info = cdb.prepare(`
+        const info = await db.qRun(`
           INSERT INTO memes (star_slug, term, meaning, category, example, author_nick, status, created_at)
-          VALUES (?, ?, ?, ?, ?, ?, 'approved', ?)
-        `).run(slug, term, meaning, category, example, admin.display_name || admin.username, tsNow);
-        addAudit(admin, 'create_meme', 'meme', info.lastInsertRowid, `${slug}: ${term}`);
+          VALUES (?, ?, ?, ?, ?, ?, 'approved', ?) RETURNING id
+        `, slug, term, meaning, category, example, admin.display_name || admin.username, tsNow);
+        await addAudit(admin, 'create_meme', 'meme', info.lastInsertRowid, `${slug}: ${term}`);
         sendJson(res, 201, { ok: true, id: Number(info.lastInsertRowid) });
         return true;
       }
@@ -1759,11 +1658,11 @@ export function createCosmosService({ dataDir, log, getLiveOverviewToday, getLiv
           coverUrl = up.url;
         }
         const platform = safeStr(body.platform, 20) || detectPlatform(clipUrl);
-        const info = cdb.prepare(`
+        const info = await db.qRun(`
           INSERT INTO clips (star_slug, title, platform, url, cover_url, duration, tags, featured, author_nick, status, created_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'approved', ?)
-        `).run(slug, title, platform, clipUrl, coverUrl, duration, tags, featured, admin.display_name || admin.username, tsNow);
-        addAudit(admin, 'create_clip', 'clip', info.lastInsertRowid, `${slug}: ${title}`);
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'approved', ?) RETURNING id
+        `, slug, title, platform, clipUrl, coverUrl, duration, tags, featured, admin.display_name || admin.username, tsNow);
+        await addAudit(admin, 'create_clip', 'clip', info.lastInsertRowid, `${slug}: ${title}`);
         sendJson(res, 201, { ok: true, id: Number(info.lastInsertRowid) });
         return true;
       }
@@ -1785,11 +1684,11 @@ export function createCosmosService({ dataDir, log, getLiveOverviewToday, getLiv
           imageUrl = up.url;
         }
         if (!imageUrl) { sendJson(res, 400, { error: '请上传图片' }); return true; }
-        const info = cdb.prepare(`
+        const info = await db.qRun(`
           INSERT INTO gallery_items (star_slug, kind, title, image_url, aspect, tags, author_nick, source_url, status, created_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'approved', ?)
-        `).run(slug, kind, title, imageUrl, aspect, tags, authorNick, sourceUrl, tsNow);
-        addAudit(admin, 'create_gallery', 'gallery', info.lastInsertRowid, `${slug} [${kind}]: ${title}`);
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'approved', ?) RETURNING id
+        `, slug, kind, title, imageUrl, aspect, tags, authorNick, sourceUrl, tsNow);
+        await addAudit(admin, 'create_gallery', 'gallery', info.lastInsertRowid, `${slug} [${kind}]: ${title}`);
         sendJson(res, 201, { ok: true, id: Number(info.lastInsertRowid), image_url: imageUrl });
         return true;
       }
@@ -1801,13 +1700,13 @@ export function createCosmosService({ dataDir, log, getLiveOverviewToday, getLiv
       const oldPw = String(body.old_password || '');
       const newPw = String(body.new_password || '');
       if (newPw.length < 6) { sendJson(res, 400, { error: '新密码至少 6 位' }); return true; }
-      const row = cdb.prepare('SELECT password_hash FROM admin_users WHERE id = ?').get(admin.id);
+      const row = await db.qGet('SELECT password_hash FROM admin_users WHERE id = ?', admin.id);
       if (!row || !verifyPassword(oldPw, row.password_hash)) {
         sendJson(res, 400, { error: '原密码不正确' });
         return true;
       }
-      cdb.prepare('UPDATE admin_users SET password_hash = ? WHERE id = ?').run(hashPassword(newPw), admin.id);
-      addAudit(admin, 'change_password', 'admin_user', admin.id, '修改个人密码');
+      await db.qRun('UPDATE admin_users SET password_hash = ? WHERE id = ?', hashPassword(newPw), admin.id);
+      await addAudit(admin, 'change_password', 'admin_user', admin.id, '修改个人密码');
       sendJson(res, 200, { ok: true });
       return true;
     }
@@ -1815,7 +1714,7 @@ export function createCosmosService({ dataDir, log, getLiveOverviewToday, getLiv
     // 总站长专属：多水友管理员账号管理
     if (pathname === '/api/admin/users' && req.method === 'GET') {
       if (admin.role !== 'super_admin') { sendJson(res, 403, { error: '仅总站长可管理账号' }); return true; }
-      const users = cdb.prepare('SELECT id, username, display_name, role, allowed_stars, disabled, created_at, last_login_at FROM admin_users ORDER BY id ASC').all()
+      const users = (await db.qAll('SELECT id, username, display_name, role, allowed_stars, disabled, created_at, last_login_at FROM admin_users ORDER BY id ASC'))
         .map((u) => ({ ...u, allowed_stars: safeJsonParse(u.allowed_stars, []), disabled: Number(u.disabled) === 1 }));
       sendJson(res, 200, { users });
       return true;
@@ -1834,11 +1733,11 @@ export function createCosmosService({ dataDir, log, getLiveOverviewToday, getLiv
       if (!username || username.length < 3) { sendJson(res, 400, { error: '用户名至少 3 位英文或数字' }); return true; }
       if (password.length < 6) { sendJson(res, 400, { error: '初始密码至少 6 位' }); return true; }
       try {
-        const info = cdb.prepare(`
+        const info = await db.qRun(`
           INSERT INTO admin_users (username, display_name, password_hash, role, allowed_stars, disabled, created_at)
-          VALUES (?, ?, ?, ?, ?, 0, ?)
-        `).run(username, displayName, hashPassword(password), role, JSON.stringify(role === 'super_admin' ? ['*'] : allowed), Date.now());
-        addAudit(admin, 'create_admin', 'admin_user', info.lastInsertRowid, `${username} (${role})`);
+          VALUES (?, ?, ?, ?, ?, 0, ?) RETURNING id
+        `, username, displayName, hashPassword(password), role, JSON.stringify(role === 'super_admin' ? ['*'] : allowed), Date.now());
+        await addAudit(admin, 'create_admin', 'admin_user', info.lastInsertRowid, `${username} (${role})`);
         sendJson(res, 201, { ok: true, id: Number(info.lastInsertRowid) });
       } catch (e) {
         sendJson(res, 409, { error: '该用户名已存在' });
@@ -1850,25 +1749,25 @@ export function createCosmosService({ dataDir, log, getLiveOverviewToday, getLiv
     if (mau && req.method === 'POST') {
       if (admin.role !== 'super_admin') { sendJson(res, 403, { error: '仅总站长可编辑账号' }); return true; }
       const targetId = Number(mau[1]);
-      const target = cdb.prepare('SELECT * FROM admin_users WHERE id = ?').get(targetId);
+      const target = await db.qGet('SELECT * FROM admin_users WHERE id = ?', targetId);
       if (!target) { sendJson(res, 404, { error: '账号不存在' }); return true; }
       const body = await readJsonBody(req, 16 * 1024);
       if (body.display_name != null) {
-        cdb.prepare('UPDATE admin_users SET display_name = ? WHERE id = ?').run(safeStr(body.display_name, 32) || target.username, targetId);
+        await db.qRun('UPDATE admin_users SET display_name = ? WHERE id = ?', safeStr(body.display_name, 32) || target.username, targetId);
       }
       if (Array.isArray(body.allowed_stars) && target.role !== 'super_admin') {
         const allowed = body.allowed_stars.filter((s) => s === '*' || STAR_BY_SLUG.has(String(s)));
-        cdb.prepare('UPDATE admin_users SET allowed_stars = ? WHERE id = ?').run(JSON.stringify(allowed), targetId);
+        await db.qRun('UPDATE admin_users SET allowed_stars = ? WHERE id = ?', JSON.stringify(allowed), targetId);
       }
       if (typeof body.disabled === 'boolean' && targetId !== admin.id) {
-        cdb.prepare('UPDATE admin_users SET disabled = ? WHERE id = ?').run(body.disabled ? 1 : 0, targetId);
-        if (body.disabled) cdb.prepare('DELETE FROM admin_sessions WHERE admin_id = ?').run(targetId);
+        await db.qRun('UPDATE admin_users SET disabled = ? WHERE id = ?', body.disabled ? 1 : 0, targetId);
+        if (body.disabled) await db.qRun('DELETE FROM admin_sessions WHERE admin_id = ?', targetId);
       }
       if (body.reset_password && String(body.reset_password).length >= 6) {
-        cdb.prepare('UPDATE admin_users SET password_hash = ? WHERE id = ?').run(hashPassword(String(body.reset_password)), targetId);
-        cdb.prepare('DELETE FROM admin_sessions WHERE admin_id = ?').run(targetId);
+        await db.qRun('UPDATE admin_users SET password_hash = ? WHERE id = ?', hashPassword(String(body.reset_password)), targetId);
+        await db.qRun('DELETE FROM admin_sessions WHERE admin_id = ?', targetId);
       }
-      addAudit(admin, 'update_admin', 'admin_user', targetId, target.username);
+      await addAudit(admin, 'update_admin', 'admin_user', targetId, target.username);
       sendJson(res, 200, { ok: true });
       return true;
     }
@@ -1883,7 +1782,7 @@ export function createCosmosService({ dataDir, log, getLiveOverviewToday, getLiv
       }
       const result = await syncBiliClips(targetSlug);
       if (result.ok) {
-        addAudit(admin, 'sync_bili', 'clips', targetSlug || 'all', `added=${result.added} updated=${result.updated}`);
+        await addAudit(admin, 'sync_bili', 'clips', targetSlug || 'all', `added=${result.added} updated=${result.updated}`);
       }
       sendJson(res, result.ok ? 200 : 500, result);
       return true;
@@ -1891,8 +1790,8 @@ export function createCosmosService({ dataDir, log, getLiveOverviewToday, getLiv
 
     if (pathname === '/api/admin/logs' && req.method === 'GET') {
       const rows = admin.role === 'super_admin'
-        ? cdb.prepare('SELECT * FROM audit_logs ORDER BY id DESC LIMIT 60').all()
-        : cdb.prepare('SELECT * FROM audit_logs WHERE admin_id = ? ORDER BY id DESC LIMIT 40').all(admin.id);
+        ? await db.qAll('SELECT * FROM audit_logs ORDER BY id DESC LIMIT 60')
+        : await db.qAll('SELECT * FROM audit_logs WHERE admin_id = ? ORDER BY id DESC LIMIT 40', admin.id);
       sendJson(res, 200, { logs: rows });
       return true;
     }
@@ -1904,7 +1803,6 @@ export function createCosmosService({ dataDir, log, getLiveOverviewToday, getLiv
   function close() {
     clearTimeout(biliBootTimer);
     clearInterval(biliSyncTimer);
-    try { cdb.close(); } catch {}
   }
 
   return { handleRequest, close, syncBiliClips };
