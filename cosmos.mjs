@@ -661,6 +661,8 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
           github: validGh,
           html_url: validGh ? `https://github.com/${encodeURIComponent(validGh)}` : '',
           link_label: validGh ? 'GitHub' : '',
+          link_url_2: '',
+          link_label_2: '',
           github_url: validGh ? `https://github.com/${encodeURIComponent(validGh)}` : '',
           avatar_proxy: validGh ? `/api/gh-avatar/${encodeURIComponent(validGh)}?v=${avVer}` : '/assets/logo.png',
           contributions: 0,
@@ -739,6 +741,8 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
             github: '',
             html_url: '',
             link_label: '',
+            link_url_2: '',
+            link_label_2: '',
             github_url: '',
             avatar_proxy: '/assets/logo.png',
             contributions: 0,
@@ -779,6 +783,11 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
       } else if (validGh) {
         item.html_url = `https://github.com/${encodeURIComponent(validGh)}`;
         item.link_label = safeStr(row.link_label, 20) || 'GitHub';
+      }
+      const mLink2 = normalizeContributorLink(row.link_url_2);
+      if (mLink2) {
+        item.link_url_2 = mLink2;
+        item.link_label_2 = detectContributorLinkLabel(mLink2, row.link_label_2);
       }
       item.github_url = validGh ? `https://github.com/${encodeURIComponent(validGh)}` : '';
     }
@@ -3660,6 +3669,7 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
         sort_order: Number(r.sort_order) || 100,
         hidden: Number(r.hidden) === 1,
         detected_label: detectContributorLinkLabel(r.link_url, r.link_label),
+        detected_label_2: detectContributorLinkLabel(r.link_url_2, r.link_label_2),
       }));
       sendJson(res, 200, { items });
       return true;
@@ -3679,6 +3689,10 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
       const linkUrl = rawLink ? normalizeContributorLink(rawLink) : '';
       if (rawLink && !linkUrl) { sendJson(res, 400, { error: '跳转链接仅支持 http/https 网址（如 https://space.bilibili.com/...）' }); return true; }
       const linkLabel = safeStr(body.link_label, 20);
+      const rawLink2 = String(body.link_url_2 || '').trim();
+      const linkUrl2 = rawLink2 ? normalizeContributorLink(rawLink2) : '';
+      if (rawLink2 && !linkUrl2) { sendJson(res, 400, { error: '备用链接仅支持 http/https 网址' }); return true; }
+      const linkLabel2 = safeStr(body.link_label_2, 20);
       let avatarUrl = safeImageUrl(body.avatar_url);
       if (body.avatar_data) {
         const up = saveUploadedImage(body.avatar_data);
@@ -3690,9 +3704,9 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
       const hidden = body.hidden ? 1 : 0;
       const nowMs = Date.now();
       const info = await db.qRun(`
-        INSERT INTO community_contributors (name, github, role, note, link_url, link_label, avatar_url, sort_order, hidden, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id
-      `, name, github, role, note, linkUrl, linkLabel, avatarUrl, sortOrder, hidden, nowMs, nowMs);
+        INSERT INTO community_contributors (name, github, role, note, link_url, link_label, link_url_2, link_label_2, avatar_url, sort_order, hidden, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id
+      `, name, github, role, note, linkUrl, linkLabel, linkUrl2, linkLabel2, avatarUrl, sortOrder, hidden, nowMs, nowMs);
       await addAudit(admin, 'create_contributor', 'contributor', info.lastInsertRowid, `${name}${linkUrl ? ' -> ' + linkUrl : ''}`);
       sendJson(res, 201, { ok: true, id: Number(info.lastInsertRowid) });
       return true;
@@ -3746,6 +3760,16 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
         }
       }
       const linkLabel = body.link_label != null ? safeStr(body.link_label, 20) : target.link_label;
+      let linkUrl2 = target.link_url_2 || '';
+      if (body.link_url_2 != null) {
+        const rawLink2 = String(body.link_url_2 || '').trim();
+        linkUrl2 = rawLink2 ? normalizeContributorLink(rawLink2) : '';
+        if (rawLink2 && !linkUrl2) {
+          sendJson(res, 400, { error: '备用链接仅支持 http/https 网址' });
+          return true;
+        }
+      }
+      const linkLabel2 = body.link_label_2 != null ? safeStr(body.link_label_2, 20) : (target.link_label_2 || '');
       let avatarUrl = target.avatar_url;
       if (body.clear_avatar) {
         avatarUrl = '';
@@ -3762,9 +3786,9 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
       const hidden = typeof body.hidden === 'boolean' ? (body.hidden ? 1 : 0) : Number(target.hidden);
       await db.qRun(`
         UPDATE community_contributors
-        SET name = ?, github = ?, role = ?, note = ?, link_url = ?, link_label = ?, avatar_url = ?, sort_order = ?, hidden = ?, updated_at = ?
+        SET name = ?, github = ?, role = ?, note = ?, link_url = ?, link_label = ?, link_url_2 = ?, link_label_2 = ?, avatar_url = ?, sort_order = ?, hidden = ?, updated_at = ?
         WHERE id = ?
-      `, name, github, role, note, linkUrl, linkLabel, avatarUrl, sortOrder, hidden, Date.now(), targetId);
+      `, name, github, role, note, linkUrl, linkLabel, linkUrl2, linkLabel2, avatarUrl, sortOrder, hidden, Date.now(), targetId);
       await addAudit(admin, 'update_contributor', 'contributor', targetId, `${name}${hidden ? ' [隐藏]' : ''}`);
       sendJson(res, 200, { ok: true });
       return true;

@@ -632,6 +632,10 @@
             '<div class="a-field"><label>链接按钮文案（留空自动识别）</label><input class="a-inp" name="link_label" maxlength="20" value="' + esc(ed ? (ed.link_label || '') : '') + '" placeholder="B站主页 / 虎牙直播间 / 抖音主页 / GitHub"></div>' +
           '</div>' +
           '<div class="a-grid-2">' +
+            '<div class="a-field"><label>第二个主页链接（选填）</label><input class="a-inp" name="link_url_2" maxlength="500" value="' + esc(ed ? (ed.link_url_2 || '') : '') + '" placeholder="https://www.douyin.com/user/..."></div>' +
+            '<div class="a-field"><label>第二个按钮文案（留空自动识别）</label><input class="a-inp" name="link_label_2" maxlength="20" value="' + esc(ed ? (ed.link_label_2 || '') : '') + '" placeholder="抖音主页 / B站主页 / 虎牙直播间"></div>' +
+          '</div>' +
+          '<div class="a-grid-2">' +
             '<div class="a-field"><label>GitHub 用户名（选填，用于合并提交数）</label><input class="a-inp" name="github" maxlength="39" value="' + esc(ed ? (ed.github || '') : '') + '" placeholder="非代码贡献者可留空"></div>' +
             '<div class="a-field"><label>排序权重（同组内越小越靠前；GitHub 贡献者始终排在非代码贡献者前）</label><input class="a-inp" type="number" name="sort_order" min="-999" max="9999" value="' + esc(ed && ed.sort_order != null ? ed.sort_order : 100) + '"></div>' +
           '</div>' +
@@ -654,9 +658,11 @@
         (items.length
           ? '<div class="a-list">' + items.map(function (c) {
               var av = c.avatar_url || (c.github ? ('/api/gh-avatar/' + encodeURIComponent(c.github)) : '/assets/logo.png');
-              var linkTag = c.link_url
+              var linkTag = (c.link_url
                 ? '<a class="a-chip is-hot" href="' + esc(c.link_url) + '" target="_blank" rel="noopener noreferrer">' + esc(c.detected_label || '个人主页') + ' ↗</a>'
-                : '';
+                : '') + (c.link_url_2
+                ? '<a class="a-chip is-hot" href="' + esc(c.link_url_2) + '" target="_blank" rel="noopener noreferrer">' + esc(c.detected_label_2 || '主页') + ' ↗</a>'
+                : '');
               return '<div class="a-item">' +
                 '<img class="a-contrib-av" src="' + esc(av) + '" alt="" loading="lazy">' +
                 '<div class="a-item-main">' +
@@ -1079,6 +1085,8 @@
             github: String(fd.get('github') || '').trim(),
             link_url: String(fd.get('link_url') || '').trim(),
             link_label: String(fd.get('link_label') || '').trim(),
+            link_url_2: String(fd.get('link_url_2') || '').trim(),
+            link_label_2: String(fd.get('link_label_2') || '').trim(),
             note: String(fd.get('note') || '').trim(),
             sort_order: Number(fd.get('sort_order')),
             hidden: fd.get('hidden') === 'on',

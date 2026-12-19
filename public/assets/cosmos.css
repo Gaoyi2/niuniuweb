@@ -978,6 +978,16 @@ a:hover > .ni-ico-d, button:hover > .ni-ico-d, a:hover .ni-ico-d { transform: tr
   color: #E2547D;
   background: rgba(251, 114, 153, 0.19);
 }
+.bdr-gh-link.is-douyin {
+  color: #18181B;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(24, 24, 27, 0.08);
+}
+.bdr-gh-link.is-douyin:hover {
+  color: #000000;
+  background: rgba(24, 24, 27, 0.15);
+}
 
 .claim-bar-wrap {
   height: 7px; border-radius: 999px; background: var(--bg-soft); overflow: hidden;

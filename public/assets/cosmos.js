@@ -1224,10 +1224,19 @@
             ? '<a class="bdr-name" href="' + esc(mainUrl) + '" target="_blank" rel="noopener noreferrer">@' + esc(c.name) + '</a>'
             : '<span class="bdr-name">@' + esc(c.name) + '</span>';
           var linkBtns = '';
+          var linkCls = function (u) {
+            return /bilibili\.com|b23\.tv/i.test(u) ? ' is-bili' : (/douyin\.com/i.test(u) ? ' is-douyin' : '');
+          };
+          var linkText = function (u, lb) {
+            return lb || (/bilibili\.com|b23\.tv/i.test(u) ? 'B站主页' : (/douyin\.com/i.test(u) ? '抖音主页' : (/github\.com/i.test(u) ? 'GitHub' : '个人主页')));
+          };
           if (mainUrl) {
-            linkBtns += '<a class="bdr-gh-link' + (isBili ? ' is-bili' : '') + '" href="' + esc(mainUrl) + '" target="_blank" rel="noopener noreferrer">' + esc(mainLabel) + ICO_UR + '</a>';
+            linkBtns += '<a class="bdr-gh-link' + linkCls(mainUrl) + '" href="' + esc(mainUrl) + '" target="_blank" rel="noopener noreferrer">' + esc(mainLabel) + ICO_UR + '</a>';
           }
-          if (c.github_url && !/github\.com/i.test(mainUrl)) {
+          if (c.link_url_2 && c.link_url_2 !== mainUrl) {
+            linkBtns += '<a class="bdr-gh-link' + linkCls(c.link_url_2) + '" href="' + esc(c.link_url_2) + '" target="_blank" rel="noopener noreferrer">' + esc(linkText(c.link_url_2, c.link_label_2)) + ICO_UR + '</a>';
+          }
+          if (c.github_url && !/github\.com/i.test(mainUrl) && !/github\.com/i.test(c.link_url_2 || '')) {
             linkBtns += '<a class="bdr-gh-link" href="' + esc(c.github_url) + '" target="_blank" rel="noopener noreferrer">GitHub' + ICO_UR + '</a>';
           }
           return '<article class="builder-card' + (c.is_founder ? ' is-founder' : '') + '">' +

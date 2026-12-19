@@ -367,6 +367,8 @@ export async function initPgSchema(db, opts = {}) {
       note TEXT NOT NULL DEFAULT '',
       link_url TEXT NOT NULL DEFAULT '',
       link_label TEXT NOT NULL DEFAULT '',
+      link_url_2 TEXT NOT NULL DEFAULT '',
+      link_label_2 TEXT NOT NULL DEFAULT '',
       avatar_url TEXT NOT NULL DEFAULT '',
       sort_order INTEGER NOT NULL DEFAULT 100,
       hidden INTEGER NOT NULL DEFAULT 0,
@@ -424,6 +426,8 @@ export async function initPgSchema(db, opts = {}) {
     ALTER TABLE clips ADD COLUMN IF NOT EXISTS member_verified INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE gallery_items ADD COLUMN IF NOT EXISTS member_id BIGINT NOT NULL DEFAULT 0;
     ALTER TABLE gallery_items ADD COLUMN IF NOT EXISTS member_verified INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE community_contributors ADD COLUMN IF NOT EXISTS link_url_2 TEXT NOT NULL DEFAULT '';
+    ALTER TABLE community_contributors ADD COLUMN IF NOT EXISTS link_label_2 TEXT NOT NULL DEFAULT '';
   `);
 
   // ===== 3. 轻索引（始终建立） =====
