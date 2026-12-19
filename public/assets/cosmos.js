@@ -342,8 +342,15 @@
     var cleanName = s.name.replace(/【牛牛】/g, '');
     var cnt = s.counts || {};
     var cpills = [];
-    if (s.builder && s.builder.name) {
-      cpills.push('<a class="tw-cpill is-builder" href="#builders" title="' + esc((s.builder.note || '社区共建者') + ' · 点击查看贡献榜') + '">由 @' + esc(s.builder.name) + ' 共建</a>');
+    var bl = Array.isArray(s.builders) && s.builders.length ? s.builders : (s.builder ? [s.builder] : []);
+    if (bl.length) {
+      var bText = bl.length === 1
+        ? ('由 @' + bl[0].name + ' 共建')
+        : (bl.length === 2
+          ? ('由 @' + bl[0].name + ' · @' + bl[1].name + ' 共建')
+          : ('@' + bl[0].name + ' 等 ' + bl.length + ' 人共建'));
+      var bTitle = bl.map(function (b) { return '@' + b.name + (b.note ? ('：' + b.note) : ''); }).join(' / ') + ' · 点击查看贡献榜';
+      cpills.push('<a class="tw-cpill is-builder" href="#builders" title="' + esc(bTitle) + '">' + esc(bText) + '</a>');
     }
     if (cnt.clips) cpills.push('<span class="tw-cpill">切片 ' + cnt.clips + '</span>');
     if (cnt.gallery) cpills.push('<span class="tw-cpill">写真 ' + cnt.gallery + '</span>');
@@ -1037,19 +1044,24 @@
     }
 
     var planets = (stars || []).filter(function (s) { return !s.is_core; });
-    var claimed = planets.filter(function (s) { return s.builder && s.builder.name; });
+    var getStarBuilders = function (s) {
+      return Array.isArray(s.builders) && s.builders.length ? s.builders : (s.builder ? [s.builder] : []);
+    };
+    var claimed = planets.filter(function (s) { return getStarBuilders(s).length > 0; });
     if (badgeEl) badgeEl.textContent = claimed.length + ' / ' + planets.length + ' 已共建';
     if (fillEl) fillEl.style.width = Math.max(8, Math.round((claimed.length / Math.max(1, planets.length)) * 100)) + '%';
     if (rosterEl) {
       rosterEl.innerHTML = planets.map(function (s) {
         var cn = s.name.replace(/【牛牛】/g, '');
-        var hasBuilder = !!(s.builder && s.builder.name);
+        var bl = getStarBuilders(s);
+        var hasBuilder = bl.length > 0;
         var href = hasBuilder ? ('/star/' + encodeURIComponent(s.slug)) : 'https://github.com/Soonkeira/niuniuweb/blob/main/CONTRIBUTING.md';
         var ext = hasBuilder ? '' : ' target="_blank" rel="noopener noreferrer"';
         var col = s.card_accent_color || WORLD_ACCENT[s.slug] || s.accent_color || '#18181B';
+        var rightTxt = !hasBuilder ? '待共建' : (bl.length === 1 ? ('@' + bl[0].name) : (bl.length + ' 人共建'));
         return '<a class="claim-item' + (hasBuilder ? ' is-claimed' : '') + '" style="--cl-col:' + esc(col) + '" href="' + esc(href) + '"' + ext + '>' +
           '<span class="cl-l"><i class="cl-dot" aria-hidden="true"></i><b>' + esc(cn) + '</b></span>' +
-          '<span class="cl-r">' + (hasBuilder ? ('@' + esc(s.builder.name)) : '待认领') + '</span>' +
+          '<span class="cl-r">' + esc(rightTxt) + '</span>' +
         '</a>';
       }).join('');
     }

@@ -28,16 +28,30 @@ function loadStarCardConfig(slug) {
     if (/^#[0-9a-fA-F]{6}$/.test(acc)) {
       out.accent_color = acc;
     }
-    if (raw && raw.builder && typeof raw.builder === 'object') {
-      const bName = safeStr(raw.builder.name || raw.builder.github, 32);
-      const bGh = String(raw.builder.github || '').trim().replace(/^@/, '');
-      const bNote = safeStr(raw.builder.note, 64);
-      if (bName) {
-        out.builder = {
+    const rawBuilders = Array.isArray(raw && raw.builders)
+      ? raw.builders
+      : (raw && raw.builder && typeof raw.builder === 'object' ? [raw.builder] : []);
+    if (rawBuilders.length) {
+      const seenB = new Set();
+      const builders = [];
+      for (const b of rawBuilders.slice(0, 20)) {
+        if (!b || typeof b !== 'object') continue;
+        const bName = safeStr(b.name || b.github, 32);
+        const bGh = String(b.github || '').trim().replace(/^@/, '');
+        const bNote = safeStr(b.note, 64);
+        if (!bName) continue;
+        const k = (bGh || bName).toLowerCase();
+        if (seenB.has(k)) continue;
+        seenB.add(k);
+        builders.push({
           name: bName,
           github: /^[a-zA-Z0-9-]{1,39}$/.test(bGh) ? bGh : '',
           note: bNote,
-        };
+        });
+      }
+      if (builders.length) {
+        out.builders = builders;
+        out.builder = builders[0];
       }
     }
     cardCfgCache.set(cleanSlug, { mtimeMs: st.mtimeMs, val: out });
@@ -486,20 +500,31 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
     }
 
     for (const st of stars) {
-      if (st.is_core || !st.builder || !st.builder.name) continue;
-      const item = ensure(st.builder.github || st.builder.name, st.builder.name);
-      if (!item) continue;
+      if (st.is_core) continue;
+      const bList = Array.isArray(st.builders) && st.builders.length ? st.builders : (st.builder ? [st.builder] : []);
+      if (!bList.length) continue;
       const cleanStarName = String(st.name || st.slug).replace(/【牛牛】/g, '');
-      if (!item.stars.some((x) => x.slug === st.slug)) {
-        item.stars.push({
-          slug: st.slug,
-          name: cleanStarName,
-          accent_color: st.card_accent_color || st.accent_color || '#FF6A1A',
-        });
-      }
-      if (!item.is_founder) {
-        item.role = `${cleanStarName} 独立站共建`;
-        if (st.builder.note) item.note = st.builder.note;
+      for (const b of bList) {
+        if (!b || !b.name) continue;
+        const item = ensure(b.github || b.name, b.name);
+        if (!item) continue;
+        if (!item.stars.some((x) => x.slug === st.slug)) {
+          item.stars.push({
+            slug: st.slug,
+            name: cleanStarName,
+            accent_color: st.card_accent_color || st.accent_color || '#FF6A1A',
+          });
+        }
+        if (!item.is_founder) {
+          item.role = item.stars.length > 1
+            ? `${item.stars[0].name} 等 ${item.stars.length} 站共建`
+            : `${cleanStarName} 独立站共建`;
+          if (b.note) {
+            const notes = item.note ? item.note.split(' · ') : [];
+            if (!notes.includes(b.note)) notes.push(b.note);
+            item.note = notes.slice(0, 3).join(' · ');
+          }
+        }
       }
     }
 
@@ -736,6 +761,7 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
       card_accent_color: (cardCfg && cardCfg.accent_color) || '',
       cover_position: (cardCfg && cardCfg.cover_position) || '',
       builder: (cardCfg && cardCfg.builder) || null,
+      builders: (cardCfg && cardCfg.builders) || [],
       tagline: row.tagline,
       bio: row.bio,
       schedule_text: row.schedule_text,
