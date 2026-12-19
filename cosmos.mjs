@@ -1959,9 +1959,9 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
     if (pathname === '/api/admin/me' && req.method === 'GET') {
       const admin = await getAdminFromReq(req);
       if (!admin) { sendJson(res, 401, { error: '未登录' }); return true; }
-      const stars = (await db.qAll('SELECT slug, room_id, name, badge_name, is_core, theme_key, accent_color FROM star_profiles ORDER BY is_core DESC, orbit_tier ASC, orbit_angle ASC'))
+      const stars = (await db.qAll('SELECT slug, room_id, name, badge_name, is_core, theme_key, accent_color FROM star_profiles WHERE is_core = 0 ORDER BY orbit_tier ASC, orbit_angle ASC'))
         .filter((s) => canManageStar(admin, s.slug))
-        .map((s) => ({ ...s, is_core: Number(s.is_core) === 1, avatar_proxy: `/api/room-avatar/${encodeURIComponent(s.room_id)}` }));
+        .map((s) => ({ ...s, is_core: false, avatar_proxy: `/api/room-avatar/${encodeURIComponent(s.room_id)}` }));
       sendJson(res, 200, {
         admin: {
           id: admin.id,

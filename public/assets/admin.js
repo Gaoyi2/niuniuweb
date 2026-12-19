@@ -456,7 +456,7 @@
   }
 
   function renderUsersTab() {
-    var starChecks = '<label class="a-chk"><input type="checkbox" name="stars" value="*"> 全部 10 颗星</label>' +
+    var starChecks = '<label class="a-chk"><input type="checkbox" name="stars" value="*"> 全部 8 座主播站</label>' +
       state.stars.map(function (s) {
         return '<label class="a-chk"><input type="checkbox" name="stars" value="' + esc(s.slug) + '"> ' + esc(s.name.replace(/【牛牛】/g, '')) + '</label>';
       }).join('');
@@ -477,7 +477,7 @@
       '</form>' +
       '<div class="a-card"><h2>已有管理员账号（' + state.users.length + '）</h2><div class="a-list">' +
         state.users.map(function (u) {
-          var scope = u.role === 'super_admin' ? '全站最高权限' : (u.allowed_stars.includes('*') ? '全部 10 颗星' : (u.allowed_stars.map(starNameOf).join('、') || '未分配'));
+          var scope = u.role === 'super_admin' ? '全站最高权限' : (u.allowed_stars.includes('*') ? '全部 8 座主播站' : (u.allowed_stars.map(starNameOf).join('、') || '未分配'));
           return '<div class="a-item"><div class="a-item-main">' +
             '<div class="a-item-head"><b>' + esc(u.display_name) + '</b> <span class="a-chip">' + esc(u.username) + '</span><span class="a-chip is-hot">' + (u.role === 'super_admin' ? '总站长' : '分站编辑') + '</span>' + (u.disabled ? '<span class="a-chip" style="color:var(--danger)">已停用</span>' : '') + '</div>' +
             '<div class="a-item-sub">分管范围：' + esc(scope) + ' · 最近登录：' + fmtTime(u.last_login_at) + '</div>' +
