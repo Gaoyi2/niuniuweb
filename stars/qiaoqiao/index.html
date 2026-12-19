@@ -1,67 +1,163 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="zh-CN">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>乔乔乔大王 · 奶油猫咖漫画站 | 牛牛宇宙</title>
-  <meta name="description" content="乔乔乔大王独立多页奶油猫咖漫画站 — 无畏契约高能切片、高清壁纸、猫咖贴纸册、ihu 词典与猫咖应援墙。">
-  <link rel="icon" type="image/png" href="/assets/logo.png">
-  <link rel="stylesheet" href="/assets/star-modules.css?v=__V_STAR_MOD_CSS__">
-  <link rel="stylesheet" href="/stars/qiaoqiao/style.css">
-</head>
-<body>
-  <div class="cc-topbar">
-    <div class="cc-topbar-inner">
-      <a class="cc-back" href="/"><svg class="ni-ico ni-ico-l" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.5 8H3.5"/><path d="M7.5 4L3.5 8l4 4"/></svg>牛牛宇宙</a>
-      <div class="cc-brand">
-        <span class="cc-issue">VOL.03 · CAT CAFÉ COMIC</span>
-        <strong class="cc-logo">乔乔乔大王</strong>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#fffaf3" />
+    <title>乔乔乔大王 · 乔乔猫咖</title>
+    <meta
+      name="description"
+      content="和乔乔猫一起翻看乔乔乔大王的 Cos 作品、直播切片和照片，给乔乔留一张应援便签。"
+    />
+    <link rel="icon" href="/assets/logo.png" />
+    <link rel="stylesheet" href="/stars/qiaoqiao/style.css?v=__V_CSS__" />
+    <link id="filmStyle" rel="stylesheet" href="/stars/qiaoqiao/cinema.css?v=__V_JS__" />
+    <script src="/stars/qiaoqiao/theme.js?v=__V_JS__"></script>
+    <script defer src="/assets/star-modules.js?v=__V_STAR_MOD_JS__"></script>
+    <script defer src="/assets/member-ui.js"></script>
+    <script defer src="/stars/qiaoqiao/companion.js?v=3-__V_JS__"></script>
+    <script defer src="/stars/qiaoqiao/app.js?v=__V_JS__"></script>
+  </head>
+  <body>
+    <svg
+      width="0"
+      height="0"
+      style="position: absolute"
+      aria-hidden="true"
+      xmlns="http://www.w3.org/2000/svg"
+    >
+      <defs>
+        <symbol id="kitty" viewBox="0 0 148 140">
+          <g stroke="#372431" stroke-width="3.3" stroke-linecap="round" stroke-linejoin="round">
+            <path fill="#ffd965" d="M52 35 43 9 63 20 73 4 85 20 107 10 96 37Z" />
+            <path fill="#ff8bab" d="m73 16 6 7-6 6-6-6Z" stroke-width="1.8" />
+            <path
+              fill="#fffbf2"
+              d="M19 67Q11 15 26 21L54 40Q73 35 95 40L121 21Q135 15 128 68C154 112 109 124 74 123C32 123-4 107 19 67Z"
+            />
+            <path fill="#ffb3c7" stroke="none" d="M25 55 24 32 45 46ZM104 46 124 32 122 55Z" />
+            <path
+              fill="#ffcbda"
+              stroke-width="2"
+              d="M52 41Q74 34 97 41Q96 55 77 60L80 51Q72 57 61 56L65 49Q58 53 47 52Z"
+            />
+            <g fill="#392530">
+              <rect x="29" y="61" width="39" height="27" rx="12" />
+              <rect x="80" y="61" width="39" height="27" rx="12" />
+              <path d="M68 69 Q74 65 80 69M20 63 29 68M119 68 128 63" fill="none" />
+            </g>
+            <path stroke="#fffaf3" stroke-width="4" d="m38 75 8-8m-3 13 5-5m42 0 8-8m-3 13 5-5" />
+            <path fill="none" d="M64 96q5 9 10 0 5 9 10 0M4 80l15 4M6 98l14-3m108-11 16-4m-16 15 14 3" />
+            <path stroke="#ff94ab" stroke-width="7" d="M36 96h11m54 0h11" />
+            <path
+              fill="#fffbf2"
+              d="M29 128c-11-11 8-31 24-20 12 8 10 22-2 24q-14 2-22-4Zm90 0c11-11-8-31-24-20-12 8-10 22 2 24q14 2 22-4Z"
+            />
+            <path fill="none" stroke-width="2" d="m36 123-1 7m9-6-1 7m69-8 1 7m-9-6 1 7" />
+          </g>
+        </symbol>
+        <symbol id="spark" viewBox="0 0 72 92">
+          <path
+            fill="#ffdd67"
+            stroke="#402836"
+            stroke-width="2.5"
+            stroke-linejoin="round"
+            d="M42 3Q45 34 69 37Q45 41 42 72Q37 42 13 37Q37 34 42 3Z"
+          />
+          <path
+            fill="white"
+            stroke="#402836"
+            stroke-width="2.5"
+            d="M15 58 19 71 31 75 19 79 15 90 11 79 2 75 11 71Z"
+          />
+        </symbol>
+      </defs>
+    </svg>
+    <div id="daylight" aria-hidden="true"></div>
+    <header>
+      <div class="shell top">
+        <a href="#/home" class="logo">
+          <svg class="cafe-only" aria-hidden="true"><use href="#kitty" /></svg>
+          <svg class="film-only" aria-hidden="true" viewBox="0 0 54 54" fill="none">
+            <path d="M23 5A23 23 0 1 0 49 32C30 46 8 22 23 5" fill="#ffe3a3" />
+            <path
+              d="M17 29Q18 24 22 22L22 13L29 19Q32 18 36 19L43 14L42 24C49 35 34 39 25 35Z"
+              fill="#fff5d9"
+              stroke="#121d3c"
+              stroke-width="1.8"
+            />
+            <path
+              d="M27 26v2m10-2v2m-7 2q1 2 2 0 1 2 2 0"
+              stroke="#192346"
+              stroke-linecap="round"
+              stroke-width="1.7"
+            />
+            <path
+              d="M34 2l1.5 5.5L41 9l-5.5 1.5L34 16l-1.5-5.5L27 9l5.5-1.5Z M48 13l1 3 3 1-3 1-1 3-1-3-3-1 3-1Z"
+              fill="#ffe3a3"
+            />
+          </svg>
+          <span data-brand>乔乔猫咖</span>
+        </a>
+        <nav class="nav" aria-label="主导航">
+          <a href="#/home">首页</a><a href="#/works">Cos 作品</a><a href="#/clips">切片</a>
+          <a href="#/gallery">相册</a><a href="#/archive">档案</a><a href="#/wall">应援墙</a>
+        </nav>
+        <div class="outer">
+          <a href="/">← 牛牛宇宙</a><a href="/data#/room/31442620">数据档案</a>
+          <button type="button" id="sceneSwitch" aria-label="切换主题">
+            <svg
+              viewBox="0 0 24 24"
+              width="19"
+              height="19"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.7"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d="m8 3-6 4 3 5 2-1v10h10V11l2 1 3-5-6-4c-1 4-7 4-8 0Z" />
+              <path
+                d="m12 10 .85 2.15L15 13l-2.15.85L12 16l-.85-2.15L9 13l2.15-.85Z"
+                fill="currentColor"
+                stroke="none"
+              /></svg
+            ><span>换肤</span>
+          </button>
+          <a class="write" href="#/submit">＋ 投稿</a>
+        </div>
       </div>
-      <div class="cc-top-right">
-        <span class="cc-live-badge" id="ccLive"><i></i>读取直播状态…</span>
-        <a class="cc-huya" href="https://www.huya.com/31442620" target="_blank" rel="noopener noreferrer">虎牙 31442620<svg class="ni-ico ni-ico-ur" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.8 11.2L11.2 4.8"/><path d="M5.8 4.8h5.4v5.4"/></svg></a>
+    </header>
+    <div id="network" role="status" hidden></div>
+    <main class="shell" id="view" tabindex="-1">
+      <p class="empty">乔乔猫正在整理相册…</p>
+    </main>
+    <footer class="shell end">
+      <span><span data-brand>乔乔猫咖</span>　/　ihu 粉丝站</span>
+      <a href="/">牛牛宇宙</a><a href="/data#/room/31442620">虎牙数据档案</a>
+      <a href="#/archive">公告与开播时间</a><a href="/admin">站务</a>
+      <button id="up">回到顶部 ↑</button>
+    </footer>
+    <dialog id="light" aria-labelledby="caption">
+      <div class="row">
+        <h2 id="caption"></h2>
+        <button aria-label="关闭大图" id="close">×</button>
       </div>
-    </div>
-  </div>
-
-  <header class="cc-nav-wrap">
-    <nav class="cc-nav" aria-label="分镜频道导航">
-      <a href="#/home" data-route="home"><span>EP.01</span>首页</a>
-      <a href="#/archive" data-route="archive"><span>EP.02</span>档案入坑</a>
-      <a href="#/clips" data-route="clips"><span>EP.03</span>切片与表情</a>
-      <a href="#/gallery" data-route="gallery"><span>EP.04</span>写真画廊</a>
-      <a href="#/wall" data-route="wall"><span>EP.05</span>应援留言墙</a>
-      <a href="#/submit" data-route="submit"><span>EP.06</span>水友投稿</a>
-    </nav>
-  </header>
-
-  <main class="cc-stage" id="ccView">
-    <div class="cc-loading">正在翻开乔乔的奶油猫咖分镜册…</div>
-  </main>
-
-  <footer class="cc-footer">
-    <span>乔乔乔大王 · 独立猫咖漫画站</span>
-    <span><a href="/data">数据观测台</a> · <a href="/admin">星域后台</a> · <a href="/">返回双星主宇宙</a></span>
-  </footer>
-
-  <dialog class="cc-dialog" id="submitDialog">
-    <div class="cd-head">
-      <h3 id="sdTitle">投稿到猫咖漫画站</h3>
-      <button type="button" class="cd-x" id="sdClose" aria-label="关闭">✕</button>
-    </div>
-    <form class="cd-body" id="submitForm"></form>
-  </dialog>
-
-  <dialog class="cc-dialog cc-dialog-wide" id="lightboxDialog">
-    <div class="cd-head">
-      <h3 id="lbTitle">大图预览</h3>
-      <button type="button" class="cd-x" id="lbClose" aria-label="关闭">✕</button>
-    </div>
-    <div class="cd-lb" id="lbBody"></div>
-  </dialog>
-
-  <div class="cc-toast" id="ccToast" hidden></div>
-  <script src="/assets/star-modules.js?v=__V_STAR_MOD_JS__" defer></script>
-  <script src="/stars/qiaoqiao/app.js" defer></script>
-</body>
+      <div class="photo-frame"><img id="full" class="light-photo" alt="" /></div>
+      <div class="row">
+        <button id="prev">← 上一张</button><a id="download" download>保存原图 ↓</a
+        ><button id="next">下一张 →</button>
+      </div>
+    </dialog>
+    <dialog id="exhibit" aria-label="镜头里的惜乔 · 沉浸观展">
+      <div id="showroom"></div>
+      <button id="leaveShow" aria-label="退出观展">×</button>
+      <button class="ex-prev" data-step="-1" aria-label="上一张作品">←</button>
+      <button class="ex-next" data-step="1" aria-label="下一张作品">→</button>
+    </dialog>
+    <button id="buddy" aria-label="打开乔乔猫小窝" title="点开乔乔猫 · 拖动换位置 · 方向键微调"></button>
+    <dialog id="nest" aria-labelledby="nestTitle"></dialog>
+    <div id="taskNotice" role="status" hidden></div>
+    <div id="toast" role="status" hidden></div>
+  </body>
 </html>

@@ -1,0 +1,1013 @@
+// 会员养成由服务器结算，游客存档与设备布局保存在本机。
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const buddy = $('buddy'),
+    nest = $('nest'),
+    layer = $('daylight');
+  const memory = new Map();
+  const prefix = 'qiaoqiao.companion.v1.';
+  let persistent = true;
+  const read = (k) => {
+    try {
+      return JSON.parse(localStorage.getItem(prefix + k)) ?? memory.get(k);
+    } catch {
+      return memory.get(k);
+    }
+  };
+  function write(k, v) {
+    memory.set(k, v);
+    try {
+      localStorage.setItem(prefix + k, JSON.stringify(v));
+    } catch {
+      persistent = false;
+    }
+  }
+  const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+  const day = () => {
+    const d = new Date();
+    return [d.getFullYear(), d.getMonth() + 1, d.getDate()].join('-');
+  };
+  // 与首页胶片共用北京时间日期，独立于宠物的游客存档。
+  const photoDay = () => new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
+  let album = [],
+    wallTimer,
+    painted = '',
+    generation = 0;
+  function wallpaper() {
+    if (!album.length) return;
+    const today = photoDay(),
+      last = read('background');
+    let pick = last?.image;
+    if (
+      (last?.day !== today && last?.day !== today.split('-').map(Number).join('-')) ||
+      !album.includes(pick)
+    ) {
+      const next = album.filter((src) => src !== pick);
+      pick = next[Math.floor(Math.random() * next.length)] || album[0];
+      write('background', { image: pick, day: today });
+    }
+    if (pick === painted) return;
+    const img = new Image(),
+      seq = ++generation;
+    img.onload = () => {
+      if (seq !== generation) return;
+      painted = pick;
+      layer.replaceChildren(img);
+      // 仅在图片加载成功后替换，各页面沿用同一张已加载的照片。
+      const root = document.documentElement;
+      root.style.setProperty('--daily-image', 'url(' + JSON.stringify(img.src) + ')');
+      root.style.setProperty('--daily-aspect', String(img.naturalWidth / img.naturalHeight));
+      root.dataset.photoShape = img.naturalWidth < img.naturalHeight ? 'portrait' : 'landscape';
+    };
+    img.onerror = () => {
+      if (seq !== generation) return;
+      album = album.filter((s) => s !== pick);
+      wallpaper();
+    };
+    img.alt = '';
+    img.decoding = 'async';
+    img.src = pick;
+  }
+  window.QiaoPet = {
+    photoDay,
+    setAlbum(list, initial = false) {
+      album = [...new Set(list.filter(Boolean))];
+      clearTimeout(wallTimer);
+      // 当日已选图优先。新的随机选择等站内相册到达后再做。
+      if (initial) {
+        const saved = read('background');
+        if (saved?.day !== photoDay() || !album.includes(saved.image)) {
+          wallTimer = setTimeout(wallpaper, 5000);
+          return;
+        }
+      }
+      wallpaper();
+    },
+  };
+  const clothing = {
+    hat: [
+      ['皇冠', 1],
+      ['桃心结', 1],
+      ['贝雷帽', 1],
+      ['兔耳朵', 2],
+      ['小夜巫', 4],
+      ['蓝莓帽', 8],
+    ],
+    eyes: [
+      ['墨镜', 1],
+      ['星星眼', 1],
+      ['圆眼镜', 1],
+      ['爱心镜', 3],
+      ['草莓镜', 9],
+    ],
+    neck: [
+      ['原味', 1],
+      ['领结', 1],
+      ['铃铛', 1],
+      ['冬日围巾', 5],
+    ],
+    fur: [
+      ['奶油', 1],
+      ['橘子', 1],
+      ['奶茶', 1],
+      ['樱花', 2],
+      ['薄荷', 6],
+      ['月光紫', 7],
+      ['金虎', 10],
+    ],
+  };
+  const slotName = { hat: '头饰', eyes: '眼睛', neck: '颈饰', fur: '毛色' };
+  const colors = ['#fffbf2', '#ffd398', '#d8b698', '#ffd5e6', '#c3eddb', '#e1d6ff', '#ffd678'];
+  const levels = [
+    '初次见面',
+    '蹭蹭掌心',
+    '悄悄跟班',
+    '窗边玩伴',
+    '心有灵犀',
+    '甜心搭档',
+    '贴身守卫',
+    '形影不离',
+    '闪耀明星',
+    '猫咖挚友',
+  ];
+  const rewards = [
+    '兔耳朵和樱花毛色',
+    '爱心镜',
+    '小夜巫帽',
+    '冬日围巾',
+    '薄荷毛色',
+    '月光紫毛色',
+    '蓝莓贝雷帽',
+    '草莓眼镜',
+    '金色虎纹',
+  ];
+  const actions = {
+    pat: ['摸摸', '呼噜呼噜，摸到我喜欢的地方啦！'],
+    feed: ['喂虎粮', '谢谢你的小鱼干！'],
+    play: ['逗猫', '再陪我玩一会儿吧！'],
+  };
+  const tasks = {
+    clip: ['看切片', 3, '#/clips', '看一条直播切片'],
+    dy: ['看抖音', 3, '#/works', '看乔乔的抖音作品或主页'],
+    submit: ['投稿', 2, '#/submit', '成功发布一份作品'],
+    note: ['留言', 2, '#/wall', '成功贴一张应援便签'],
+  };
+  // 一份虎粮提供一点成长，每天最多三点。第十级还需满 90 个喂养日和三个自然月。
+  const threshold = [0, 3, 12, 24, 45, 75, 108, 150, 210, 270];
+  function threeMonthsFrom(start) {
+    const d = new Date(start);
+    const last = new Date(d.getFullYear(), d.getMonth() + 4, 0).getDate();
+    d.setDate(1);
+    d.setMonth(d.getMonth() + 3);
+    d.setDate(Math.min(new Date(start).getDate(), last));
+    return d.getTime();
+  }
+  function level() {
+    if (memberMode() && cloud) return cloud.level;
+    const lv = threshold.filter((t) => state.xp >= t).length;
+    if (lv === 10 && (!state.began || state.days < 90 || Date.now() < threeMonthsFrom(state.began))) return 9;
+    return lv;
+  }
+  function feed() {
+    if (state.counts.feed >= 3) return '今天已喂满 3 次，剩下的虎粮留到明天。';
+    if (state.food < 1) return '虎粮吃完啦，去「赚虎粮」做任务吧。';
+    if (!state.began) state.began = Date.now();
+    if (!state.counts.feed) state.days++;
+    state.food--;
+    state.xp = Math.min(270, state.xp + 1);
+    return '';
+  }
+  const taskNotice = $('taskNotice');
+  let flashTimeout,
+    watch = null;
+  function flash(text) {
+    clearTimeout(flashTimeout);
+    const destination = document.querySelector('dialog[open]') || document.body;
+    if (taskNotice.parentElement !== destination) destination.append(taskNotice);
+    taskNotice.textContent = text;
+    taskNotice.hidden = false;
+    flashTimeout = setTimeout(() => (taskNotice.hidden = true), 4400);
+  }
+  function earn(type, account) {
+    if (!key || key !== account || !Object.hasOwn(tasks, type)) return;
+    if (memberMode()) {
+      if (!canAct()) return;
+      const viewing = type === 'clip' || type === 'dy';
+      return syncPet(viewing ? { action: 'finish', task: type } : null, account, (data, previous) => {
+        const reward = viewing
+          ? data.earned
+          : !previous?.state.done[type] && data.state.done[type]
+            ? tasks[type][1]
+            : 0;
+        if (reward) cloudNote(tasks[type][0] + '完成，虎粮 +' + reward + '，现有 ' + state.food + ' 份');
+      });
+    }
+    // 从该账号最新存档结算，避免在多个标签重复领取同一项。
+    const apply = () => {
+      if (key !== account) return;
+      restore();
+      if (state.done[type]) return;
+      state.done[type] = true;
+      state.food += tasks[type][1];
+      commit();
+      const message = tasks[type][0] + '完成，虎粮 +' + tasks[type][1] + '，现有 ' + state.food + ' 份';
+      if (nest.open) {
+        notice = message;
+        panel();
+      } else flash(message);
+    };
+    if (navigator.locks) navigator.locks.request('qiaoqiao-food-' + account, apply);
+    else apply();
+  }
+  // 只记录从本站作品入口离开、返回的时间。不读取其他网站的浏览内容。
+  function startWatch(e) {
+    if (e.defaultPrevented || !key || e.button > 1) return;
+    const a = e.target.closest('a[target="_blank"]');
+    if (!a) return;
+    const link = new URL(a.href);
+    if (!['http:', 'https:'].includes(link.protocol) || link.origin === location.origin) return;
+    const isDouyin =
+      link.hostname === 'www.douyin.com' && /^\/(?:(?:video|note)\/\d+|user\/[\w-]+)/.test(link.pathname);
+    const type = a.closest('.clip') ? 'clip' : isDouyin ? 'dy' : '';
+    if (type) {
+      startTimer(type);
+      watch = { type, account: key, click: Date.now(), left: 0 };
+    }
+  }
+  function depart() {
+    if (watch && !watch.left) {
+      if (Date.now() - watch.click > 8000) {
+        watch = null;
+        return;
+      }
+      watch.left = Date.now();
+    }
+  }
+  async function returnFromWork() {
+    if (document.hidden) return;
+    const checked = identityCheck();
+    if (!watch?.left) return;
+    const pending = watch;
+    watch = null;
+    const elapsed = Date.now() - pending.left;
+    if (elapsed < 10000) {
+      if (!state.done[pending.type]) flash('观看满 10 秒后回到猫咖，即可领虎粮。');
+      return;
+    }
+    await checked;
+    earn(pending.type, pending.account);
+  }
+  document.addEventListener('click', startWatch);
+  document.addEventListener('auxclick', startWatch);
+  window.addEventListener('blur', depart);
+  window.addEventListener('focus', returnFromWork);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) depart();
+    else {
+      returnFromWork();
+      wallpaper();
+    }
+  });
+  const playback = new WeakMap();
+  document.addEventListener(
+    'timeupdate',
+    (e) => {
+      const v = e.target;
+      if (!v.matches?.('.clip video') || document.hidden || v.paused) return;
+      let record = playback.get(v);
+      if (!record || record.account !== key || record.date !== state.date) {
+        record = { last: v.currentTime, played: 0, account: key, date: state.date };
+        startTimer('clip');
+      }
+      const delta = v.currentTime - record.last;
+      if (delta > 0 && delta < 1) record.played += delta;
+      record.last = v.currentTime;
+      playback.set(v, record);
+      if (record.played >= 10 && !state.done.clip && !record.claimed) {
+        record.claimed = true;
+        earn('clip', record.account);
+      }
+    },
+    true,
+  );
+  // 公共模块收到成功响应后才会 reset 对应表单。每次提交只监听该表单，失败不计奖。
+  const pendingForms = new WeakMap();
+  document.addEventListener(
+    'submit',
+    (e) => {
+      const form = e.target;
+      if (!['smWallForm', 'smSubmitForm'].includes(form.id)) return;
+      if (memberMode() && pendingLegacy) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        cloudNote('请先打开乔乔猫选择存档，再提交作品或留言。');
+        return;
+      }
+      const account = key;
+      if (pendingForms.has(form)) form.removeEventListener('reset', pendingForms.get(form));
+      const complete = () => {
+        if (account) earn(form.id === 'smWallForm' ? 'note' : 'submit', account);
+      };
+      pendingForms.set(form, complete);
+      form.addEventListener('reset', complete, { once: true });
+    },
+    true,
+  );
+  function pantry() {
+    return `<div class="missions">${Object.entries(tasks)
+      .map(
+        ([id, [label, bowls, href, desc]]) =>
+          `<a href="${href}" class="${state.done[id] ? 'complete' : ''}"><span>${label}<small>${desc}</small></span><b>${state.done[id] ? '✓ 已领' : '+' + bowls + ' 份　→'}</b></a>`,
+      )
+      .join('')}</div>
+      <p class="care-tip">${memberMode() ? '北京时间' : '本地时间'}每天零点刷新，每项限领一次。站内切片播放满 10 秒即可领取。外站无法核实播放时长，从这里打开切片、抖音原作或乔乔的抖音主页，离开本页满 10 秒再回来即可领取。</p>
+      <p class="care-tip">虎粮可累积，每天最多喂 3 份。累计喂养 90 天、成长值达到 270 且首次喂养满 3 个自然月后达到 10 级。中断不会掉级。</p>`;
+  }
+
+  let key = '',
+    state,
+    tab = 'care',
+    notice = '',
+    guest = clamp(Number(read('guest')) || 1, 1, 3),
+    identity = '',
+    drag = null,
+    identityRequest = null;
+
+  function defaultPet() {
+    return {
+      xp: 0,
+      food: 3,
+      days: 0,
+      began: 0,
+      done: {},
+      hunger: 65,
+      joy: 68,
+      last: Date.now(),
+      date: day(),
+      counts: { pat: 0, feed: 0, play: 0 },
+      outfit: { hat: 0, eyes: 0, neck: 0, fur: 0 },
+      x: 1,
+      y: 1,
+      fade: 8,
+      mini: false,
+    };
+  }
+  function settle() {
+    const hours = Math.floor((Date.now() - state.last) / 3600000);
+    if (hours > 0) {
+      state.hunger = Math.max(10, state.hunger - 4 * hours);
+      state.joy = Math.max(10, state.joy - 3 * hours);
+      state.last += hours * 3600000;
+    }
+    if (state.date !== day()) {
+      state.date = day();
+      state.counts = defaultPet().counts;
+      state.done = {};
+    }
+  }
+  function restore() {
+    state = defaultPet();
+    const old = read(key);
+    if (!old || typeof old !== 'object') return;
+    for (const [k, max] of Object.entries({
+      xp: 270,
+      food: 100000,
+      days: 100000,
+      began: Date.now(),
+      hunger: 100,
+      joy: 100,
+      last: Date.now(),
+      fade: 14,
+      x: 1,
+      y: 1,
+    })) {
+      if (Number.isFinite(old[k])) state[k] = clamp(old[k], 0, max);
+    }
+    if (!Number.isFinite(old.food)) {
+      // 初版互动存档保留已选装扮和可用进度，新的计时从首次实际喂粮开始。
+      state.xp = Math.min(state.xp, 75);
+      old.counts = { ...old.counts, feed: 0 };
+    }
+    if (old.date === day()) for (const t in tasks) if (old.done?.[t] === true) state.done[t] = true;
+    state.mini = old.mini === true;
+    if (old.date === day())
+      for (const a in actions) state.counts[a] = clamp(Math.floor(Number(old.counts?.[a]) || 0), 0, 3);
+    for (const k in clothing) {
+      const i = old.outfit?.[k];
+      if (Number.isInteger(i) && clothing[k][i]?.[1] <= level()) state.outfit[k] = i;
+    }
+    settle();
+  }
+
+  // 站点可独立部署前端。只有首次读取明确返回 404 时，才按账号使用本机存档。
+  let hasPetApi = true;
+  const memberMode = () => hasPetApi && key.startsWith('member.');
+  let cloud = null,
+    syncFailed = false,
+    pendingLegacy = null,
+    chain = Promise.resolve();
+  const petUrl = '/api/member/qiaoqiao-pet';
+  function device() {
+    const { x, y, fade, mini } = state;
+    return { x, y, fade, mini };
+  }
+  function commit() {
+    if (key) {
+      if (memberMode()) write('device.' + key, device());
+      else write(key, state);
+    }
+    draw();
+  }
+  function switchPet(next, name) {
+    identity = name;
+    if (key === next) {
+      if (!memberMode() && state.date !== day()) {
+        settle();
+        commit();
+        if (nest.open) panel();
+      } else if (level() !== drawnLevel) {
+        draw();
+        if (nest.open) panel();
+      }
+      return;
+    }
+    drag = null;
+    watch = null;
+    key = next;
+    cloud = null;
+    syncFailed = false;
+    pendingLegacy = null;
+    notice = '';
+    tab = 'care';
+    taskNotice.hidden = true;
+    if (memberMode()) {
+      const previous = read('device.' + key) || read(key);
+      state = defaultPet();
+      for (const k of ['x', 'y', 'fade'])
+        if (Number.isFinite(previous?.[k])) state[k] = clamp(previous[k], 0, k === 'fade' ? 14 : 1);
+      state.mini = previous?.mini === true;
+    } else restore();
+    draw();
+    if (nest.open) panel();
+  }
+  function legacyChoice() {
+    for (const k of [key, 'guest.' + guest, 'offline']) {
+      const old = read(k);
+      if (!old || read('imported.' + k) || !old.outfit) continue;
+      if (
+        !old.xp &&
+        old.food === 3 &&
+        !Object.values(old.outfit).some(Boolean) &&
+        !Object.keys(old.done || {}).length
+      )
+        continue;
+      return {
+        key: k,
+        name: k === key ? '本机会员存档' : k === 'offline' ? '离线小窝' : '游客小窝 ' + guest,
+        old,
+      };
+    }
+    return null;
+  }
+  function cloudNote(message) {
+    if (nest.open) {
+      notice = message;
+      panel();
+    } else flash(message);
+  }
+  // 仅排队发送动作。任何设备都不直接回写整份会员存档。
+  function syncPet(body = null, account = key, after = null) {
+    if (!memberMode() || key !== account) return;
+    chain = chain.then(async () => {
+      if (key !== account || !memberMode()) return;
+      const memberId = Number(account.split('.')[1]);
+      const previous = cloud;
+      try {
+        const response = await fetch(petUrl, {
+          method: body ? 'POST' : 'GET',
+          cache: 'no-store',
+          credentials: 'same-origin',
+          headers: body ? { 'Content-Type': 'application/json' } : {},
+          body: body ? JSON.stringify({ ...body, memberId }) : undefined,
+          signal: AbortSignal.timeout(8500),
+          keepalive: body?.action === 'begin',
+        });
+        if (key !== account) return;
+        if (response.status === 401) {
+          switchPet('guest.' + guest, '游客小窝 ' + guest);
+          return;
+        }
+        if (!body && !previous && response.status === 404) {
+          hasPetApi = false;
+          syncFailed = false;
+          restore();
+          draw();
+          if (nest.open) panel();
+          return;
+        }
+        if (!response.ok) {
+          if (body && [400, 409].includes(response.status)) {
+            const error = await response.json();
+            if (key !== account) return;
+            cloudNote(error.error || '操作未完成，正在刷新。');
+            if (response.status === 409) identityCheck();
+            return;
+          }
+          throw Error('cloud unavailable');
+        }
+        const data = await response.json();
+        if (key !== account) return;
+        if (data.memberId !== memberId || !data.state || !Number.isSafeInteger(data.revision))
+          throw Error('invalid snapshot');
+        if (previous && data.revision < previous.revision) return;
+        const recovered = syncFailed;
+        cloud = data;
+        syncFailed = false;
+        pendingLegacy = data.revision === 0 ? legacyChoice() : null;
+        state = { ...data.state, ...device() };
+        if (!drag) draw();
+        if (
+          nest.open &&
+          (body ||
+            recovered ||
+            !previous ||
+            previous.revision !== data.revision ||
+            previous.level !== data.level ||
+            previous.state.date !== state.date ||
+            previous.state.last !== state.last)
+        )
+          panel();
+        if (after) after(data, previous);
+      } catch {
+        if (key !== account) return;
+        syncFailed = true;
+        if (body) cloudNote('暂时无法确认结果，请重新同步后查看。');
+        else if (nest.open) panel();
+      }
+    });
+    return chain;
+  }
+  function canAct() {
+    if (!memberMode()) return true;
+    if (syncFailed || !cloud) {
+      cloudNote('正在连接云端，请稍后重试。');
+      identityCheck();
+      return false;
+    }
+    if (pendingLegacy) {
+      cloudNote('请先打开乔乔猫，选择是否继承本机存档。');
+      return false;
+    }
+    return true;
+  }
+  function startTimer(type) {
+    if (memberMode() && canAct() && !state.done[type]) syncPet({ action: 'begin', task: type });
+  }
+  function syncStatus() {
+    if (!memberMode()) return '';
+    if (syncFailed)
+      return '<div class="sync-box">云端暂时不可用，已暂停养成。<button data-cloud="retry">重新同步</button></div>';
+    if (!cloud) return '<p class="care-tip">正在读取会员存档…</p>';
+    if (pendingLegacy) {
+      const xp = Number(pendingLegacy.old.xp) || 0,
+        food = Number(pendingLegacy.old.food) || 0;
+      return `<div class="sync-box"><b>带乔乔猫一起搬家？</b><p>${pendingLegacy.name} · ${xp} 点成长 · ${food} 份虎粮</p><p>首次建档只能选择一次，原存档会留在这台设备上。</p><div class="tools"><button data-cloud="import">继承到云端</button><button data-cloud="create">全新开始</button></div></div>`;
+    }
+    return '';
+  }
+  function identityCheck() {
+    if (!identityRequest)
+      identityRequest = loadIdentity().finally(() => {
+        identityRequest = null;
+      });
+    return identityRequest;
+  }
+  async function loadIdentity() {
+    try {
+      const response = await fetch('/api/member/me', {
+        cache: 'no-store',
+        credentials: 'same-origin',
+        signal: AbortSignal.timeout(6500),
+      });
+      if (!response.ok) throw Error();
+      const who = await response.json();
+      if (who.logged_in === true && Number.isSafeInteger(who.member?.id) && who.member.id > 0) {
+        switchPet('member.' + who.member.id, who.member.display_name || who.member.username || '已登录会员');
+        await syncPet();
+      } else if (who.logged_in === false) switchPet('guest.' + guest, '游客小窝 ' + guest);
+      else throw Error();
+    } catch {
+      if (memberMode()) {
+        syncFailed = true;
+        if (nest.open) panel();
+      } else switchPet('offline', '离线小窝');
+    }
+  }
+  window.addEventListener('nn-member-change', async () => {
+    // 登录变化可能发生在旧账号的请求期间，必须再读取一次最新身份。
+    await identityRequest;
+    await identityCheck();
+  });
+
+  // 分层矢量造型。全站浮窗和衣柜预览共用同一只猫。
+  function sprite() {
+    const { hat, eyes, neck, fur } = state.outfit;
+    const hats = [
+      '<path fill="#ffd965" d="M52 35 43 9 63 20 73 4 85 20 107 10 96 37Z"/><path fill="#ff8bab" d="m73 16 6 7-6 6-6-6Z" stroke-width="1.8"/>',
+      '<g fill="#fa7295" transform="rotate(-12 74 23)"><path d="M73 25Q38-4 43 26T73 25Q105-4 105 25T73 25"/><circle cx="74" cy="26" r="9" fill="#ffe780"/></g>',
+      '<path d="M42 39C18 6 108-4 112 18Q119 31 103 39Z" fill="#ad3456"/><path d="M72 12 66 5M50 31Q81 22 100 29" fill="none"/><circle cx="95" cy="18" r="5" fill="#ffe789"/>',
+      '<path fill="#fff9ef" d="M53 40Q18-1 39-4Q52-4 62 38M84 38Q96-11 111-4Q126 2 94 41"/><path d="m40 8 13 20m54-20L95 28" stroke="#fa9ab1" stroke-width="6"/>',
+      '<path fill="#8864b5" d="M35 39 59 2 103-6 87 9 109 37Z"/><path fill="#ffc34f" d="M41 27 101 25 106 40 34 38Z"/><ellipse fill="#5b467f" cx="72" cy="39" rx="51" ry="7"/><circle cx="102" cy="-5" r="6" fill="#ffef85"/>',
+    ];
+    hats.push(hats[2].replace('#ad3456', '#6b6abc'));
+    const glasses = [
+      '<g fill="#392530"><rect x="29" y="61" width="39" height="27" rx="12"/><rect x="80" y="61" width="39" height="27" rx="12"/><path d="M68 69Q74 65 80 69M20 63 29 68M119 68 128 63" fill="none"/></g><path stroke="white" stroke-width="4" d="m38 75 8-8m-3 13 5-5m42 0 8-8m-3 13 5-5"/>',
+      '<path fill="#ffdc51" d="m47 60 4 10 11 1-8 7 2 10-9-5-9 5 2-10-8-7 11-1ZM101 60l4 10 11 1-8 7 2 10-9-5-9 5 2-10-8-7 11-1Z"/>',
+      '<g fill="#fff9"><circle cx="47" cy="74" r="18"/><circle cx="101" cy="74" r="18"/></g><path d="M65 72Q74 66 83 72" fill="none"/><path stroke-width="7" d="M48 71v7m52-7v7"/>',
+      '<path fill="#fa7089" d="M47 88C5 59 43 52 47 66C58 50 88 62 47 88M101 88C59 59 97 52 101 66C112 50 142 62 101 88"/><path d="M66 73H82"/>',
+    ];
+    glasses.push(glasses[0].replace('#392530', '#d7436c'));
+    const collars = [
+      '',
+      '<path fill="#ee6e90" d="M74 121 54 110V136L74 126 94 136V110Z"/><circle fill="#ffe568" cx="74" cy="123" r="6"/>',
+      '<path stroke="#bf344b" stroke-width="7" d="M52 116Q74 128 96 116" fill="none"/><circle fill="#ffdd68" cx="74" cy="125" r="10"/><path d="M67 124H81M74 125V134"/>',
+      '<path fill="#75c9c5" d="M37 109Q73 121 112 109L108 122 119 142H100L91 128Q61 134 38 124Z"/><path stroke="#fff2e7" d="M57 116v11m15-9v10m15-11v10M104 134h8"/>',
+    ];
+    return `<svg viewBox="-4 -13 156 160" aria-hidden="true">
+      <g stroke="#372431" stroke-width="3.3" stroke-linecap="round" stroke-linejoin="round">
+      <path fill="${colors[fur]}" d="M19 67Q11 15 26 21L54 40Q73 35 95 40L121 21Q135 15 128 68C154 112 109 124 74 123C32 123-4 107 19 67Z"/>
+      <path fill="#ff9fb9" stroke="none" d="M25 55 24 32 45 46ZM104 46 124 32 122 55Z"/>
+      ${hats[hat]}<path fill="#ffcbda" stroke-width="2" d="M52 41Q74 34 97 41Q96 55 77 60L80 51Q72 57 61 56L65 49Q58 53 47 52Z"/>
+      ${fur === 6 ? '<path stroke="#aa6430" stroke-width="6" d="m22 78 6 3m-7 9 6-1m99-11-6 3m7 9-6-1"/>' : ''}${glasses[eyes]}
+      <path fill="none" d="M64 96q5 9 10 0 5 9 10 0M4 80l15 4M6 98l14-3m108-11 16-4m-16 15 14 3"/>
+      <path stroke="#ff94ab" stroke-width="7" d="M36 96h11m54 0h11"/>
+      <path fill="${colors[fur]}" d="M29 128c-11-11 8-31 24-20 12 8 10 22-2 24q-14 2-22-4Zm90 0c11-11-8-31-24-20-12 8-10 22 2 24q14 2 22-4Z"/>
+      <path fill="none" stroke-width="2" d="m36 123-1 7m9-6-1 7m69-8 1 7m-9-6 1 7"/>${collars[neck]}</g></svg>`;
+  }
+  function bounds() {
+    const width = document.documentElement.clientWidth,
+      height = innerHeight;
+    return {
+      x: Math.max(1, width - buddy.offsetWidth - 20),
+      y: Math.max(1, height - buddy.offsetHeight - 22),
+    };
+  }
+  function place() {
+    const r = bounds();
+    buddy.style.left = Math.round(10 + r.x * state.x) + 'px';
+    buddy.style.top = Math.round(9 + r.y * state.y) + 'px';
+  }
+  let drawnLevel;
+  function draw() {
+    drawnLevel = level();
+    buddy.classList.toggle('mini', state.mini);
+    buddy.innerHTML = sprite() + `<span>乔乔猫 · Lv.${level()}</span>`;
+    layer.style.opacity = state.fade / 100;
+    document.documentElement.style.setProperty('--daily-strength', state.fade / 14);
+    place();
+  }
+  const bar = (name, value, max) =>
+    `<label class="gauge">${name}<progress value="${value}" max="${max}"></progress><small>${value} / ${max}</small></label>`;
+  function care() {
+    const lv = level(),
+      full = lv === 10;
+    const unlockAt =
+      memberMode() && cloud
+        ? cloud.unlockDate
+        : state.began
+          ? new Date(threeMonthsFrom(state.began)).toLocaleDateString('zh-CN')
+          : '';
+    return `<button class="foodbar" data-gofood>
+      <span>虎粮 <b>${state.food}</b> 份</span><span>已喂 ${state.days} 天 · 今天 ${state.counts.feed}/3 ›</span>
+    </button>
+    <div class="meters">
+      ${bar('成长', state.xp, threshold[lv] || 270)}
+      ${bar('饱腹', state.hunger, 100)}${bar('心情', state.joy, 100)}
+    </div>
+    <div class="treats">
+      <button data-care="pat">摸摸<small>心情 +9</small></button>
+      <button data-care="feed">喂虎粮<small>${state.counts.feed >= 3 ? '今日已喂满' : !state.food ? '暂无虎粮' : '消耗 1 份'}</small></button>
+      <button data-care="play">逗猫<small>心情 +18</small></button>
+    </div>
+    <p class="care-tip">${full ? '猫咖挚友，所有装扮都解锁啦！' : state.xp >= 270 ? '已满成长值，喂养满 90 天且满 3 个月即可升至满级。' : '下一级解锁' + rewards[lv - 1] + '。每份虎粮增加 1 点成长。'}</p>
+    <p class="care-tip">${full ? '' : unlockAt ? unlockAt + ' 满 3 个月 · 累计喂养 ' + Math.min(state.days, 90) + ' / 90 天' : '初次领取 3 份虎粮，首次喂养后开始计算 3 个月。'}</p>
+    ${state.counts.pat === 3 ? '<a class="bonus" href="https://www.douyin.com/video/7702728799179452901" target="_blank" rel="noopener noreferrer">乔乔猫的秘密 · 去看小猫 ↗</a>' : ''}`;
+  }
+
+  function wardrobe() {
+    return Object.entries(clothing)
+      .map(
+        ([k, options]) =>
+          `<div class="outfits"><b>${slotName[k]}</b><div>${options
+            .map(
+              ([name, required], i) =>
+                `<button data-slot="${k}" data-index="${i}" aria-pressed="${state.outfit[k] === i}" ${required > level() ? 'disabled' : ''}>${k === 'fur' ? `<i style="background:${colors[i]}"></i>` : ''}${name}${required > level() ? ' · Lv.' + required : ''}</button>`,
+            )
+            .join('')}</div></div>`,
+      )
+      .join('');
+  }
+  function preferences() {
+    const guestMode = key.startsWith('guest.');
+    return `<div class="prefs">
+      ${guestMode ? `<label>游客存档<select id="guestSlot">${[1, 2, 3].map((i) => `<option value="${i}" ${i === guest ? 'selected' : ''}>游客小窝 ${i}</option>`).join('')}</select></label>` : ''}
+      ${memberMode() ? '<p>等级、虎粮、喂养天数与装扮跟随会员账号。位置、大小与背景浓度仅保存在本设备。</p><div class="tools"><button data-cloud="retry">同步最新进度</button><button data-cloud="logout">退出会员登录</button></div>' : key.startsWith('member.') ? '<p>本站暂未启用云存档。进度和装扮按账号保存在当前浏览器，换设备后不会同步。</p><div class="tools"><button data-cloud="logout">退出会员登录</button></div>' : '<p>游客与离线进度只存于本机。</p><div class="tools"><button data-cloud="login">登录牛牛宇宙</button></div>'}
+      ${persistent ? '' : '<p>浏览器存储已禁用，本机数据关闭后会丢失。</p>'}
+      <label>每日背景 <output id="opacityVal">${state.fade}%</output>
+      <input id="opacity" type="range" min="0" max="14" step="1" value="${state.fade}"></label>
+      <p>每天从相册随机选一张，放映室封面会更清晰。调到 0% 即可隐藏背景照片。</p>
+      <div class="tools"><button data-tool="size">${state.mini ? '还原大小' : '缩小乔乔猫'}</button><button data-tool="reset">回到右下角</button></div>
+      <p>拖动猫咪就能换位置，也可以用方向键微调。</p>
+    </div>`;
+  }
+  function panel() {
+    const keep = nest.scrollTop;
+    const focused = document.activeElement;
+    const focusKey = nest.contains(focused) ? focused?.dataset?.focus : null;
+    nest.innerHTML = `<div class="nest-bar"><h2 id="nestTitle">乔乔猫的小窝</h2><button id="shutNest" aria-label="收起小窝">×</button></div>
+      <div class="roomscene">
+        <button class="avatar" data-care="pat" aria-label="摸摸乔乔猫">${sprite()}</button>
+        <div><small id="owner"></small><strong>Lv.${level()} · ${levels[level() - 1]}</strong>
+        <p role="status"></p></div>
+      </div>
+      ${syncStatus()}<div class="nest-tabs">${[
+        ['care', '陪伴'],
+        ['food', '赚虎粮'],
+        ['wardrobe', '装扮'],
+        ['settings', '小窝设置'],
+      ]
+        .map(([k, n]) => `<button data-tab="${k}" aria-pressed="${k === tab}">${n}</button>`)
+        .join('')}</div>
+      <section class="nest-body">${tab === 'food' ? pantry() : tab === 'care' ? care() : tab === 'wardrobe' ? wardrobe() : preferences()}</section>`;
+    $('owner').textContent =
+      identity +
+      (memberMode()
+        ? syncFailed
+          ? ' · 连接中断'
+          : cloud?.revision
+            ? ' · 已同步'
+            : cloud
+              ? ' · 首次建档'
+              : ' · 同步中'
+        : ' · 仅本机');
+    nest.querySelector('.roomscene p').textContent =
+      notice ||
+      (state.hunger < 30
+        ? '有点饿了，想吃小鱼干。'
+        : state.joy < 30
+          ? '有空陪我玩一会儿吗？'
+          : '今天也和惜乔一起，开开心心。');
+    nest.querySelectorAll('button').forEach((b, i) => (b.dataset.focus = String(i)));
+    if (focusKey) nest.querySelector('[data-focus="' + focusKey + '"]')?.focus({ preventScroll: true });
+    nest.scrollTop = keep;
+  }
+  function play(k) {
+    if (memberMode()) {
+      if (!canAct()) return;
+      return syncPet({ action: k }, key, (data, previous) => {
+        notice =
+          data.level > previous.level ? '升级啦！解锁了' + rewards[previous.level - 1] + '。' : actions[k][1];
+        if (nest.open) {
+          panel();
+          bounce();
+        }
+      });
+    }
+    settle();
+    const lv = level();
+    if (k === 'feed') {
+      const reason = feed();
+      if (reason) {
+        notice = reason;
+        panel();
+        return;
+      }
+    }
+    state.counts[k] = Math.min(state.counts[k] + 1, 3);
+    state.hunger = clamp(state.hunger + (k === 'feed' ? 22 : k === 'play' ? -4 : 0), 10, 100);
+    state.joy = clamp(state.joy + (k === 'feed' ? 4 : k === 'play' ? 18 : 9), 10, 100);
+    notice =
+      level() > lv
+        ? '升级啦！解锁了' + rewards[lv - 1] + '。'
+        : k === 'pat' && state.counts.pat === 3
+          ? '小猫彩蛋藏在陪伴页啦。'
+          : actions[k][1];
+    commit();
+    panel();
+    bounce();
+  }
+  function bounce() {
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      nest
+        .querySelector('.avatar svg')
+        .animate(
+          [
+            { transform: 'translateY(0)' },
+            { transform: 'translateY(-8px) rotate(-6deg)' },
+            { transform: 'translateY(0)' },
+          ],
+          { duration: 390 },
+        );
+    }
+  }
+  nest.addEventListener('click', (e) => {
+    if (e.target.closest('.missions a')) {
+      nest.close();
+      return;
+    }
+    if (e.target === nest) {
+      nest.close();
+      return;
+    }
+    const b = e.target.closest('button');
+    if (!b) return;
+    const d = b.dataset;
+    if (b.id === 'shutNest') {
+      nest.close();
+      return;
+    }
+    if (d.cloud === 'login') {
+      if (!window.NNMemberUI) {
+        cloudNote('登录组件暂时不可用。');
+        return;
+      }
+      nest.close();
+      window.NNMemberUI.init();
+      window.NNMemberUI.openModal('login');
+      return;
+    }
+    if (d.cloud === 'logout') {
+      b.disabled = true;
+      fetch('/api/member/logout', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+      })
+        .then(async (response) => {
+          if (!response.ok) throw Error();
+          await identityRequest;
+          await identityCheck();
+        })
+        .catch(() => cloudNote('未能退出，请重试。'))
+        .finally(() => (b.disabled = false));
+      return;
+    }
+    if (d.cloud === 'retry') {
+      notice = '';
+      const account = key;
+      identityCheck().then(() => {
+        if (key === account && cloud && !syncFailed) cloudNote('已经同步到最新进度。');
+      });
+      return;
+    }
+    if (d.cloud === 'import' || d.cloud === 'create') {
+      const source = pendingLegacy;
+      if (!source) return;
+      const account = key;
+      for (const button of nest.querySelectorAll('[data-cloud]')) button.disabled = true;
+      syncPet({ action: d.cloud, legacy: d.cloud === 'import' ? source.old : undefined }, account, () => {
+        if (d.cloud === 'import') write('imported.' + source.key, true);
+        cloudNote(d.cloud === 'import' ? '已继承本机存档。' : '云端小窝已建好。');
+      });
+      return;
+    }
+    if (d.gofood !== undefined) {
+      tab = 'food';
+      notice = '';
+      panel();
+      return;
+    }
+    if (d.care) {
+      play(d.care);
+      return;
+    }
+    if (d.tab) {
+      tab = d.tab;
+      notice = '';
+      panel();
+      return;
+    }
+    if (d.slot) {
+      const item = clothing[d.slot]?.[d.index];
+      if (!item || item[1] > level()) return;
+      if (memberMode()) {
+        if (canAct())
+          syncPet({ action: 'wear', slot: d.slot, index: Number(d.index) }, key, () =>
+            cloudNote('换好啦，今天是' + item[0] + '造型。'),
+          );
+        return;
+      }
+      state.outfit[d.slot] = Number(d.index);
+      notice = '换好啦，今天是' + item[0] + '造型。';
+    } else if (d.tool === 'size') state.mini = !state.mini;
+    else if (d.tool === 'reset') {
+      state.x = 1;
+      state.y = 1;
+      notice = '回到右下角啦。';
+    } else return;
+    commit();
+    panel();
+  });
+  nest.addEventListener('change', (e) => {
+    if (e.target.id === 'guestSlot' && key.startsWith('guest.')) {
+      guest = Number(e.target.value);
+      write('guest', guest);
+      switchPet('guest.' + guest, '游客小窝 ' + guest);
+      tab = 'settings';
+      panel();
+    }
+  });
+  nest.addEventListener('input', (e) => {
+    if (e.target.id === 'opacity') {
+      state.fade = clamp(Number(e.target.value), 0, 14);
+      $('opacityVal').textContent = state.fade + '%';
+      commit();
+    }
+  });
+  let ignoreClick = false;
+  buddy.addEventListener('pointerdown', (e) => {
+    if (!e.isPrimary || e.button !== 0) return;
+    e.preventDefault();
+    ignoreClick = false;
+    buddy.setPointerCapture(e.pointerId);
+    drag = { id: e.pointerId, startX: e.clientX, startY: e.clientY, x: state.x, y: state.y };
+  });
+  function moveBuddy(e) {
+    if (e.pointerId !== drag?.id) return;
+    const dx = e.clientX - drag.startX,
+      dy = e.clientY - drag.startY;
+    if (!ignoreClick && Math.hypot(dx, dy) < 5) return;
+    ignoreClick = true;
+    const size = bounds();
+    state.x = clamp(drag.x + dx / size.x, 0, 1);
+    state.y = clamp(drag.y + dy / size.y, 0, 1);
+    place();
+  }
+  window.addEventListener('pointermove', moveBuddy);
+  function drop(e) {
+    if (e.pointerId !== drag?.id) return;
+    if (e.type === 'pointerup') moveBuddy(e);
+    drag = null;
+    if (ignoreClick) commit();
+  }
+  ['pointerup', 'pointercancel'].forEach((t) => window.addEventListener(t, drop));
+  window.addEventListener('blur', () => {
+    if (drag) {
+      drag = null;
+      commit();
+    }
+  });
+  buddy.addEventListener('keydown', (e) => {
+    if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
+    e.preventDefault();
+    const r = bounds();
+    state.x = clamp(state.x + ({ ArrowLeft: -16, ArrowRight: 16 }[e.key] || 0) / r.x, 0, 1);
+    state.y = clamp(state.y + ({ ArrowUp: -16, ArrowDown: 16 }[e.key] || 0) / r.y, 0, 1);
+    commit();
+  });
+  buddy.addEventListener('click', (e) => {
+    if (ignoreClick && e.detail !== 0) {
+      ignoreClick = false;
+      return;
+    }
+    if (!key) {
+      identityCheck();
+      return;
+    }
+    if (!memberMode()) settle();
+    identityCheck();
+    notice = '';
+    tab = 'care';
+    panel();
+    nest.showModal();
+    nest.scrollTop = 0;
+  });
+  window.addEventListener('resize', place);
+  if (window.ResizeObserver) new ResizeObserver(place).observe(document.documentElement);
+  window.addEventListener('storage', (e) => {
+    if (!memberMode() && e.key === prefix + key && !drag) {
+      restore();
+      draw();
+      if (nest.open) panel();
+    }
+  });
+  window.addEventListener('pageshow', (e) => {
+    if (e.persisted) returnFromWork();
+  });
+  setInterval(() => {
+    if (!document.hidden) {
+      if (!memberMode() && state.date !== day()) {
+        settle();
+        commit();
+        if (nest.open) panel();
+      }
+      wallpaper();
+      identityCheck();
+    }
+  }, 60000);
+  state = defaultPet();
+  draw();
+  identityCheck();
+})();
