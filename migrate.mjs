@@ -53,8 +53,10 @@ CREATE TABLE IF NOT EXISTS users (
 CREATE INDEX IF NOT EXISTS idx_chats_room_ts ON chats(room_id, ts);
 CREATE INDEX IF NOT EXISTS idx_chats_ts ON chats(ts);
 CREATE INDEX IF NOT EXISTS idx_chats_uid_ts ON chats(uid, ts DESC);
+CREATE INDEX IF NOT EXISTS idx_chats_ts_room_uid ON chats(ts, room_id, uid);
 CREATE INDEX IF NOT EXISTS idx_gifts_room_ts ON gifts(room_id, ts);
 CREATE INDEX IF NOT EXISTS idx_gifts_ts ON gifts(ts);
+CREATE INDEX IF NOT EXISTS idx_gifts_ts_room_uid_amt ON gifts(ts, room_id, uid, amount_fen);
 CREATE INDEX IF NOT EXISTS idx_gifts_uid_ts ON gifts(uid, ts DESC);
 CREATE INDEX IF NOT EXISTS idx_online_room_ts ON online_samples(room_id, ts);
 CREATE INDEX IF NOT EXISTS idx_sessions_room_start ON live_sessions(room_id, start_ts);

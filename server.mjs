@@ -545,7 +545,9 @@ function buildOverview(range, opts) {
 
   if (opts && opts.compare) {
     const pr = prevRange(range);
-    const prevTotals = computeTotals(collectOverviewMaps(pr.from, pr.to), roomRows);
+    const prKey = `prev_totals:${pr.from}:${pr.to}`;
+    const prTtl = pr.to <= now ? 600000 : 15000;
+    const prevTotals = JSON.parse(cachedJson(prKey, prTtl, () => computeTotals(collectOverviewMaps(pr.from, pr.to), roomRows)));
     const prev = {
       revenue: prevTotals.revenue,
       chats: prevTotals.chats,
@@ -2775,13 +2777,13 @@ const cosmos = createCosmosService({
   getLiveOverviewToday: () => {
     const range = getRange('today', '', '', false);
     const cacheKey = `cosmos_ov:${range.from}`;
-    const raw = cachedJson(cacheKey, 5000, () => buildOverview(range, { compare: false }));
+    const raw = cachedJson(cacheKey, 15000, () => buildOverview(range, { compare: false }));
     return JSON.parse(raw);
   },
   getLivePulse: () => {
     const range = getRange('today', '', '', false);
     const cacheKey = `cosmos_pulse:${range.from}`;
-    const raw = cachedJson(cacheKey, 5000, () => {
+    const raw = cachedJson(cacheKey, 10000, () => {
       try {
         const useUsers = hasUsersTable();
         const chatRows = qAll(
@@ -2789,10 +2791,10 @@ const cosmos = createCosmosService({
             ? `SELECT c.room_id, c.ts, COALESCE(NULLIF(u.nick, ''), NULLIF(c.nick, ''), '水友') AS nick, c.content
                FROM chats c LEFT JOIN users u ON u.uid = c.uid
                WHERE c.ts >= ? AND length(c.content) BETWEEN 2 AND 36
-               ORDER BY c.id DESC LIMIT 160`
+               ORDER BY c.ts DESC LIMIT 160`
             : `SELECT room_id, ts, COALESCE(NULLIF(nick, ''), '水友') AS nick, content
                FROM chats WHERE ts >= ? AND length(content) BETWEEN 2 AND 36
-               ORDER BY id DESC LIMIT 160`,
+               ORDER BY ts DESC LIMIT 160`,
           range.from
         );
         const seenChat = new Set();
@@ -2831,10 +2833,10 @@ const cosmos = createCosmosService({
             ? `SELECT g.room_id, g.ts, COALESCE(NULLIF(u.nick, ''), NULLIF(g.nick, ''), '神秘大哥') AS nick, g.item_name, g.count, g.amount_fen
                FROM gifts g LEFT JOIN users u ON u.uid = g.uid
                WHERE g.ts >= ? AND g.amount_fen >= 600
-               ORDER BY g.id DESC LIMIT 12`
+               ORDER BY g.ts DESC LIMIT 12`
             : `SELECT room_id, ts, COALESCE(NULLIF(nick, ''), '神秘大哥') AS nick, item_name, count, amount_fen
                FROM gifts WHERE ts >= ? AND amount_fen >= 600
-               ORDER BY id DESC LIMIT 12`,
+               ORDER BY ts DESC LIMIT 12`,
           range.from
         );
         const gifts = giftRows.map((r) => ({
@@ -3048,7 +3050,7 @@ const server = http.createServer(async (req, res) => {
     if (pathname === '/api/overview') {
       const range = rangeFromSearchParams(url.searchParams);
       const compare = wantCompare(url.searchParams);
-      const ttl = range.closed ? 60000 : 5000;
+      const ttl = range.closed ? 300000 : 12000;
       const cacheKey = `overview:${range.key}:${range.from}:${range.closed ? range.to : ''}:${compare ? 1 : 0}`;
       const payload = cachedJson(cacheKey, ttl, () => buildOverview(range, { compare }));
       sendJson(res, 200, payload);
@@ -3167,7 +3169,7 @@ const server = http.createServer(async (req, res) => {
         sendJson(res, 200, buildConsumers(range, { group, q, sort, page, pageSize }));
         return;
       }
-      const ttl = range.closed ? 60000 : 10000;
+      const ttl = range.closed ? 300000 : 20000;
       const cacheKey = `consumers:${group}:${sort}:${page}:${pageSize}:${range.key}:${range.from}:${range.closed ? range.to : ''}`;
       const payload = cachedJson(cacheKey, ttl, () => buildConsumers(range, { group, q: '', sort, page, pageSize }));
       sendJson(res, 200, payload);
@@ -3181,12 +3183,15 @@ const server = http.createServer(async (req, res) => {
       const range = rangeFromSearchParams(url.searchParams, true);
       const group = String(url.searchParams.get('group') || 'all').trim() || 'all';
       const sort = url.searchParams.get('sort') === 'output' ? 'output' : 'spend';
-      const detail = buildConsumerDetail(uid, range, { group, sort });
-      if (!detail) {
+      const ttl = range.closed ? 120000 : 15000;
+      const cacheKey = `consumer:${uid}:${group}:${sort}:${range.key}:${range.from}:${range.closed ? range.to : ''}`;
+      const payload = cachedJson(cacheKey, ttl, () => buildConsumerDetail(uid, range, { group, sort }));
+      if (payload === 'null') {
+        apiCache.delete(cacheKey);
         sendJson(res, 404, { error: 'consumer not found' });
         return;
       }
-      sendJson(res, 200, detail);
+      sendJson(res, 200, payload);
       return;
     }
 
@@ -3249,7 +3254,7 @@ const server = http.createServer(async (req, res) => {
       const roomId = decodeURIComponent(m[1]);
       const range = rangeFromSearchParams(url.searchParams);
       const compare = wantCompare(url.searchParams);
-      const ttl = range.closed ? 60000 : 4000;
+      const ttl = range.closed ? 300000 : 12000;
       const cacheKey = `room:${roomId}:${range.key}:${range.from}:${range.closed ? range.to : ''}:${compare ? 1 : 0}`;
       const payload = cachedJson(cacheKey, ttl, () => buildRoomDetail(roomId, range, { compare }));
       if (payload === 'null') {

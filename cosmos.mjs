@@ -1213,8 +1213,13 @@ export function createCosmosService({ dataDir, log, getLiveOverviewToday, getLiv
   }, 6000);
   const biliSyncTimer = setInterval(() => { syncBiliClips(); }, 2 * 3600 * 1000);
 
+  let homeCacheStr = '';
+  let homeCacheAt = 0;
+  function invalidateHomeCache() { homeCacheStr = ''; homeCacheAt = 0; }
+
   // ---------- HTTP 路由分发（返回 true 表示已处理） ----------
   async function handleRequest(req, res, url, pathname, sendJson) {
+    if (req.method === 'POST') invalidateHomeCache();
     if (pathname === '/api/bili-cover') {
       if (req.method !== 'GET' && req.method !== 'HEAD') {
         sendJson(res, 405, { error: 'method not allowed' });
@@ -1241,7 +1246,12 @@ export function createCosmosService({ dataDir, log, getLiveOverviewToday, getLiv
 
     // ===== 公开接口 =====
     if (pathname === '/api/cosmos/home' && req.method === 'GET') {
-      sendJson(res, 200, buildCosmosHome());
+      const nowMs = Date.now();
+      if (!homeCacheStr || (nowMs - homeCacheAt) > 8000) {
+        homeCacheStr = JSON.stringify(buildCosmosHome());
+        homeCacheAt = nowMs;
+      }
+      sendJson(res, 200, homeCacheStr);
       return true;
     }
 

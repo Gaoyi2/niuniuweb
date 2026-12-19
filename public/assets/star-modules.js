@@ -17,7 +17,31 @@
   function readFileAsDataUrl(file) {
     return new Promise(function (resolve, reject) {
       var fr = new FileReader();
-      fr.onload = function () { resolve(fr.result); };
+      fr.onload = function () {
+        var raw = fr.result;
+        if (!file || file.type === 'image/gif' || file.size <= 320 * 1024) { resolve(raw); return; }
+        var img = new Image();
+        img.onload = function () {
+          try {
+            var maxDim = 1600;
+            var w = img.naturalWidth || img.width;
+            var h = img.naturalHeight || img.height;
+            var sc = Math.min(1, maxDim / Math.max(w, h));
+            var nw = Math.max(1, Math.round(w * sc));
+            var nh = Math.max(1, Math.round(h * sc));
+            var cv = document.createElement('canvas');
+            cv.width = nw; cv.height = nh;
+            var ctx = cv.getContext('2d');
+            ctx.fillStyle = '#FFFFFF';
+            ctx.fillRect(0, 0, nw, nh);
+            ctx.drawImage(img, 0, 0, nw, nh);
+            var out = cv.toDataURL('image/jpeg', 0.82);
+            resolve(out.length < raw.length ? out : raw);
+          } catch { resolve(raw); }
+        };
+        img.onerror = function () { resolve(raw); };
+        img.src = raw;
+      };
       fr.onerror = reject;
       fr.readAsDataURL(file);
     });

@@ -25,7 +25,7 @@ services:
     ports:
       - "127.0.0.1:3210:3210"
     restart: unless-stopped
-    mem_limit: 256m
+    mem_limit: 512m
     logging: *default-logging
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3210/api/health').then(r=>r.json()).then(j=>process.exit(j&&j.ok?0:1)).catch(()=>process.exit(1))"]

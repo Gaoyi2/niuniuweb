@@ -1008,5 +1008,5 @@
   }, true);
 
   loadHome(true);
-  setInterval(function () { if (!document.hidden) loadHome(false); }, 15000);
+  setInterval(function () { if (!document.hidden) loadHome(false); }, 30000);
 })();
