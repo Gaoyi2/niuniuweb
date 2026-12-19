@@ -616,9 +616,9 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
       { title: '高能节目效果', desc: '无论是逆风翻盘还是欢乐整活，名场面切片和表情包都持续更新在站点里。', quote: '「这波切片素材有了！」' },
     ];
     const milestones = [
-      { year: '2025', date: '加入牛牛', title: '加入牛牛传媒', desc: `正式亮相虎牙 ${row.room_id} 直播间，开启 ${cat} 直播之旅。`, stamp: 'ORIGIN' },
-      { year: '2025', date: '粉丝集结', title: `${badge} 粉丝牌成长`, desc: '直播间弹幕活跃度持续攀升，形成独具特色的黑话与互动文化。', stamp: 'GROWING' },
-      { year: '2026', date: '主页上线', title: '牛牛宇宙专属主页上线', desc: '实时接入虎牙数据看板，名场面放映室、写真画廊与应援墙正式开放。', stamp: 'LIVE NOW' },
+      { year: 'CHAPTER 01', date: '加入牛牛', title: '加入牛牛传媒', desc: `正式亮相虎牙 ${row.room_id} 直播间，开启 ${cat} 直播之旅。`, stamp: 'ORIGIN' },
+      { year: 'CHAPTER 02', date: '粉丝集结', title: `${badge} 粉丝牌成长`, desc: '直播间弹幕活跃度持续攀升，形成独具特色的黑话与互动文化。', stamp: 'GROWING' },
+      { year: 'NOW', date: '主页上线', title: '牛牛宇宙专属主页上线', desc: '实时接入虎牙数据看板，名场面放映室、写真画廊与应援墙正式开放。', stamp: 'LIVE NOW' },
     ];
     return { schedule, notices, persona, milestones };
   }

@@ -442,7 +442,7 @@
           '<div class="a-mod-rows" id="mileRows">' +
             (pr.milestones || []).map(function (m) {
               return '<div class="a-mile-edit-row">' +
-                '<input class="a-inp" data-mf="year" value="' + esc(m.year) + '" placeholder="2026">' +
+                '<input class="a-inp" data-mf="year" value="' + esc(m.year) + '" placeholder="阶段或年份">' +
                 '<input class="a-inp" data-mf="date" value="' + esc(m.date) + '" placeholder="阶段标签">' +
                 '<input class="a-inp" data-mf="title" value="' + esc(m.title) + '" placeholder="大事件标题">' +
                 '<input class="a-inp" data-mf="desc" value="' + esc(m.desc) + '" placeholder="大事件描述">' +
@@ -786,7 +786,7 @@
           if (!box) return;
           var div = document.createElement('div');
           div.className = 'a-mile-edit-row';
-          div.innerHTML = '<input class="a-inp" data-mf="year" value="2026"><input class="a-inp" data-mf="date" placeholder="月份/节点"><input class="a-inp" data-mf="title" placeholder="大事件标题"><input class="a-inp" data-mf="desc" placeholder="大事件描述"><button type="button" class="a-btn a-btn-danger a-btn-sm" data-del-row>删</button>';
+          div.innerHTML = '<input class="a-inp" data-mf="year" value="" placeholder="阶段或年份"><input class="a-inp" data-mf="date" placeholder="月份/节点"><input class="a-inp" data-mf="title" placeholder="大事件标题"><input class="a-inp" data-mf="desc" placeholder="大事件描述"><button type="button" class="a-btn a-btn-danger a-btn-sm" data-del-row>删</button>';
           box.appendChild(div);
         };
       }

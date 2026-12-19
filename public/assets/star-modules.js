@@ -188,8 +188,9 @@
       '</div>' +
       '<div class="sm-mile-track">' +
         milestones.map(function (ms) {
+          var badgeTxt = [ms.year, ms.date].filter(Boolean).join(' · ') || 'MILESTONE';
           return '<article class="sm-mile">' +
-            '<div class="sm-mile-top"><span class="sm-mile-yr">' + esc(ms.year || '2026') + (ms.date ? (' · ' + esc(ms.date)) : '') + '</span><span class="sm-mile-stamp">' + esc(ms.stamp || 'HIGHLIGHT') + '</span></div>' +
+            '<div class="sm-mile-top"><span class="sm-mile-yr">' + esc(badgeTxt) + '</span><span class="sm-mile-stamp">' + esc(ms.stamp || 'HIGHLIGHT') + '</span></div>' +
             '<h3>' + esc(ms.title) + '</h3>' +
             '<p>' + esc(ms.desc) + '</p>' +
           '</article>';
