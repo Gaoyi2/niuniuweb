@@ -1,20 +1,27 @@
-// 首页的两个「去机械感」方向，用网址参数切换：?home=a 写真杂志，?home=b 手账拼贴，不带参数是原首页。
+// 首页首屏以下的内容：今日便签、拍立得写真、公告笔记纸、新人入口，以及入场和视差动效。
 window.BangbangMood = (() => {
-  const kind = document.documentElement.dataset.home;
-  if (kind !== 'a' && kind !== 'b') return null;
   const {esc, sortNotices, noticeLink, arrow} = BangbangPages;
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const dir = '/stars/bangbang/assets/';
 
+  // 每景三张，先用自己分组的照片。黄昏和深夜不够，就从本景主图里裁一张特写，点开看完整主图；
+  // 只有「拍完照再吃蛋糕」会同时出现在黄昏和深夜。at 是取景位置
   const photos = {
-    'dawn-1': ['白T恤和小红帽', '50% 30%'], 'dawn-2': ['窗边晒太阳', '50% 45%'], 'dawn-3': ['木屋檐下的风', '50% 62%'],
-    'noon-1': ['和墨镜狗狗看海鸥', '50% 60%'], 'noon-2': ['绣球花开了', '54% 50%'], 'noon-3': ['草帽配碎花裙', '50% 55%'],
-    'dusk-1': ['拍完照再吃蛋糕', '40% 50%'], 'dusk-2': ['抱着一大束花', '40% 60%'], 'night-1': ['钢琴和蛋糕', '50% 45%']
+    'dawn-1': {text: '白T恤和小红帽', at: '50% 30%'},
+    'dawn-2': {text: '窗边晒太阳', at: '50% 45%'},
+    'dawn-3': {text: '木屋檐下的风', at: '50% 62%'},
+    'noon-1': {text: '和墨镜狗狗看海鸥', at: '50% 60%'},
+    'noon-2': {text: '绣球花开了', at: '54% 50%'},
+    'noon-3': {text: '草帽配碎花裙', at: '50% 55%'},
+    'dusk-1': {text: '拍完照再吃蛋糕', at: '40% 50%'},
+    'dusk-2': {text: '抱着一大束花', at: '40% 60%'},
+    'night-1': {text: '钢琴和蛋糕', at: '50% 45%'},
+    'dusk-hero': {text: '耳边别一朵鸡蛋花', at: '50% 50%', small: 'closeup-dusk.webp', full: 'hero-sunset.webp'},
+    'night-hero': {text: '桌上点着小蜡烛', at: '50% 50%', small: 'closeup-night.webp', full: 'hero-night.webp'}
   };
-  // 当前景的写真排在前面，不够四张再从相邻的景里补
   const picks = {
-    dawn: ['dawn-1', 'dawn-2', 'dawn-3', 'noon-3'], noon: ['noon-1', 'noon-3', 'noon-2', 'dawn-3'],
-    dusk: ['dusk-2', 'dusk-1', 'noon-3', 'dawn-2'], night: ['night-1', 'dusk-1', 'dusk-2', 'dawn-1']
+    dawn: ['dawn-1', 'dawn-2', 'dawn-3'], noon: ['noon-1', 'noon-2', 'noon-3'],
+    dusk: ['dusk-2', 'dusk-hero', 'dusk-1'], night: ['night-1', 'night-hero', 'dusk-1']
   };
   const when = {dawn: '清晨', noon: '正午', dusk: '黄昏', night: '深夜'};
 
@@ -30,9 +37,9 @@ window.BangbangMood = (() => {
   const scribble = '<svg class="m-scribble" viewBox="0 0 220 16" preserveAspectRatio="none" fill="none" stroke="currentColor" stroke-linecap="round" aria-hidden="true"><path pathLength="1" d="M4 9c38-6 80-6 120-3 32 2 62 1 91-3M22 14c44-5 92-5 150-3"/></svg>';
 
   function polaroid(id, i) {
-    const [text, at] = photos[id];
+    const {text, at, small} = photos[id];
     return `<button class="m-shot rise" style="--i:${i}" data-photo="${id}" aria-label="看大图：${text}">
-      <span class="m-frame"><img data-drift src="${dir}photo-${id}-640.webp" alt="${text}" style="object-position:${at}" loading="lazy" decoding="async"></span>
+      <span class="m-frame"><img data-drift src="${dir}${small || `photo-${id}-640.webp`}" alt="${text}" style="object-position:${at}" loading="lazy" decoding="async"></span>
       <span class="m-cap">${text}</span></button>`;
   }
 
@@ -75,7 +82,7 @@ window.BangbangMood = (() => {
     const chats = (Number(live?.chats) || 0).toLocaleString('zh-CN');
     const line = live === undefined ? '正在看看开播了没…'
       : live === null ? '暂时看不到直播状态，晚点再来看看'
-      : on ? (sec ? `今天已经陪 i邦 <b>${spell(sec)}</b>` : '刚刚开播啦') + ` · 弹幕 <b>${chats} 条</b>`
+      : on ? (sec ? `今天已经陪 i邦 <b>${spell(sec)}</b>` : '刚刚开播啦') + `<i> · </i>弹幕 <b>${chats} 条</b>`
       : '休息中 · 睡醒就播';
     const html = line + (live && !on && sec ? `<small>今天已经陪过 i邦 ${spell(sec)}</small>` : '');
     el.parentNode.classList.toggle('is-live', on);
@@ -117,8 +124,13 @@ window.BangbangMood = (() => {
     view.rest = rest;
 
     view.querySelectorAll('.rise').forEach(el => seen.observe(el));
+    // 便签在首屏底边露个头，提示下面还有内容，所以不等滚动就入场
+    requestAnimationFrame(() => view.querySelector('.m-today').classList.add('is-in'));
     view.querySelectorAll('[data-photo]').forEach(b => b.onclick = () =>
-      openLightbox({title: photos[b.dataset.photo][0], image_url: `${dir}photo-${b.dataset.photo}.webp`}));
+      {
+      const {text, full} = photos[b.dataset.photo];
+      openLightbox({title: text, image_url: dir + (full || `photo-${b.dataset.photo}.webp`)});
+    });
     today();
     drift();
   }
