@@ -130,7 +130,8 @@ export async function initPgSchema(db, opts = {}) {
       uid TEXT,
       nick TEXT,
       avatar TEXT,
-      content TEXT
+      content TEXT,
+      is_verify SMALLINT NOT NULL DEFAULT 0
     );
 
     CREATE TABLE IF NOT EXISTS gifts (
@@ -428,6 +429,7 @@ export async function initPgSchema(db, opts = {}) {
     ALTER TABLE gallery_items ADD COLUMN IF NOT EXISTS member_verified INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE community_contributors ADD COLUMN IF NOT EXISTS link_url_2 TEXT NOT NULL DEFAULT '';
     ALTER TABLE community_contributors ADD COLUMN IF NOT EXISTS link_label_2 TEXT NOT NULL DEFAULT '';
+    ALTER TABLE chats ADD COLUMN IF NOT EXISTS is_verify SMALLINT NOT NULL DEFAULT 0;
   `);
 
   // ===== 3. 轻索引（始终建立） =====
@@ -459,6 +461,9 @@ export async function initPgSchema(db, opts = {}) {
       CREATE INDEX IF NOT EXISTS idx_chats_ts_room_uid ON chats(ts DESC, room_id, uid);
       CREATE INDEX IF NOT EXISTS idx_chats_room_ts_uid ON chats(room_id, ts, uid);
       CREATE INDEX IF NOT EXISTS idx_chats_uid_ts ON chats(uid, ts DESC);
+      CREATE INDEX IF NOT EXISTS idx_chats_ts_room_uid_nv ON chats(ts DESC, room_id, uid) WHERE is_verify = 0;
+      CREATE INDEX IF NOT EXISTS idx_chats_room_ts_uid_nv ON chats(room_id, ts, uid) WHERE is_verify = 0;
+      CREATE INDEX IF NOT EXISTS idx_chats_uid_ts_nv ON chats(uid, ts DESC) WHERE is_verify = 0;
       CREATE INDEX IF NOT EXISTS idx_chats_content_trgm ON chats USING GIN (content gin_trgm_ops);
       CREATE INDEX IF NOT EXISTS idx_gifts_ts_room_uid_amt ON gifts(ts DESC, room_id, uid, amount_fen);
       CREATE INDEX IF NOT EXISTS idx_gifts_room_ts ON gifts(room_id, ts);

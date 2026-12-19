@@ -56,8 +56,8 @@ async function getExpFullStart() {
   return _expFullStartCache.v;
 }
 
-const VERIFY_SQL_NOT = `content !~ '${VERIFICATION_CHAT_SQL_REGEX}'`;
-const VERIFY_SQL_C_NOT = `c.content !~ '${VERIFICATION_CHAT_SQL_REGEX}'`;
+const VERIFY_SQL_NOT = 'is_verify = 0';
+const VERIFY_SQL_C_NOT = 'c.is_verify = 0';
 
 // ---------- 水友隐私屏蔽名单（10s 内存缓存 + 后台修改实时清空） ----------
 let _hiddenUidsCache = { set: new Set(), at: 0 };

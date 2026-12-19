@@ -9,7 +9,7 @@ import toArrayBuffer from 'to-arraybuffer';
 import WebSocket from 'ws';
 import { createDbPool, initPgSchema } from './db.mjs';
 import { R } from './jce.mjs';
-import { formatYmd, rollupDay } from './rollup.mjs';
+import { formatYmd, isVerificationChat, rollupDay } from './rollup.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const UA = 'Mozilla/5.0 (Linux; Android 10)';
@@ -206,8 +206,8 @@ async function flushBatch() {
         );
       }
       if (chats.length) {
-        const cRows = chats.map((c) => [c.room, c.ts, c.uid, c.uid ? '' : c.nick, c.content, '']);
-        await batchInsertTx(tx, 'chats', ['room_id', 'ts', 'uid', 'nick', 'content', 'avatar'], cRows);
+        const cRows = chats.map((c) => [c.room, c.ts, c.uid, c.uid ? '' : c.nick, c.content, '', isVerificationChat(c.content) ? 1 : 0]);
+        await batchInsertTx(tx, 'chats', ['room_id', 'ts', 'uid', 'nick', 'content', 'avatar', 'is_verify'], cRows);
       }
       if (gifts.length) {
         const gRows = gifts.map((g) => [g.room, g.ts, g.uid, g.uid ? '' : g.nick, g.itemId, g.itemName, g.count, g.amountFen, '', g.payId || '', g.templateType || 0]);

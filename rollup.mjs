@@ -152,7 +152,7 @@ export async function rollupDay(db, dayStr) {
     db.qAll(
       `SELECT room_id, COUNT(*) AS c,
               COUNT(DISTINCT CASE WHEN uid IS NOT NULL AND uid <> '' THEN uid END) AS u
-       FROM chats WHERE ts >= ? AND ts < ? AND content !~ '${VERIFICATION_CHAT_SQL_REGEX}' GROUP BY room_id`,
+       FROM chats WHERE ts >= ? AND ts < ? AND is_verify = 0 GROUP BY room_id`,
       from, to
     ),
     db.qAll(
@@ -169,7 +169,7 @@ export async function rollupDay(db, dayStr) {
     ),
     db.qAll(
       `SELECT room_id, COUNT(DISTINCT uid) AS u FROM (
-         SELECT room_id, uid FROM chats WHERE ts >= ? AND ts < ? AND uid IS NOT NULL AND uid <> '' AND content !~ '${VERIFICATION_CHAT_SQL_REGEX}'
+         SELECT room_id, uid FROM chats WHERE ts >= ? AND ts < ? AND uid IS NOT NULL AND uid <> '' AND is_verify = 0
          UNION
          SELECT room_id, uid FROM gifts WHERE ts >= ? AND ts < ? AND uid IS NOT NULL AND uid <> ''
        ) AS u_all GROUP BY room_id`,
@@ -238,7 +238,7 @@ export async function rollupDay(db, dayStr) {
       }
       const msgs = chatsCnt > 0
         ? (await tx.qAll(
-            `SELECT content FROM chats WHERE room_id = ? AND ts >= ? AND ts < ? AND content !~ '${VERIFICATION_CHAT_SQL_REGEX}' ORDER BY ts DESC LIMIT 3000`,
+            `SELECT content FROM chats WHERE room_id = ? AND ts >= ? AND ts < ? AND is_verify = 0 ORDER BY ts DESC LIMIT 3000`,
             rid, from, to
           )).map((x) => x.content)
         : [];
