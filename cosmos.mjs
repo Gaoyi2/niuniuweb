@@ -591,6 +591,13 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
 
   const biliCacheDir = path.join(uploadsDir, 'bili_cache');
   fs.mkdirSync(biliCacheDir, { recursive: true });
+  const biliCacheFiles = new Map();
+  try {
+    for (const f of fs.readdirSync(biliCacheDir)) {
+      const m = f.match(/^([0-9a-f]{40})\.(webp|jpg|jpeg|png|gif)$/i);
+      if (m) biliCacheFiles.set(m[1].toLowerCase(), f);
+    }
+  } catch {}
   const ghAvatarDir = path.join(uploadsDir, 'gh_avatars');
   fs.mkdirSync(ghAvatarDir, { recursive: true });
 
@@ -1424,7 +1431,7 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
       const c = perStarCount.get(r.star_slug) || 0;
       if (c >= 6) continue;
       perStarCount.set(r.star_slug, c + 1);
-      latestClips.push({ ...r, star: starNameMap.get(r.star_slug) || null });
+      latestClips.push({ ...r, cover_url: resolveClipCoverUrl(r.cover_url), star: starNameMap.get(r.star_slug) || null });
     }
 
     const latestGallery = latestGalleryRaw.map((r) => ({ ...r, star: starNameMap.get(r.star_slug) || null }));
@@ -1599,7 +1606,7 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
     return {
       star,
       memes,
-      clips,
+      clips: clips.map((c) => ({ ...c, cover_url: resolveClipCoverUrl(c.cover_url) })),
       wallpapers: gallery.filter((g) => g.kind === 'wallpaper'),
       stickers: gallery.filter((g) => g.kind === 'sticker'),
       fanart: gallery.filter((g) => g.kind === 'fanart'),
@@ -1611,7 +1618,7 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
   // ---------- 静态上传文件出流（支持图片与 MP4/WebM HTTP Range 流式播放） ----------
   function serveUpload(req, res, filename) {
     const clean = String(filename || '').trim();
-    if (!/^[a-z0-9_-]+\.(?:png|jpg|gif|webp|mp4|webm)$/i.test(clean)) {
+    if (!/^(?:bili_cache\/[0-9a-f]{40}\.(?:webp|jpg|jpeg|png|gif)|[a-z0-9_-]+\.(?:png|jpg|gif|webp|mp4|webm))$/i.test(clean)) {
       res.writeHead(404, { 'Cache-Control': 'no-store' });
       res.end();
       return;
@@ -1632,6 +1639,7 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
     const ctMap = {
       '.png': 'image/png',
       '.jpg': 'image/jpeg',
+      '.jpeg': 'image/jpeg',
       '.gif': 'image/gif',
       '.webp': 'image/webp',
       '.mp4': 'video/mp4',
@@ -1728,6 +1736,42 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
     }
   }
 
+  function biliCacheKeyFromUrl(rawUrl) {
+    let target;
+    try {
+      target = new URL(String(rawUrl || '').trim());
+    } catch {
+      return '';
+    }
+    if ((target.protocol !== 'https:' && target.protocol !== 'http:') || !BILI_ALLOWED_HOSTS.has(target.hostname.toLowerCase())) {
+      return '';
+    }
+    const fetchUrl = target.toString().includes('@') ? target.toString() : `${target.toString()}@640w_400h_1c.webp`;
+    return crypto.createHash('sha1').update(fetchUrl).digest('hex');
+  }
+
+  function resolveClipCoverUrl(rawCover) {
+    const s = String(rawCover || '').trim();
+    if (!s.startsWith('/api/bili-cover?')) return s;
+    try {
+      const u = new URL(s, 'http://local');
+      const key = biliCacheKeyFromUrl(u.searchParams.get('url') || '');
+      if (key) {
+        const fname = biliCacheFiles.get(key);
+        if (fname) return `/uploads/bili_cache/${fname}`;
+      }
+    } catch {}
+    return s;
+  }
+
+  function redirectBiliCache(res, filename) {
+    res.writeHead(301, {
+      'Location': `/uploads/bili_cache/${filename}`,
+      'Cache-Control': 'public, max-age=604800, immutable',
+    });
+    res.end();
+  }
+
   async function serveBiliCover(req, res, rawUrl) {
     let target;
     try {
@@ -1744,17 +1788,36 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
     }
     const fetchUrl = target.toString().includes('@') ? target.toString() : `${target.toString()}@640w_400h_1c.webp`;
     const key = crypto.createHash('sha1').update(fetchUrl).digest('hex');
-    const cachedPath = path.join(biliCacheDir, `${key}.img`);
+
+    const existing = biliCacheFiles.get(key);
+    if (existing) {
+      const existingPath = path.join(biliCacheDir, existing);
+      try {
+        const st = fs.statSync(existingPath);
+        if (st.isFile() && st.size > 100) {
+          redirectBiliCache(res, existing);
+          return;
+        }
+        biliCacheFiles.delete(key);
+      } catch {
+        biliCacheFiles.delete(key);
+      }
+    }
+
+    // 兼容旧版 .img 缓存文件：识别真实图片格式并重命名后交由 Caddy 静态直出
+    const legacyPath = path.join(biliCacheDir, `${key}.img`);
     try {
-      const st = fs.statSync(cachedPath);
+      const st = fs.statSync(legacyPath);
       if (st.isFile() && st.size > 100) {
-        res.writeHead(200, {
-          'Content-Type': 'image/webp',
-          'Content-Length': st.size,
-          'Cache-Control': 'public, max-age=604800, immutable',
-        });
-        if (req.method === 'HEAD') { res.end(); return; }
-        fs.createReadStream(cachedPath).pipe(res);
+        const buf = fs.readFileSync(legacyPath);
+        const info = detectImageType(buf);
+        const ext = info ? info.ext : '.webp';
+        const filename = `${key}${ext}`;
+        const finalPath = path.join(biliCacheDir, filename);
+        fs.renameSync(legacyPath, finalPath);
+        try { fs.chmodSync(finalPath, 0o644); } catch {}
+        biliCacheFiles.set(key, filename);
+        redirectBiliCache(res, filename);
         return;
       }
     } catch {}
@@ -1782,10 +1845,23 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
         res.end();
         return;
       }
-      const ct = upstream.headers.get('content-type') || 'image/webp';
       const buf = Buffer.from(await upstream.arrayBuffer());
+      const info = detectImageType(buf);
+      const ctHeader = String(upstream.headers.get('content-type') || '').toLowerCase();
+      const ext = info
+        ? info.ext
+        : (ctHeader.includes('jpeg') || ctHeader.includes('jpg') ? '.jpg' : ctHeader.includes('png') ? '.png' : ctHeader.includes('gif') ? '.gif' : '.webp');
+      const ct = info ? info.ct : (upstream.headers.get('content-type') || 'image/webp');
+      const filename = `${key}${ext}`;
+      const finalPath = path.join(biliCacheDir, filename);
       if (buf.length > 100 && buf.length < 3 * 1024 * 1024) {
-        try { fs.writeFileSync(cachedPath, buf); } catch {}
+        try {
+          const tmpPath = `${finalPath}.${process.pid}.${Date.now()}.tmp`;
+          fs.writeFileSync(tmpPath, buf);
+          fs.chmodSync(tmpPath, 0o644);
+          fs.renameSync(tmpPath, finalPath);
+          biliCacheFiles.set(key, filename);
+        } catch {}
       }
       res.writeHead(200, {
         'Content-Type': ct,
@@ -2199,6 +2275,7 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
     const total = Number(totRow && totRow.c) || 0;
     const items = rows.map((r) => ({
       ...r,
+      cover_url: resolveClipCoverUrl(r.cover_url),
       play_count: Number(r.play_count) || 0,
       pub_ts: Number(r.pub_ts) || 0,
       created_at: Number(r.created_at) || 0,

@@ -1,5 +1,5 @@
 {$DOMAIN} {
-    encode zstd gzip
+    encode gzip
     header {
         X-Content-Type-Options nosniff
         X-Frame-Options SAMEORIGIN
@@ -32,6 +32,9 @@
             header_up X-Real-IP {remote_host}
         }
     }
+
+    @static path /assets/* /stars/* /uploads/*
+    log_skip @static
 
     log {
         output stdout
