@@ -1115,7 +1115,8 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
     // ===== 公开接口 =====
     if (pathname === '/api/cosmos/home' && req.method === 'GET') {
       const nowMs = Date.now();
-      if (!homeCacheStr || (nowMs - homeCacheAt) > 8000) {
+      const age = nowMs - homeCacheAt;
+      const startRefresh = () => {
         if (!homeInFlight) {
           homeInFlight = buildCosmosHome()
             .then((obj) => {
@@ -1125,7 +1126,12 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
             })
             .finally(() => { homeInFlight = null; });
         }
-        await homeInFlight;
+        return homeInFlight;
+      };
+      if (!homeCacheStr || age > 180000) {
+        await startRefresh();
+      } else if (age > 8000) {
+        startRefresh().catch(() => {});
       }
       sendJson(res, 200, homeCacheStr);
       return true;

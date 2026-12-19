@@ -61,29 +61,24 @@ function log(msg) {
   console.log(`[${new Date().toISOString()}] ${msg}`);
 }
 
-// ---------- 短 TTL 异步响应缓存（带并发请求去重防击穿） ----------
+// ---------- 短 TTL + SWR 后台静默刷新响应缓存（并发去重防击穿，彻底消除过期瞬时抖动） ----------
 const apiCache = new Map();
 const apiInFlight = new Map();
-const API_CACHE_MAX = 160;
-async function cachedJson(key, ttlMs, computeFn) {
-  const now = Date.now();
-  const hit = apiCache.get(key);
-  if (hit && hit.exp > now) {
-    apiCache.delete(key);
-    apiCache.set(key, hit);
-    return hit.payload;
-  }
-  const inflight = apiInFlight.get(key);
-  if (inflight) return inflight;
-  const p = Promise.resolve()
+const API_CACHE_MAX = 180;
+function triggerCachedRefresh(key, ttlMs, staleMs, computeFn) {
+  let p = apiInFlight.get(key);
+  if (p) return p;
+  p = Promise.resolve()
     .then(() => computeFn())
     .then((value) => {
       const payload = JSON.stringify(value);
+      const doneAt = Date.now();
+      if (apiCache.has(key)) apiCache.delete(key);
       if (apiCache.size >= API_CACHE_MAX) {
         const oldest = apiCache.keys().next().value;
         apiCache.delete(oldest);
       }
-      apiCache.set(key, { payload, exp: Date.now() + ttlMs });
+      apiCache.set(key, { payload, exp: doneAt + ttlMs, staleUntil: doneAt + ttlMs + staleMs });
       return payload;
     })
     .finally(() => {
@@ -91,6 +86,27 @@ async function cachedJson(key, ttlMs, computeFn) {
     });
   apiInFlight.set(key, p);
   return p;
+}
+async function cachedJson(key, ttlMs, computeFn, staleMs = Math.max(ttlMs * 10, 300000)) {
+  const now = Date.now();
+  const hit = apiCache.get(key);
+  if (hit) {
+    if (hit.exp > now) {
+      apiCache.delete(key);
+      apiCache.set(key, hit);
+      return hit.payload;
+    }
+    if (hit.staleUntil > now) {
+      apiCache.delete(key);
+      apiCache.set(key, hit);
+      // 命中可复用旧缓存：立刻 1ms 返回，同时后台静默刷新（单飞去重）
+      triggerCachedRefresh(key, ttlMs, staleMs, computeFn).catch((e) => {
+        log(`[cache-swr] ${key} refresh failed: ${e && e.message || e}`);
+      });
+      return hit.payload;
+    }
+  }
+  return triggerCachedRefresh(key, ttlMs, staleMs, computeFn);
 }
 
 // ---------- 轻量单 IP 限流（防扫描器刷爆检索接口） ----------
@@ -525,7 +541,7 @@ async function buildOverview(range, opts) {
   if (opts && opts.compare) {
     const pr = prevRange(range);
     const prKey = `prev_totals:${pr.from}:${pr.to}`;
-    const prTtl = pr.to <= now ? 600000 : 15000;
+    const prTtl = pr.to <= now ? 3600000 : 15000;
     const prevTotals = JSON.parse(await cachedJson(prKey, prTtl, async () => computeTotals(await collectOverviewMaps(pr.from, pr.to), roomRows)));
     const prev = {
       revenue: prevTotals.revenue,
@@ -2281,22 +2297,17 @@ async function queryPaidGiftsForSpending({ from, to, roomIds = null, uid = null 
 
 const consumersBaseCache = new Map();
 const consumersInFlight = new Map();
-async function getConsumersBaseCached(range, group, roomIds, nickMap) {
-  const key = `${group}:${range.key}:${range.from}:${range.closed ? range.to : ''}`;
-  const ttl = range.closed ? 300000 : 30000;
-  const now = Date.now();
-  const hit = consumersBaseCache.get(key);
-  if (hit && hit.exp > now) return hit.val;
-  const inflight = consumersInFlight.get(key);
-  if (inflight) return inflight;
-  const p = queryPaidGiftsForSpending({ from: range.from, to: range.to, roomIds })
+function triggerConsumersBaseRefresh(key, ttl, staleMs, range, roomIds, nickMap) {
+  let p = consumersInFlight.get(key);
+  if (p) return p;
+  p = queryPaidGiftsForSpending({ from: range.from, to: range.to, roomIds })
     .then((rows) => {
       const val = buildConsumersBase(rows, { roomNickMap: nickMap });
-      consumersBaseCache.set(key, { exp: Date.now() + ttl, val });
+      const doneAt = Date.now();
+      consumersBaseCache.set(key, { exp: doneAt + ttl, staleUntil: doneAt + ttl + staleMs, val });
       if (consumersBaseCache.size > 32) {
-        const tNow = Date.now();
         for (const [k, v] of consumersBaseCache) {
-          if (v.exp <= tNow || consumersBaseCache.size > 24) consumersBaseCache.delete(k);
+          if (v.staleUntil <= doneAt || consumersBaseCache.size > 24) consumersBaseCache.delete(k);
         }
       }
       return val;
@@ -2306,6 +2317,23 @@ async function getConsumersBaseCached(range, group, roomIds, nickMap) {
     });
   consumersInFlight.set(key, p);
   return p;
+}
+async function getConsumersBaseCached(range, group, roomIds, nickMap) {
+  const key = `${group}:${range.key}:${range.from}:${range.closed ? range.to : ''}`;
+  const ttl = range.closed ? 600000 : 30000;
+  const staleMs = range.closed ? 1800000 : 300000;
+  const now = Date.now();
+  const hit = consumersBaseCache.get(key);
+  if (hit) {
+    if (hit.exp > now) return hit.val;
+    if (hit.staleUntil > now) {
+      triggerConsumersBaseRefresh(key, ttl, staleMs, range, roomIds, nickMap).catch((e) => {
+        log(`[consumers-swr] ${key} refresh failed: ${e && e.message || e}`);
+      });
+      return hit.val;
+    }
+  }
+  return triggerConsumersBaseRefresh(key, ttl, staleMs, range, roomIds, nickMap);
 }
 
 async function buildConsumers(range, opts = {}) {
@@ -2984,7 +3012,7 @@ const server = http.createServer(async (req, res) => {
     if (pathname === '/api/overview') {
       const range = rangeFromSearchParams(url.searchParams);
       const compare = wantCompare(url.searchParams);
-      const ttl = range.closed ? 300000 : 12000;
+      const ttl = range.closed ? 600000 : 15000;
       const cacheKey = `overview:${range.key}:${range.from}:${range.closed ? range.to : ''}:${compare ? 1 : 0}`;
       const payload = await cachedJson(cacheKey, ttl, () => buildOverview(range, { compare }));
       sendJson(res, 200, payload);
@@ -3231,8 +3259,24 @@ function shutdown(sig) {
 process.on('SIGINT', () => shutdown('SIGINT'));
 process.on('SIGTERM', () => shutdown('SIGTERM'));
 
+async function warmHotCaches() {
+  try {
+    const today = getRange('today', null, null, false);
+    const r7d = getRange('7d', null, null, false);
+    await cachedJson(`overview:today:${today.from}::1`, 15000, () => buildOverview(today, { compare: true }));
+    await cachedJson(`consumers:all:spend:1:50:today:${today.from}:`, 20000, () => buildConsumers(today, { group: 'all', q: '', sort: 'spend', page: 1, pageSize: 50 }));
+    await cachedJson(`consumers:all:spend:1:50:7d:${r7d.from}:`, 20000, () => buildConsumers(r7d, { group: 'all', q: '', sort: 'spend', page: 1, pageSize: 50 }));
+    const todayStr = shYmd(Date.now());
+    await cachedJson(`digest:${todayStr}`, 30000, () => buildDigest(todayStr));
+    log('[cache] warmed hot caches (overview, consumers today/7d, digest)');
+  } catch (e) {
+    log(`[cache] warm error: ${e && e.message || e}`);
+  }
+}
+
 server.listen(PORT, HOST, () => {
   log(`[main] server listening on http://${HOST}:${PORT} db=postgresql pg_trgm=true`);
   warmRoomAvatars();
   setInterval(warmRoomAvatars, AVATAR_TTL_MS).unref();
+  setTimeout(warmHotCaches, 1500).unref();
 });
