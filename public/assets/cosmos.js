@@ -334,10 +334,11 @@
   var ICO_UR = '<svg class="ni-ico ni-ico-ur" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.8 11.2L11.2 4.8"/><path d="M5.8 4.8h5.4v5.4"/></svg>';
 
   function worldCardHtml(s) {
-    var col = WORLD_ACCENT[s.slug] || s.accent_color || '#18181B';
+    var col = s.card_accent_color || WORLD_ACCENT[s.slug] || s.accent_color || '#18181B';
     var szCls = MASONRY_SIZE[s.slug] || 'is-med';
     var live = s.live && s.live.live_status === 'ON';
     var coverSrc = s.cover_url || ('/stars/' + encodeURIComponent(s.slug) + '/cover.jpg');
+    var coverPosStyle = s.cover_position ? (' style="object-position:' + esc(s.cover_position) + '"') : '';
     var cleanName = s.name.replace(/【牛牛】/g, '');
     var cnt = s.counts || {};
     var cpills = [];
@@ -369,7 +370,7 @@
           '</div>' +
         '</div>' +
         '<a class="tw-art" href="/star/' + encodeURIComponent(s.slug) + '" aria-label="进入' + esc(cleanName) + '独立主页">' +
-          '<img src="' + esc(coverSrc) + '" alt="' + esc(cleanName) + '" loading="lazy">' +
+          '<img src="' + esc(coverSrc) + '" alt="' + esc(cleanName) + '"' + coverPosStyle + ' loading="lazy">' +
           (live ? '<span class="tw-live-tag">● LIVE</span>' : '') +
           '<div class="tw-av-chip"><img src="' + esc(s.avatar_proxy) + '" alt=""><span>' + esc(cleanName) + (s.badge_name ? ' · ' + esc(s.badge_name) : '') + '</span></div>' +
         '</a>' +

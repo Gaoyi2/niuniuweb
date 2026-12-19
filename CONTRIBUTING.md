@@ -15,15 +15,23 @@
 | **乔乔乔大王** | [`stars/qiaoqiao/`](stars/qiaoqiao/) | `/star/qiaoqiao` | 奶油猫咖漫画站 |
 | **花生米** | [`stars/huashengmi/`](stars/huashengmi/) | `/star/huashengmi` | 日系毛绒手账站 |
 | **小唯** | [`stars/xiaowei/`](stars/xiaowei/) | `/star/xiaowei` | 樱粉豆奶云朵馆 |
-| **邦邦** | [`stars/bangbang/`](stars/bangbang/) | `/star/bangbang` | 法式玫瑰花房 |
+| **邦邦** | [`stars/bangbang/`](stars/bangbang/) | `/star/bangbang` | 一日四景（由 [@cloudy-ll](https://github.com/cloudy-ll) 共建） |
 | **凯文KING** | [`stars/kevin/`](stars/kevin/) | `/star/kevin` | 白蓝热血日漫站 |
 | **小爽** | [`stars/xiaoshuang/`](stars/xiaoshuang/) | `/star/xiaoshuang` | 晴空樱花日记 |
 
-每个主播目录包含完全独立的 4 个文件（你也可以在该目录内自由新增本地静态资源）：
+每个主播目录包含完全独立的以下文件（你也可以在该目录内自由新增本地静态资源）：
 - `index.html`：独立站点结构与导航栏
 - `style.css`：专属视觉样式与响应式布局
 - `app.js`：前端渲染与交互逻辑
-- `cover.jpg`：默认封面图（后台上传实拍封面时会自动覆盖，不影响本地开发）
+- `cover.jpg`：默认首页卡片封面图（直接替换即可同步更新首页「主播专区」该主播的卡片封面；管理员在 `/admin` 后台上传实拍封面时会优先覆盖）
+- `card.json`（可选）：自定义首页「主播专区」卡片展示配置，无需修改首页代码即可生效：
+  ```json
+  {
+    "cover": "assets/hero-summer.jpg",
+    "cover_position": "50% 22%",
+    "accent_color": "#3B82B6"
+  }
+  ```
 
 ---
 
@@ -55,7 +63,7 @@ node dev-preview.mjs
 ### 获取该主播全部数据：`GET /api/cosmos/star/<slug>`
 
 返回核心字段：
-- `star`：主播档案（`slug`、`room_id`、`name`、`badge_name`、`role`、`category`、`huya_url`、`avatar_proxy`、`cover_url`、`tagline`、`bio`、`announcement`、`tags`、`notices`、`persona`、`milestones`、`live: { live_status, revenue, chats }`）
+- `star`：主播档案（`slug`、`room_id`、`name`、`badge_name`、`role`、`category`、`huya_url`、`avatar_proxy`、`cover_url`、`tagline`、`bio`、`announcement`、`tags`、`notices`、`persona`、`milestones`、`live: { live_status, live_seconds, share_pct, chats }`）
 - `clips`：B站自动同步与水友投稿切片列表（`title`、`description`、`url`、`cover_url`、`duration`、`platform`、`author_nick`、`play_count`）
 - `gallery` / `wallpapers` / `stickers` / `fanart`：写真壁纸、表情包与二创作品列表
 - `memes`：直播间黑话词典列表（`term`、`meaning`、`category`、`example`）

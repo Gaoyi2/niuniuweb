@@ -2,6 +2,39 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __cosmosDir = path.dirname(fileURLToPath(import.meta.url));
+const cardCfgCache = new Map();
+function loadStarCardConfig(slug) {
+  const cleanSlug = String(slug || '').trim().toLowerCase();
+  if (!/^[a-z0-9_-]+$/.test(cleanSlug)) return null;
+  const fp = path.join(__cosmosDir, 'stars', cleanSlug, 'card.json');
+  try {
+    const st = fs.statSync(fp);
+    const cached = cardCfgCache.get(cleanSlug);
+    if (cached && cached.mtimeMs === st.mtimeMs) return cached.val;
+    const raw = JSON.parse(fs.readFileSync(fp, 'utf8'));
+    const out = {};
+    const cov = String(raw && raw.cover || '').trim().replace(/^\/+/, '');
+    if (cov && !cov.includes('..') && !cov.includes('\\') && /^[a-z0-9_./-]+\.(?:jpg|jpeg|png|webp|gif)$/i.test(cov)) {
+      out.cover_url = `/stars/${encodeURIComponent(cleanSlug)}/${cov}`;
+    }
+    const pos = String(raw && raw.cover_position || '').trim();
+    if (pos && /^[a-z0-9%\s.-]{2,32}$/i.test(pos)) {
+      out.cover_position = pos;
+    }
+    const acc = String(raw && raw.accent_color || '').trim();
+    if (/^#[0-9a-fA-F]{6}$/.test(acc)) {
+      out.accent_color = acc;
+    }
+    cardCfgCache.set(cleanSlug, { mtimeMs: st.mtimeMs, val: out });
+    return out;
+  } catch {
+    cardCfgCache.delete(cleanSlug);
+    return null;
+  }
+}
 
 export const STAR_ROSTER = [
   {
@@ -495,7 +528,8 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
     const roster = STAR_BY_SLUG.get(row.slug) || {};
     const lr = liveRoom || null;
     const isCore = Number(row.is_core) === 1;
-    const defaultCover = isCore ? '' : `/stars/${encodeURIComponent(row.slug)}/cover.jpg`;
+    const cardCfg = isCore ? null : loadStarCardConfig(row.slug);
+    const defaultCover = isCore ? '' : ((cardCfg && cardCfg.cover_url) || `/stars/${encodeURIComponent(row.slug)}/cover.jpg`);
     const customCover = row.cover_url || '';
     const defs = defaultModulesFor(row);
     const parsedSchedule = safeJsonParse(row.schedule_json, null);
@@ -515,7 +549,9 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
       orbit_tier: Number(row.orbit_tier) || 0,
       orbit_angle: Number(row.orbit_angle) || 0,
       theme_key: row.theme_key,
-      accent_color: row.accent_color,
+      accent_color: (cardCfg && cardCfg.accent_color) || row.accent_color,
+      card_accent_color: (cardCfg && cardCfg.accent_color) || '',
+      cover_position: (cardCfg && cardCfg.cover_position) || '',
       tagline: row.tagline,
       bio: row.bio,
       schedule_text: row.schedule_text,
