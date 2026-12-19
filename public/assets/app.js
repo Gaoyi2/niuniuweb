@@ -14,7 +14,28 @@
     { key: 'search', label: '检索', en: 'SEARCH' },
     { key: 'attendance', label: '出勤作息', en: 'ATTENDANCE' }
   ];
-  var AUTO_REFRESH_MS = 15000;
+  var nextPollAt = 0;
+  var pollFailures = 0;
+  function pollInterval(range, from, to, now) {
+    var today = new Date(now + 8 * 3600000).toISOString().slice(0,10);
+    if (range === 'yesterday' || range === 'lastmonth' || (range === 'custom' && to < today)) return 0;
+    return range === 'today' || (range === 'custom' && from === today) ? 45000 : 180000;
+  }
+  function schedulePoll(error) {
+    var now = Date.now();
+    var delay = pollInterval(state.range, state.from, state.to, now);
+    pollFailures = error ? Math.min(4, pollFailures+1) : 0;
+    nextPollAt = now + Math.max(Math.min(600000, delay * Math.pow(2,pollFailures)),
+      error && error.retryMs || 0) + Math.random()*2500;
+  }
+  function pollIfDue() {
+    if (document.hidden || state.paused || state.loading || state.tab === 'search' ||
+        state.modal.open || state.chatModal.open || state.palette.open) return;
+    var now = Date.now();
+    if (now >= nextPollAt && pollInterval(state.range,state.from,state.to,now)) {
+      loadData({ force:true, reason:'auto' });
+    }
+  }
   var IS_MAC = /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent || '');
 
   var state = {
@@ -217,16 +238,36 @@
       el.innerHTML = '';
     }
   }
+  function memberAuthSig(st) {
+    var m = st && st.member;
+    return [
+      st && st.logged_in ? 1 : 0,
+      st && st.is_super_admin ? 1 : 0,
+      st && st.is_admin ? 1 : 0,
+      (st && st.revenue_policy) || 'admin_only',
+      m ? (m.id || '') : '',
+      m ? (m.huya_uid || '') : '',
+      m ? (m.leaderboard_visibility || 'anonymous') : '',
+      m ? (m.profile_public ? 1 : 0) : 0
+    ].join('|');
+  }
   function handleMemberAuthChange(st) {
     if (!st || typeof st !== 'object') return;
-    state.memberAuth = {
+    var prevSig = memberAuthSig(state.memberAuth);
+    var nextAuth = {
       logged_in: !!st.logged_in,
       member: st.member || null,
       is_super_admin: !!st.is_super_admin,
       is_admin: !!st.is_admin,
       revenue_policy: st.revenue_policy || 'admin_only'
     };
+    var nextSig = memberAuthSig(nextAuth);
+    state.memberAuth = nextAuth;
     syncAdminViewBanner();
+    if (prevSig === nextSig) {
+      if (state.route && state.route.name === 'me') renderMeContent();
+      return;
+    }
     clearDataCache();
     state.data = null;
     state.dataKey = '';
@@ -398,6 +439,7 @@
     if (state.route.name !== 'overview' && state.route.name !== 'room') return;
     opts = opts || {};
     var key = dataKey();
+    if (opts.reason !== 'auto') pollFailures = 0;
     var seq = ++state.dataSeq;
     if (fetchAbort) { try { fetchAbort.abort(); } catch (e) {} }
     fetchAbort = (typeof AbortController !== 'undefined') ? new AbortController() : null;
@@ -431,12 +473,15 @@
         if (!res.ok) {
           var e = new Error('HTTP ' + res.status);
           e.status = res.status;
+          e.retryMs = Number(res.headers.get('Retry-After')) * 1000 || 0;
+          if (res.status === 503) e.message = '统计服务繁忙，请稍后重试';
           throw e;
         }
         return res.json();
       })
       .then(function (payload) {
         if (seq !== state.dataSeq) return;
+        schedulePoll(null);
         state.loading = false;
         setProgress(false);
         if (key !== dataKey()) return;
@@ -452,6 +497,7 @@
       .catch(function (err) {
         if (err && err.name === 'AbortError') return;
         if (seq !== state.dataSeq) return;
+        schedulePoll(err);
         state.loading = false;
         setProgress(false);
         if (key !== dataKey()) return;
@@ -5282,11 +5328,7 @@
   function onResize() {
     positionTabThumb();
   }
-  function onVisibility() {
-    if (!document.hidden && !state.paused && Date.now() - state.lastFetchAt > AUTO_REFRESH_MS) {
-      loadData({ force: true, reason: 'visible' });
-    }
-  }
+  function onVisibility() { pollIfDue(); }
 
   /* ============================================================
      init
@@ -5344,21 +5386,19 @@
       }
     });
 
-    setInterval(function () {
-      if (document.hidden || state.paused || state.tab === 'search' || state.modal.open || state.chatModal.open || state.palette.open) return;
-      loadData({ force: true, reason: 'auto' });
-    }, AUTO_REFRESH_MS);
+    setInterval(pollIfDue, 3000);
 
     state.route = { name: '__init__' };
     onRouteChange();
 
-    window.addEventListener('nn-member-change', function (e) {
-      if (e && e.detail) handleMemberAuthChange(e.detail);
-    });
     if (window.NNMemberUI && typeof window.NNMemberUI.init === 'function') {
       window.NNMemberUI.init({
         mount: '#memberNavSlot',
         onAuthChange: handleMemberAuthChange
+      });
+    } else {
+      window.addEventListener('nn-member-change', function (e) {
+        if (e && e.detail) handleMemberAuthChange(e.detail);
       });
     }
   }
