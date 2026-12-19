@@ -61,7 +61,7 @@ services:
       NIUNIU_DB: /data/niuniu.db
       DATABASE_URL: postgres://niuniu:${PG_PASSWORD}@postgres:5432/niuniu
       PG_POOL_MAX: 20
-      KEEP_CHAT_DAYS: ${KEEP_CHAT_DAYS:-60}
+      KEEP_CHAT_DAYS: ${KEEP_CHAT_DAYS:-30}
     volumes:
       - ${DATA_DIR}:/data
     ports:
@@ -90,7 +90,7 @@ services:
       DATA_DIR: /data
       DATABASE_URL: postgres://niuniu:${PG_PASSWORD}@postgres:5432/niuniu
       PG_POOL_MAX: 6
-      KEEP_CHAT_DAYS: ${KEEP_CHAT_DAYS:-60}
+      KEEP_CHAT_DAYS: ${KEEP_CHAT_DAYS:-30}
     volumes:
       - ${DATA_DIR}:/data
     restart: unless-stopped

@@ -297,7 +297,7 @@ async function getCollectionStartedAt() {
 async function getRetentionDays() {
   const fromMeta = num(await getMeta('retention_days'));
   if (fromMeta > 0) return fromMeta;
-  return Math.max(1, Number(process.env.KEEP_CHAT_DAYS || 60));
+  return Math.max(1, Number(process.env.KEEP_CHAT_DAYS || 30));
 }
 
 async function getRooms() {

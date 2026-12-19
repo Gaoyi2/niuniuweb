@@ -1,6 +1,6 @@
 // 虎牙弹幕 / 礼物 / 在线人数采集进程（常驻，无端口，PostgreSQL 16 异步连接池）
 // 用法: node collector.mjs [--rooms 485503,339124]
-// 环境变量: DATABASE_URL、KEEP_CHAT_DAYS（默认60）、KEEP_SAMPLE_DAYS（默认14）、KEEP_SESSION_DAYS（默认90）
+// 环境变量: DATABASE_URL、KEEP_CHAT_DAYS（默认30）、KEEP_SAMPLE_DAYS（默认14）、KEEP_SESSION_DAYS（默认90）
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,10 +15,10 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const UA = 'Mozilla/5.0 (Linux; Android 10)';
 const DATA_DIR = process.env.DATA_DIR || '/opt/niuniu-dev/data';
 const META_INTERVAL_MS = 45 * 1000;
-const KEEP_CHAT_DAYS = Math.max(1, Number(process.env.KEEP_CHAT_DAYS || 60));
+const KEEP_CHAT_DAYS = Math.max(1, Number(process.env.KEEP_CHAT_DAYS || 30));
 const KEEP_SAMPLE_DAYS = Math.max(1, Number(process.env.KEEP_SAMPLE_DAYS || 14));
 const KEEP_SESSION_DAYS = Math.max(7, Number(process.env.KEEP_SESSION_DAYS || 90));
-const KEEP_USER_DAYS = Math.max(KEEP_CHAT_DAYS, Number(process.env.KEEP_USER_DAYS || 90));
+const KEEP_USER_DAYS = Math.max(KEEP_CHAT_DAYS, Number(process.env.KEEP_USER_DAYS || 30));
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 const FLUSH_INTERVAL_MS = 500;
