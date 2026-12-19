@@ -27,8 +27,8 @@ window.BangbangWall = (() => {
       <p class="w-text">${esc(n.content)}</p>
       <div class="w-foot"><span class="w-who"><b>${esc(n.nick)}</b><small>${day(n.created_at)}</small></span>
         <button type="button" class="w-like" data-like="${Number(n.id)}" aria-pressed="${on}" aria-label="喜欢 ${esc(n.nick)} 的便签">${heart}<span>${count(n.likes)}</span></button></div>
-      ${n.verified_chats > 0 ? `<span class="w-fan" tabindex="0" aria-describedby="fan${Number(n.id)}">老粉认证</span>
-        <span class="w-tip" role="tooltip" id="fan${Number(n.id)}">按 UID 弹幕记录，在直播间发过 ${count(n.verified_chats)} 条弹幕</span>` : ''}
+      ${Number(n.member_verified) === 1 ? `<span class="w-fan" tabindex="0" aria-describedby="fan${Number(n.id)}">✓ 已认证虎牙</span>
+        <span class="w-tip" role="tooltip" id="fan${Number(n.id)}">已通过牛牛宇宙虎牙弹幕认证的真实水友</span>` : ''}
     </article>`;
   }
 
@@ -41,8 +41,6 @@ window.BangbangWall = (() => {
       <p class="w-hint"><span id="wHint" role="status"></span><small>0/${LIMIT}</small></p>
       <label for="wNick">你的昵称</label>
       <input id="wNick" name="nick" required maxlength="24" autocomplete="nickname">
-      <label for="wUid">虎牙 UID <small>可不填，填了能认证老粉</small></label>
-      <input id="wUid" name="huya_uid" maxlength="32" inputmode="numeric" autocomplete="off">
       <div class="w-do"><button type="submit" class="a-btn">夹上去</button><button type="button" class="w-close">先不写了</button></div>
     </form></div>`;
 
