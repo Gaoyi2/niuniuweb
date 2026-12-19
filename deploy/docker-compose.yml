@@ -16,7 +16,7 @@ services:
       - -c
       - effective_cache_size=768MB
       - -c
-      - work_mem=24MB
+      - work_mem=8MB
       - -c
       - maintenance_work_mem=64MB
       - -c
