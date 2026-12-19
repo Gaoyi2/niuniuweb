@@ -2515,5 +2515,5 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
     clearInterval(orphanCleanTimer);
   }
 
-  return { handleRequest, close, syncBiliClips };
+  return { handleRequest, close, syncBiliClips, recordSiteVisit };
 }

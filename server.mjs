@@ -2918,6 +2918,9 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (pathname === '/data' || pathname === '/index.html') {
+      if (req.method === 'GET' && typeof cosmos.recordSiteVisit === 'function') {
+        cosmos.recordSiteVisit(req, getClientIp(req)).catch(() => {});
+      }
       sendHtmlPage(req, res, 'index.html', {
         __V_CSS__: 'app.css',
         __V_JS__: 'app.js',
