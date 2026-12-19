@@ -11,13 +11,17 @@
   var state = {
     admin: null,
     stars: [],
-    tab: 'pending', // 'pending' | 'content' | 'privacy' | 'users'
+    tab: 'pending', // 'pending' | 'content' | 'contributors' | 'privacy' | 'users'
     selectedStar: '',
     pending: { total: 0, notes: [], memes: [], clips: [], gallery: [] },
     starDetail: null,
     createKind: 'clip', // 'clip' | 'gallery' | 'meme'
     users: [],
     logs: [],
+    contributors: [],
+    liveContributors: [],
+    editingContributor: null,
+    contribClearAvatar: false,
     privacyPolicy: 'admin_only',
     privacyStats: { total_members: 0, bound_members: 0, public_profiles: 0, disabled_members: 0 },
     members: [],
@@ -605,6 +609,108 @@
       '</div>';
   }
 
+  function renderContributorsTab() {
+    var ed = state.editingContributor;
+    var isEdit = Boolean(ed && ed.id);
+    var curAvatar = isEdit && !state.contribClearAvatar ? (ed.avatar_url || '') : '';
+    var items = Array.isArray(state.contributors) ? state.contributors : [];
+    var live = Array.isArray(state.liveContributors) ? state.liveContributors : [];
+
+    var formHtml =
+      '<div class="a-card">' +
+        '<h2>' + (isEdit ? ('编辑贡献者：' + esc(ed.name)) : '新增 / 覆盖贡献者') + ' <span>支持非 PR 贡献者与 B站主页跳转</span></h2>' +
+        '<div style="margin-bottom:14px;padding:10px 12px;border-radius:10px;background:#FFF7ED;color:#9A3412;font-size:12.5px;line-height:1.6">' +
+          '没提 PR 的水友直接填写「显示名称 + 角色 + 主页链接（如 B站空间）」即可上榜；如果想给已同步的 GitHub 贡献者改成跳转 B站主页、换头像或调整排序，填上对应的 <b>GitHub 用户名</b>（或在下方当前榜单点「带入编辑」）就会自动合并覆盖。' +
+        '</div>' +
+        '<form id="contributorForm">' +
+          '<div class="a-grid-2">' +
+            '<div class="a-field"><label>显示名称 *</label><input class="a-inp" name="name" required maxlength="32" value="' + esc(ed ? ed.name : '') + '" placeholder="例如：某位切片大佬"></div>' +
+            '<div class="a-field"><label>角色标签</label><input class="a-inp" name="role" maxlength="40" value="' + esc(ed ? (ed.role || '') : '') + '" placeholder="例如：B站切片 / 素材提供 / 视觉设计 / 社区运营"></div>' +
+          '</div>' +
+          '<div class="a-grid-2">' +
+            '<div class="a-field"><label>跳转主页链接（选填）</label><input class="a-inp" name="link_url" maxlength="500" value="' + esc(ed ? (ed.link_url || '') : '') + '" placeholder="https://space.bilibili.com/你的UID"></div>' +
+            '<div class="a-field"><label>链接按钮文案（留空自动识别）</label><input class="a-inp" name="link_label" maxlength="20" value="' + esc(ed ? (ed.link_label || '') : '') + '" placeholder="B站主页 / 虎牙直播间 / 抖音主页 / GitHub"></div>' +
+          '</div>' +
+          '<div class="a-grid-2">' +
+            '<div class="a-field"><label>GitHub 用户名（选填，用于合并提交数）</label><input class="a-inp" name="github" maxlength="39" value="' + esc(ed ? (ed.github || '') : '') + '" placeholder="非代码贡献者可留空"></div>' +
+            '<div class="a-field"><label>排序权重（数字越小越靠前，发起人固定第 1）</label><input class="a-inp" type="number" name="sort_order" min="-999" max="9999" value="' + esc(ed && ed.sort_order != null ? ed.sort_order : 100) + '"></div>' +
+          '</div>' +
+          '<div class="a-field"><label>一句话贡献说明（选填）</label><input class="a-inp" name="note" maxlength="200" value="' + esc(ed ? (ed.note || '') : '') + '" placeholder="例如：长期整理邦邦直播间切片与高清素材"></div>' +
+          '<div class="a-grid-2" style="align-items:end">' +
+            '<div class="a-field"><label>自定义头像（选填，PNG/JPG/WebP/GIF ≤ 8MB）</label><input class="a-inp" type="file" name="avatar_file" accept="image/png,image/jpeg,image/webp,image/gif">' +
+              (curAvatar ? '<div class="a-contrib-av-preview"><img src="' + esc(curAvatar) + '" alt=""><span>当前自定义头像</span><button type="button" class="a-btn a-btn-soft a-btn-sm" id="btnClearContribAv">清除</button></div>' : (state.contribClearAvatar ? '<div class="a-item-sub">保存后将清除自定义头像（回退到 GitHub 头像或默认 Logo）</div>' : '')) +
+            '</div>' +
+            '<div class="a-field"><label class="a-chk" style="cursor:pointer;height:40px"><input type="checkbox" name="hidden"' + (ed && ed.hidden ? ' checked' : '') + '><span>在前台贡献榜中隐藏此人</span></label></div>' +
+          '</div>' +
+          '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px">' +
+            '<button type="submit" class="a-btn a-btn-primary">' + (isEdit ? '保存修改' : '添加到贡献榜') + '</button>' +
+            (ed ? '<button type="button" class="a-btn a-btn-soft" id="btnCancelContribEdit">取消编辑</button>' : '') +
+          '</div>' +
+        '</form>' +
+      '</div>';
+
+    var manualHtml =
+      '<div class="a-card"><h2>后台已录入 / 覆盖名单 <span>' + items.length + ' 条</span></h2>' +
+        (items.length
+          ? '<div class="a-list">' + items.map(function (c) {
+              var av = c.avatar_url || (c.github ? ('/api/gh-avatar/' + encodeURIComponent(c.github)) : '/assets/logo.png');
+              var linkTag = c.link_url
+                ? '<a class="a-chip is-hot" href="' + esc(c.link_url) + '" target="_blank" rel="noopener noreferrer">' + esc(c.detected_label || '个人主页') + ' ↗</a>'
+                : '';
+              return '<div class="a-item">' +
+                '<img class="a-contrib-av" src="' + esc(av) + '" alt="" loading="lazy">' +
+                '<div class="a-item-main">' +
+                  '<div class="a-item-head">' +
+                    '<b>' + esc(c.name) + '</b>' +
+                    '<span class="a-chip">' + esc(c.role || '社区共建者') + '</span>' +
+                    '<span class="a-chip">权重 ' + esc(c.sort_order) + '</span>' +
+                    (c.github ? '<span class="a-chip">GH @' + esc(c.github) + '</span>' : '') +
+                    linkTag +
+                    (c.hidden ? '<span class="a-chip" style="color:var(--danger)">已隐藏</span>' : '') +
+                  '</div>' +
+                  (c.note ? '<div class="a-item-sub" style="color:var(--text-2)">' + esc(c.note) + '</div>' : '') +
+                  (c.link_url ? '<div class="a-item-sub">' + esc(c.link_url) + '</div>' : '') +
+                '</div>' +
+                '<div class="a-item-acts">' +
+                  '<button type="button" class="a-btn a-btn-soft a-btn-sm" data-contrib-edit="' + c.id + '">编辑</button>' +
+                  '<button type="button" class="a-btn ' + (c.hidden ? 'a-btn-ok' : 'a-btn-soft') + ' a-btn-sm" data-contrib-toggle="' + c.id + '|' + (c.hidden ? '0' : '1') + '">' + (c.hidden ? '显示' : '隐藏') + '</button>' +
+                  '<button type="button" class="a-btn a-btn-danger a-btn-sm" data-contrib-del="' + c.id + '">删除</button>' +
+                '</div>' +
+              '</div>';
+            }).join('') + '</div>'
+          : '<div class="a-empty">还没有后台手动录入的贡献者，在上方表单添加即可立刻在首页生效。</div>') +
+      '</div>';
+
+    var liveHtml =
+      '<div class="a-card"><h2>前台实时贡献榜预览 <span>' + live.length + ' 人</span></h2>' +
+        (live.length
+          ? '<div class="a-list">' + live.map(function (c, idx) {
+              var linkTag = c.html_url
+                ? '<a class="a-chip is-hot" href="' + esc(c.html_url) + '" target="_blank" rel="noopener noreferrer">' + esc(c.link_label || '主页') + ' ↗</a>'
+                : '<span class="a-chip">无外链</span>';
+              return '<div class="a-item">' +
+                '<img class="a-contrib-av" src="' + esc(c.avatar_proxy || '/assets/logo.png') + '" alt="" loading="lazy">' +
+                '<div class="a-item-main">' +
+                  '<div class="a-item-head">' +
+                    '<span class="a-chip">#' + String(idx + 1).padStart(2, '0') + '</span>' +
+                    '<b>' + esc(c.name) + '</b>' +
+                    '<span class="a-chip">' + esc(c.role || '社区共建者') + '</span>' +
+                    (c.contributions > 0 ? '<span class="a-chip">' + esc(c.contributions) + ' 提交</span>' : '') +
+                    linkTag +
+                  '</div>' +
+                  (c.note ? '<div class="a-item-sub">' + esc(c.note) + '</div>' : '') +
+                '</div>' +
+                '<div class="a-item-acts">' +
+                  '<button type="button" class="a-btn a-btn-soft a-btn-sm" data-contrib-prefill="' + idx + '">带入编辑</button>' +
+                '</div>' +
+              '</div>';
+            }).join('') + '</div>'
+          : '<div class="a-empty">暂无前台预览数据</div>') +
+      '</div>';
+
+    return formHtml + manualHtml + liveHtml;
+  }
+
   function renderApp() {
     var isSuper = state.admin.role === 'super_admin';
     root.innerHTML =
@@ -626,6 +732,7 @@
         '<div class="a-tabs">' +
           '<button type="button" class="a-tab' + (state.tab === 'pending' ? ' is-on' : '') + '" data-tab="pending">投稿巡检与下架' + (state.pending.total ? '<span class="a-badge">' + state.pending.total + '</span>' : '') + '</button>' +
           '<button type="button" class="a-tab' + (state.tab === 'content' ? ' is-on' : '') + '" data-tab="content">主播内容管理</button>' +
+          (isSuper ? '<button type="button" class="a-tab' + (state.tab === 'contributors' ? ' is-on' : '') + '" data-tab="contributors">贡献榜管理</button>' : '') +
           (isSuper ? '<button type="button" class="a-tab' + (state.tab === 'privacy' ? ' is-on' : '') + '" data-tab="privacy">隐私与水友</button>' : '') +
           (isSuper ? '<button type="button" class="a-tab' + (state.tab === 'users' ? ' is-on' : '') + '" data-tab="users">水友管理员账号</button>' : '') +
         '</div>' +
@@ -633,9 +740,11 @@
           ? renderPendingTab()
           : (state.tab === 'content'
               ? renderContentTab()
-              : (state.tab === 'privacy' && isSuper
-                  ? renderPrivacyTab()
-                  : (state.tab === 'users' && isSuper ? renderUsersTab() : renderPendingTab())))) +
+              : (state.tab === 'contributors' && isSuper
+                  ? renderContributorsTab()
+                  : (state.tab === 'privacy' && isSuper
+                      ? renderPrivacyTab()
+                      : (state.tab === 'users' && isSuper ? renderUsersTab() : renderPendingTab()))))) +
       '</main>';
 
     bindEvents();
@@ -656,6 +765,14 @@
       state.pending = await api('/api/admin/pending');
       if (state.tab === 'content' && state.selectedStar) {
         state.starDetail = await api('/api/admin/star/' + encodeURIComponent(state.selectedStar));
+      }
+      if (state.tab === 'contributors' && state.admin.role === 'super_admin') {
+        var ctPair = await Promise.all([
+          api('/api/admin/contributors'),
+          api('/api/cosmos/home'),
+        ]);
+        state.contributors = (ctPair[0] && ctPair[0].items) || [];
+        state.liveContributors = (ctPair[1] && ctPair[1].contributors) || [];
       }
       if (state.tab === 'privacy' && state.admin.role === 'super_admin') {
         var qs = 'q=' + encodeURIComponent(state.membersQuery || '') +
@@ -948,6 +1065,48 @@
       };
     }
 
+    var ctf = document.getElementById('contributorForm');
+    if (ctf && state.admin && state.admin.role === 'super_admin') {
+      ctf.onsubmit = async function (e) {
+        e.preventDefault();
+        var fd = new FormData(ctf);
+        var btn = ctf.querySelector('button[type="submit"]');
+        if (btn) btn.disabled = true;
+        try {
+          var payload = {
+            name: String(fd.get('name') || '').trim(),
+            role: String(fd.get('role') || '').trim(),
+            github: String(fd.get('github') || '').trim(),
+            link_url: String(fd.get('link_url') || '').trim(),
+            link_label: String(fd.get('link_label') || '').trim(),
+            note: String(fd.get('note') || '').trim(),
+            sort_order: Number(fd.get('sort_order')),
+            hidden: fd.get('hidden') === 'on',
+          };
+          if (state.contribClearAvatar) payload.clear_avatar = true;
+          var fi = ctf.querySelector('input[name="avatar_file"]');
+          if (fi && fi.files && fi.files[0]) {
+            if (fi.files[0].size > 8 * 1024 * 1024) throw new Error('头像图片超过 8MB 上限');
+            payload.avatar_data = await readFileAsDataUrl(fi.files[0]);
+            delete payload.clear_avatar;
+          }
+          var isEdit = Boolean(state.editingContributor && state.editingContributor.id);
+          await api(isEdit ? ('/api/admin/contributors/' + state.editingContributor.id) : '/api/admin/contributors', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          });
+          state.editingContributor = null;
+          state.contribClearAvatar = false;
+          toast(isEdit ? '贡献者信息已更新！' : '已添加到首页贡献榜！');
+          await refreshAll();
+        } catch (err) {
+          if (btn) btn.disabled = false;
+          toast(err.message);
+        }
+      };
+    }
+
     var ppf = document.getElementById('privacyPolicyForm');
     if (ppf && state.admin && state.admin.role === 'super_admin') {
       ppf.onsubmit = async function (e) {
@@ -1058,6 +1217,98 @@
           mod.disabled = false;
           toast(err.message);
         }
+        return;
+      }
+
+      var cEdit = e.target.closest('[data-contrib-edit]');
+      if (cEdit && state.admin && state.admin.role === 'super_admin') {
+        var cid = Number(cEdit.getAttribute('data-contrib-edit'));
+        var hit = state.contributors.find(function (x) { return Number(x.id) === cid; });
+        if (hit) {
+          state.editingContributor = Object.assign({}, hit);
+          state.contribClearAvatar = false;
+          renderApp();
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+        return;
+      }
+
+      var cPrefill = e.target.closest('[data-contrib-prefill]');
+      if (cPrefill && state.admin && state.admin.role === 'super_admin') {
+        var liveHit = state.liveContributors[Number(cPrefill.getAttribute('data-contrib-prefill'))];
+        if (liveHit) {
+          var existing = state.contributors.find(function (x) {
+            return (liveHit.github && x.github && x.github.toLowerCase() === liveHit.github.toLowerCase()) ||
+              (!liveHit.github && x.name === liveHit.name);
+          });
+          state.editingContributor = existing
+            ? Object.assign({}, existing)
+            : {
+                name: liveHit.name || '',
+                github: liveHit.github || '',
+                role: liveHit.role || '社区共建者',
+                note: liveHit.note || '',
+                link_url: liveHit.html_url && !/github\.com/i.test(liveHit.html_url) ? liveHit.html_url : '',
+                link_label: '',
+                avatar_url: '',
+                sort_order: liveHit.sort_order != null ? liveHit.sort_order : 100,
+                hidden: false,
+              };
+          state.contribClearAvatar = false;
+          renderApp();
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+        return;
+      }
+
+      var cCancel = e.target.closest('#btnCancelContribEdit');
+      if (cCancel) {
+        state.editingContributor = null;
+        state.contribClearAvatar = false;
+        renderApp();
+        return;
+      }
+
+      var cClearAv = e.target.closest('#btnClearContribAv');
+      if (cClearAv) {
+        state.contribClearAvatar = true;
+        renderApp();
+        return;
+      }
+
+      var cToggle = e.target.closest('[data-contrib-toggle]');
+      if (cToggle && state.admin && state.admin.role === 'super_admin') {
+        var ctp = cToggle.getAttribute('data-contrib-toggle').split('|');
+        var nextHidden = ctp[1] === '1';
+        try {
+          await api('/api/admin/contributors/' + ctp[0], {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ hidden: nextHidden }),
+          });
+          toast(nextHidden ? '已在前台贡献榜隐藏' : '已恢复显示');
+          await refreshAll();
+        } catch (err) { toast(err.message); }
+        return;
+      }
+
+      var cDel = e.target.closest('[data-contrib-del]');
+      if (cDel && state.admin && state.admin.role === 'super_admin') {
+        var delId = Number(cDel.getAttribute('data-contrib-del'));
+        if (!confirm('确认删除这条贡献榜记录吗？若该人来自 GitHub 或 card.json，删除后会恢复自动同步状态。')) return;
+        try {
+          await api('/api/admin/contributors/' + delId + '/delete', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: '{}',
+          });
+          if (state.editingContributor && Number(state.editingContributor.id) === delId) {
+            state.editingContributor = null;
+            state.contribClearAvatar = false;
+          }
+          toast('已删除记录');
+          await refreshAll();
+        } catch (err) { toast(err.message); }
         return;
       }
 

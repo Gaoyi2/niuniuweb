@@ -1203,7 +1203,7 @@
     var rosterEl = document.getElementById('claimRoster');
 
     if (hintEl) {
-      hintEl.textContent = '共 ' + contributors.length + ' 位共建者 · GitHub 同步署名';
+      hintEl.textContent = '共 ' + contributors.length + ' 位共建者 · 代码与社区共同维护';
     }
     if (listEl) {
       if (!contributors.length) {
@@ -1214,14 +1214,28 @@
             return '<a class="bdr-star-link" style="--bdr-col:' + esc(st.accent_color || '#FF6A1A') + '" href="/star/' + encodeURIComponent(st.slug) + '">逛' + esc(st.name) + '独立站' + ICO_UR + '</a>';
           }).join('');
           var rankNum = String(idx + 1).padStart(2, '0');
+          var mainUrl = c.html_url || '';
+          var mainLabel = c.link_label || (mainUrl ? (/bilibili\.com|b23\.tv/i.test(mainUrl) ? 'B站主页' : (/github\.com/i.test(mainUrl) ? 'GitHub' : '个人主页')) : '');
+          var isBili = Boolean(mainUrl && /bilibili\.com|b23\.tv/i.test(mainUrl));
+          var avHtml = mainUrl
+            ? '<a class="bdr-av-wrap" href="' + esc(mainUrl) + '" target="_blank" rel="noopener noreferrer"><img src="' + esc(c.avatar_proxy || '/assets/logo.png') + '" alt="' + esc(c.name) + '" loading="lazy" width="46" height="46"></a>'
+            : '<div class="bdr-av-wrap"><img src="' + esc(c.avatar_proxy || '/assets/logo.png') + '" alt="' + esc(c.name) + '" loading="lazy" width="46" height="46"></div>';
+          var nameHtml = mainUrl
+            ? '<a class="bdr-name" href="' + esc(mainUrl) + '" target="_blank" rel="noopener noreferrer">@' + esc(c.name) + '</a>'
+            : '<span class="bdr-name">@' + esc(c.name) + '</span>';
+          var linkBtns = '';
+          if (mainUrl) {
+            linkBtns += '<a class="bdr-gh-link' + (isBili ? ' is-bili' : '') + '" href="' + esc(mainUrl) + '" target="_blank" rel="noopener noreferrer">' + esc(mainLabel) + ICO_UR + '</a>';
+          }
+          if (c.github_url && !/github\.com/i.test(mainUrl)) {
+            linkBtns += '<a class="bdr-gh-link" href="' + esc(c.github_url) + '" target="_blank" rel="noopener noreferrer">GitHub' + ICO_UR + '</a>';
+          }
           return '<article class="builder-card' + (c.is_founder ? ' is-founder' : '') + '">' +
             '<div class="bdr-top">' +
-              '<a class="bdr-av-wrap" href="' + esc(c.html_url) + '" target="_blank" rel="noopener noreferrer">' +
-                '<img src="' + esc(c.avatar_proxy || '/assets/logo.png') + '" alt="' + esc(c.name) + '" loading="lazy" width="46" height="46">' +
-              '</a>' +
+              avHtml +
               '<div class="bdr-meta">' +
                 '<div class="bdr-name-row">' +
-                  '<a class="bdr-name" href="' + esc(c.html_url) + '" target="_blank" rel="noopener noreferrer">@' + esc(c.name) + '</a>' +
+                  nameHtml +
                   '<span class="bdr-rank mono">#' + rankNum + '</span>' +
                 '</div>' +
                 '<div class="bdr-role">' + esc(c.role || '社区共建者') + '</div>' +
@@ -1232,7 +1246,7 @@
               '<span class="bdr-commits mono">' + (c.contributions > 0 ? (fmtInt(c.contributions) + ' 次提交') : '社区贡献') + '</span>' +
               '<div class="bdr-acts">' +
                 starBtns +
-                '<a class="bdr-gh-link" href="' + esc(c.html_url) + '" target="_blank" rel="noopener noreferrer">GitHub' + ICO_UR + '</a>' +
+                linkBtns +
               '</div>' +
             '</div>' +
           '</article>';

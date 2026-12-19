@@ -968,6 +968,16 @@ a:hover > .ni-ico-d, button:hover > .ni-ico-d, a:hover .ni-ico-d { transform: tr
   font-size: 12px; color: var(--ink-2); font-weight: 600;
 }
 .bdr-gh-link:hover { color: var(--ink); }
+.bdr-gh-link.is-bili {
+  color: #FB7299;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(251, 114, 153, 0.11);
+}
+.bdr-gh-link.is-bili:hover {
+  color: #E2547D;
+  background: rgba(251, 114, 153, 0.19);
+}
 
 .claim-bar-wrap {
   height: 7px; border-radius: 999px; background: var(--bg-soft); overflow: hidden;

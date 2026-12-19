@@ -359,6 +359,21 @@ export async function initPgSchema(db, opts = {}) {
       PRIMARY KEY (day, visitor_hash)
     );
 
+    CREATE TABLE IF NOT EXISTS community_contributors (
+      id BIGSERIAL PRIMARY KEY,
+      name TEXT NOT NULL,
+      github TEXT NOT NULL DEFAULT '',
+      role TEXT NOT NULL DEFAULT '社区共建者',
+      note TEXT NOT NULL DEFAULT '',
+      link_url TEXT NOT NULL DEFAULT '',
+      link_label TEXT NOT NULL DEFAULT '',
+      avatar_url TEXT NOT NULL DEFAULT '',
+      sort_order INTEGER NOT NULL DEFAULT 100,
+      hidden INTEGER NOT NULL DEFAULT 0,
+      created_at BIGINT NOT NULL,
+      updated_at BIGINT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS member_users (
       id BIGSERIAL PRIMARY KEY,
       username TEXT NOT NULL,
@@ -426,6 +441,7 @@ export async function initPgSchema(db, opts = {}) {
     CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs(created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_banned_ips_exp ON banned_ips(expires_at);
     CREATE INDEX IF NOT EXISTS idx_site_daily_visits_day ON site_daily_visits(day);
+    CREATE INDEX IF NOT EXISTS idx_community_contributors_sort ON community_contributors(sort_order ASC, id ASC);
     CREATE UNIQUE INDEX IF NOT EXISTS idx_member_users_huya_active ON member_users(huya_uid) WHERE huya_uid IS NOT NULL AND disabled = 0;
     CREATE INDEX IF NOT EXISTS idx_member_users_ip_created ON member_users(ip_hash, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_member_sessions_exp ON member_sessions(expires_at);

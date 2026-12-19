@@ -445,6 +445,33 @@ function safeImageUrl(raw) {
   return safeHttpUrl(s);
 }
 
+function normalizeContributorLink(raw) {
+  const s = String(raw == null ? '' : raw).trim();
+  if (!s) return '';
+  if (/^(?:space\.bilibili\.com|b23\.tv|www\.bilibili\.com|live\.bilibili\.com|www\.huya\.com|www\.douyin\.com|github\.com|weibo\.com)\//i.test(s)) {
+    return safeHttpUrl(`https://${s}`);
+  }
+  return safeHttpUrl(s);
+}
+
+function detectContributorLinkLabel(url, explicit) {
+  const custom = safeStr(explicit, 20);
+  if (custom) return custom;
+  const s = String(url || '').trim();
+  if (!s) return '';
+  try {
+    const host = new URL(s).hostname.toLowerCase();
+    if (host === 'b23.tv' || host === 'bilibili.com' || host.endsWith('.bilibili.com')) return 'B站主页';
+    if (host === 'huya.com' || host.endsWith('.huya.com')) return '虎牙直播间';
+    if (host === 'douyin.com' || host.endsWith('.douyin.com')) return '抖音主页';
+    if (host === 'weibo.com' || host.endsWith('.weibo.com')) return '微博主页';
+    if (host === 'github.com' || host.endsWith('.github.com')) return 'GitHub';
+    return '个人主页';
+  } catch {
+    return '';
+  }
+}
+
 function parseCookies(req) {
   const out = {};
   const raw = String(req.headers.cookie || '');
@@ -616,26 +643,34 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
   }
 
   async function buildContributorsList(stars) {
-    const ghList = await fetchGithubContributorsCached();
+    const [ghList, manualRows] = await Promise.all([
+      fetchGithubContributorsCached(),
+      db.qAll('SELECT * FROM community_contributors ORDER BY sort_order ASC, id ASC').catch(() => []),
+    ]);
     const byLogin = new Map();
+    const avVer = Math.floor(Date.now() / 3600000);
     const ensure = (login, displayName) => {
       const key = String(login || displayName || '').toLowerCase();
       if (!key) return null;
       let cur = byLogin.get(key);
       if (!cur) {
         const validGh = /^[a-zA-Z0-9-]{1,39}$/.test(String(login || '')) ? String(login) : '';
-        const avVer = Math.floor(Date.now() / 3600000);
         cur = {
           login: validGh || String(displayName || ''),
           name: String(displayName || validGh || ''),
           github: validGh,
-          html_url: validGh ? `https://github.com/${encodeURIComponent(validGh)}` : `https://github.com/${GH_REPO}`,
+          html_url: validGh ? `https://github.com/${encodeURIComponent(validGh)}` : '',
+          link_label: validGh ? 'GitHub' : '',
+          github_url: validGh ? `https://github.com/${encodeURIComponent(validGh)}` : '',
           avatar_proxy: validGh ? `/api/gh-avatar/${encodeURIComponent(validGh)}?v=${avVer}` : '/assets/logo.png',
           contributions: 0,
           role: '社区共建者',
           note: '',
           stars: [],
           is_founder: false,
+          is_manual: false,
+          sort_order: 100,
+          hidden: false,
         };
         byLogin.set(key, cur);
       }
@@ -644,6 +679,7 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
 
     const founder = ensure('Soonkeira', 'Soonkeira');
     founder.is_founder = true;
+    founder.sort_order = 0;
     founder.role = '项目发起 · 全栈架构';
     founder.note = '牛牛宇宙框架、实时数据中心与开源维护';
 
@@ -683,11 +719,78 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
       }
     }
 
-    return Array.from(byLogin.values()).sort((a, b) => {
-      if (a.is_founder !== b.is_founder) return a.is_founder ? -1 : 1;
-      if (b.stars.length !== a.stars.length) return b.stars.length - a.stars.length;
-      return b.contributions - a.contributions;
-    });
+    for (const row of manualRows) {
+      const mName = safeStr(row.name, 32);
+      if (!mName) continue;
+      const rawGh = String(row.github || '').trim().replace(/^@/, '');
+      const validGh = /^[a-zA-Z0-9-]{1,39}$/.test(rawGh) ? rawGh : '';
+      let item = null;
+      if (validGh) {
+        item = ensure(validGh, mName);
+      } else {
+        const nameKey = mName.toLowerCase();
+        if (byLogin.has(nameKey) && !byLogin.get(nameKey).is_founder) {
+          item = byLogin.get(nameKey);
+        } else {
+          const mKey = `manual:${row.id}`;
+          item = {
+            login: mName,
+            name: mName,
+            github: '',
+            html_url: '',
+            link_label: '',
+            github_url: '',
+            avatar_proxy: '/assets/logo.png',
+            contributions: 0,
+            role: '社区共建者',
+            note: '',
+            stars: [],
+            is_founder: false,
+            is_manual: true,
+            sort_order: 100,
+            hidden: false,
+          };
+          byLogin.set(mKey, item);
+        }
+      }
+      if (!item) continue;
+      item.is_manual = true;
+      item.name = mName;
+      if (Number(row.hidden) === 1) {
+        item.hidden = true;
+        continue;
+      }
+      const mRole = safeStr(row.role, 40);
+      if (mRole) item.role = mRole;
+      const mNote = safeStr(row.note, 200);
+      if (mNote) item.note = mNote;
+      const mSort = Number(row.sort_order);
+      if (Number.isFinite(mSort)) item.sort_order = Math.trunc(mSort);
+      const mAvatar = safeImageUrl(row.avatar_url);
+      if (mAvatar) {
+        item.avatar_proxy = mAvatar;
+      } else if (validGh && (!item.avatar_proxy || item.avatar_proxy === '/assets/logo.png')) {
+        item.avatar_proxy = `/api/gh-avatar/${encodeURIComponent(validGh)}?v=${avVer}`;
+      }
+      const mLink = normalizeContributorLink(row.link_url);
+      if (mLink) {
+        item.html_url = mLink;
+        item.link_label = detectContributorLinkLabel(mLink, row.link_label);
+      } else if (validGh) {
+        item.html_url = `https://github.com/${encodeURIComponent(validGh)}`;
+        item.link_label = safeStr(row.link_label, 20) || 'GitHub';
+      }
+      item.github_url = validGh ? `https://github.com/${encodeURIComponent(validGh)}` : '';
+    }
+
+    return Array.from(byLogin.values())
+      .filter((x) => !x.hidden)
+      .sort((a, b) => {
+        if (a.is_founder !== b.is_founder) return a.is_founder ? -1 : 1;
+        if (a.sort_order !== b.sort_order) return a.sort_order - b.sort_order;
+        if (b.stars.length !== a.stars.length) return b.stars.length - a.stars.length;
+        return b.contributions - a.contributions;
+      });
   }
 
   async function serveGithubAvatar(req, res, rawLogin) {
@@ -1850,10 +1953,11 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
   async function cleanupOrphanUploads(minAgeMs = 3600 * 1000) {
     let files = [];
     try { files = fs.readdirSync(uploadsDir); } catch { return { scanned: 0, removed: 0, freed_bytes: 0 }; }
-    const [pRows, cRows, gRows] = await Promise.all([
+    const [pRows, cRows, gRows, ctRows] = await Promise.all([
       db.qAll("SELECT cover_url FROM star_profiles WHERE cover_url LIKE '/uploads/%'"),
       db.qAll("SELECT cover_url, url FROM clips WHERE cover_url LIKE '/uploads/%' OR url LIKE '/uploads/%'"),
       db.qAll("SELECT image_url FROM gallery_items WHERE image_url LIKE '/uploads/%'"),
+      db.qAll("SELECT avatar_url FROM community_contributors WHERE avatar_url LIKE '/uploads/%'").catch(() => []),
     ]);
     const used = new Set();
     const mark = (u) => {
@@ -1863,6 +1967,7 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
     for (const r of pRows) mark(r.cover_url);
     for (const r of cRows) { mark(r.cover_url); mark(r.url); }
     for (const r of gRows) mark(r.image_url);
+    for (const r of ctRows) mark(r.avatar_url);
 
     const nowMs = Date.now();
     let removed = 0;
@@ -3538,6 +3643,126 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
       }
       await db.qRun('UPDATE admin_users SET password_hash = ? WHERE id = ?', await hashPassword(newPw), admin.id);
       await addAudit(admin, 'change_password', 'admin_user', admin.id, '修改个人密码');
+      sendJson(res, 200, { ok: true });
+      return true;
+    }
+
+    // 总站长专属：社区贡献榜维护（支持非 PR 贡献者、自定义头像及 B站主页等外链跳转）
+    if (pathname === '/api/admin/contributors' && req.method === 'GET') {
+      if (admin.role !== 'super_admin') { sendJson(res, 403, { error: '仅总站长可管理贡献榜' }); return true; }
+      const rows = await db.qAll('SELECT * FROM community_contributors ORDER BY sort_order ASC, id ASC');
+      const items = rows.map((r) => ({
+        ...r,
+        id: Number(r.id),
+        sort_order: Number(r.sort_order) || 100,
+        hidden: Number(r.hidden) === 1,
+        detected_label: detectContributorLinkLabel(r.link_url, r.link_label),
+      }));
+      sendJson(res, 200, { items });
+      return true;
+    }
+
+    if (pathname === '/api/admin/contributors' && req.method === 'POST') {
+      if (admin.role !== 'super_admin') { sendJson(res, 403, { error: '仅总站长可管理贡献榜' }); return true; }
+      const body = await readJsonBody(req, MAX_JSON_BODY);
+      const name = safeStr(body.name, 32);
+      if (!name) { sendJson(res, 400, { error: '请填写贡献者显示名称' }); return true; }
+      const rawGh = String(body.github || '').trim().replace(/^@/, '');
+      const github = rawGh ? (/^[a-zA-Z0-9-]{1,39}$/.test(rawGh) ? rawGh : '') : '';
+      if (rawGh && !github) { sendJson(res, 400, { error: 'GitHub 用户名格式不正确' }); return true; }
+      const role = safeStr(body.role || '社区共建者', 40) || '社区共建者';
+      const note = safeStr(body.note, 200);
+      const rawLink = String(body.link_url || '').trim();
+      const linkUrl = rawLink ? normalizeContributorLink(rawLink) : '';
+      if (rawLink && !linkUrl) { sendJson(res, 400, { error: '跳转链接仅支持 http/https 网址（如 https://space.bilibili.com/...）' }); return true; }
+      const linkLabel = safeStr(body.link_label, 20);
+      let avatarUrl = safeImageUrl(body.avatar_url);
+      if (body.avatar_data) {
+        const up = saveUploadedImage(body.avatar_data);
+        if (up.error) { sendJson(res, 400, { error: up.error }); return true; }
+        avatarUrl = up.url;
+      }
+      const sortRaw = Number(body.sort_order);
+      const sortOrder = Number.isFinite(sortRaw) ? Math.max(-999, Math.min(9999, Math.trunc(sortRaw))) : 100;
+      const hidden = body.hidden ? 1 : 0;
+      const nowMs = Date.now();
+      const info = await db.qRun(`
+        INSERT INTO community_contributors (name, github, role, note, link_url, link_label, avatar_url, sort_order, hidden, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id
+      `, name, github, role, note, linkUrl, linkLabel, avatarUrl, sortOrder, hidden, nowMs, nowMs);
+      await addAudit(admin, 'create_contributor', 'contributor', info.lastInsertRowid, `${name}${linkUrl ? ' -> ' + linkUrl : ''}`);
+      sendJson(res, 201, { ok: true, id: Number(info.lastInsertRowid) });
+      return true;
+    }
+
+    const mctDel = pathname.match(/^\/api\/admin\/contributors\/(\d+)\/delete$/);
+    if (mctDel && req.method === 'POST') {
+      if (admin.role !== 'super_admin') { sendJson(res, 403, { error: '仅总站长可管理贡献榜' }); return true; }
+      const targetId = Number(mctDel[1]);
+      const target = await db.qGet('SELECT id, name FROM community_contributors WHERE id = ?', targetId);
+      if (!target) { sendJson(res, 404, { error: '记录不存在' }); return true; }
+      await db.qRun('DELETE FROM community_contributors WHERE id = ?', targetId);
+      await addAudit(admin, 'delete_contributor', 'contributor', targetId, target.name);
+      sendJson(res, 200, { ok: true });
+      return true;
+    }
+
+    const mct = pathname.match(/^\/api\/admin\/contributors\/(\d+)$/);
+    if (mct && (req.method === 'POST' || req.method === 'DELETE')) {
+      if (admin.role !== 'super_admin') { sendJson(res, 403, { error: '仅总站长可管理贡献榜' }); return true; }
+      const targetId = Number(mct[1]);
+      const target = await db.qGet('SELECT * FROM community_contributors WHERE id = ?', targetId);
+      if (!target) { sendJson(res, 404, { error: '记录不存在' }); return true; }
+      if (req.method === 'DELETE') {
+        await db.qRun('DELETE FROM community_contributors WHERE id = ?', targetId);
+        await addAudit(admin, 'delete_contributor', 'contributor', targetId, target.name);
+        sendJson(res, 200, { ok: true });
+        return true;
+      }
+      const body = await readJsonBody(req, MAX_JSON_BODY);
+      const name = body.name != null ? safeStr(body.name, 32) : target.name;
+      if (!name) { sendJson(res, 400, { error: '请填写贡献者显示名称' }); return true; }
+      let github = target.github;
+      if (body.github != null) {
+        const rawGh = String(body.github || '').trim().replace(/^@/, '');
+        if (rawGh && !/^[a-zA-Z0-9-]{1,39}$/.test(rawGh)) {
+          sendJson(res, 400, { error: 'GitHub 用户名格式不正确' });
+          return true;
+        }
+        github = rawGh;
+      }
+      const role = body.role != null ? (safeStr(body.role, 40) || '社区共建者') : target.role;
+      const note = body.note != null ? safeStr(body.note, 200) : target.note;
+      let linkUrl = target.link_url;
+      if (body.link_url != null) {
+        const rawLink = String(body.link_url || '').trim();
+        linkUrl = rawLink ? normalizeContributorLink(rawLink) : '';
+        if (rawLink && !linkUrl) {
+          sendJson(res, 400, { error: '跳转链接仅支持 http/https 网址（如 https://space.bilibili.com/...）' });
+          return true;
+        }
+      }
+      const linkLabel = body.link_label != null ? safeStr(body.link_label, 20) : target.link_label;
+      let avatarUrl = target.avatar_url;
+      if (body.clear_avatar) {
+        avatarUrl = '';
+      } else if (body.avatar_data) {
+        const up = saveUploadedImage(body.avatar_data);
+        if (up.error) { sendJson(res, 400, { error: up.error }); return true; }
+        avatarUrl = up.url;
+      } else if (body.avatar_url != null) {
+        avatarUrl = safeImageUrl(body.avatar_url);
+      }
+      const sortOrder = body.sort_order != null && Number.isFinite(Number(body.sort_order))
+        ? Math.max(-999, Math.min(9999, Math.trunc(Number(body.sort_order))))
+        : Number(target.sort_order);
+      const hidden = typeof body.hidden === 'boolean' ? (body.hidden ? 1 : 0) : Number(target.hidden);
+      await db.qRun(`
+        UPDATE community_contributors
+        SET name = ?, github = ?, role = ?, note = ?, link_url = ?, link_label = ?, avatar_url = ?, sort_order = ?, hidden = ?, updated_at = ?
+        WHERE id = ?
+      `, name, github, role, note, linkUrl, linkLabel, avatarUrl, sortOrder, hidden, Date.now(), targetId);
+      await addAudit(admin, 'update_contributor', 'contributor', targetId, `${name}${hidden ? ' [隐藏]' : ''}`);
       sendJson(res, 200, { ok: true });
       return true;
     }
