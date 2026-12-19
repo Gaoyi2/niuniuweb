@@ -1167,6 +1167,46 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
     return Number.isFinite(parsed) && parsed === entry.answer;
   }
 
+  // 64 个日常无敏感词汉字词库，3 词组合约 25 万种，规避虎牙反广告系统静默吞 6 位随机数字弹幕
+  const HUYA_CODE_WORDS = [
+    '小熊', '奶茶', '晴空', '橘子', '星河', '草莓', '晚风', '云朵',
+    '布丁', '可乐', '薄荷', '松果', '海浪', '月光', '樱桃', '暖阳',
+    '棉花', '冰块', '芝士', '抹茶', '柠檬', '桃子', '汽水', '糖果',
+    '烟花', '彩虹', '风铃', '纸鹤', '灯塔', '贝壳', '琥珀', '琉璃',
+    '山茶', '茉莉', '青提', '芒果', '椰奶', '蛋挞', '曲奇', '泡芙',
+    '拿铁', '摩卡', '苏打', '沙冰', '雪糕', '松饼', '团子', '麻薯',
+    '年糕', '汤圆', '饺子', '火锅', '烤肉', '串串', '炸鸡', '薯条',
+    '汉堡', '披萨', '拉面', '寿司', '微风', '晨露', '晚霞', '极光',
+  ];
+  function generateHuyaPhraseCode() {
+    const picked = [];
+    const usedIdx = new Set();
+    while (picked.length < 3) {
+      const idx = crypto.randomInt(0, HUYA_CODE_WORDS.length);
+      if (usedIdx.has(idx)) continue;
+      usedIdx.add(idx);
+      picked.push(HUYA_CODE_WORDS[idx]);
+    }
+    return picked.join('');
+  }
+  function buildHuyaCodeRegex(purpose, code) {
+    const c = String(code || '').trim();
+    if (/^\d{4,6}$/.test(c)) {
+      const prefix = purpose === 'reset_pw' ? '牛牛改密' : '牛牛认证';
+      return `^\\s*${prefix}\\s*${c}[\\s[:punct:]！。？，、~～!?.]*$`;
+    }
+    const prefix = purpose === 'reset_pw' ? '牛牛回家' : '牛牛暗号';
+    const chars = Array.from(c);
+    if (chars.length === 6) {
+      const w1 = chars.slice(0, 2).join('');
+      const w2 = chars.slice(2, 4).join('');
+      const w3 = chars.slice(4, 6).join('');
+      return `^\\s*${prefix}[\\s：:，,、\\-—]*${w1}\\s*${w2}\\s*${w3}[\\s[:punct:]！。？，、~～!?.]*$`;
+    }
+    const escRe = c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return `^\\s*${prefix}[\\s：:，,、\\-—]*${escRe}[\\s[:punct:]！。？，、~～!?.]*$`;
+  }
+
   async function getBindRoomsAndHealth() {
     const [roomRows, hbRow] = await Promise.all([
       db.qAll('SELECT room_id, nick, live_status, category FROM rooms'),
@@ -2429,7 +2469,7 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
       );
       let code = '';
       for (let attempt = 0; attempt < 5; attempt++) {
-        const candidate = String(crypto.randomInt(100000, 1000000));
+        const candidate = generateHuyaPhraseCode();
         try {
           await db.qRun(
             `INSERT INTO member_huya_codes (member_id, purpose, code, target_huya_uid, challenge_token_hash, expires_at, used_at, created_at)
@@ -2443,14 +2483,14 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
         }
       }
       if (!code) {
-        sendJson(res, 500, { error: '生成口令失败，请稍后重试' });
+        sendJson(res, 500, { error: '生成暗号失败，请稍后重试' });
         return true;
       }
       const { rooms, collector_degraded } = await getBindRoomsAndHealth();
       sendJson(res, 200, {
         ok: true,
         code,
-        code_text: `牛牛认证 ${code}`,
+        code_text: `牛牛暗号 ${code}`,
         expires_at: expiresAt,
         rooms,
         collector_degraded,
@@ -2477,7 +2517,7 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
         sendJson(res, 200, { ok: false, status: 'expired' });
         return true;
       }
-      const re = `^\\s*牛牛认证\\s*${codeRow.code}[\\s[:punct:]！。？，、~～!?.]*$`;
+      const re = buildHuyaCodeRegex('bind', codeRow.code);
       const match = await db.qGet(
         `SELECT c.uid,
                 COALESCE(NULLIF(u.nick, ''), NULLIF(c.nick, ''), '虎牙水友') AS nick,
@@ -2489,8 +2529,8 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
            AND c.content ~ ?
          ORDER BY c.ts ASC, c.id ASC
          LIMIT 1`,
-        Number(codeRow.created_at) - 2000,
-        Number(codeRow.expires_at),
+        Number(codeRow.created_at) - 10000,
+        Number(codeRow.expires_at) + 15000,
         re
       );
       if (!match) {
@@ -2603,7 +2643,7 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
       const expiresAt = nowMs + HUYA_CODE_TTL_MS;
       let code = '';
       for (let attempt = 0; attempt < 5; attempt++) {
-        const candidate = String(crypto.randomInt(100000, 1000000));
+        const candidate = generateHuyaPhraseCode();
         try {
           await db.qRun(
             `INSERT INTO member_huya_codes (member_id, purpose, code, target_huya_uid, challenge_token_hash, expires_at, used_at, created_at)
@@ -2617,7 +2657,7 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
         }
       }
       if (!code) {
-        sendJson(res, 500, { error: '生成重置口令失败，请稍后重试' });
+        sendJson(res, 500, { error: '生成重置暗号失败，请稍后重试' });
         return true;
       }
       const { rooms, collector_degraded } = await getBindRoomsAndHealth();
@@ -2625,7 +2665,7 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
       sendJson(res, 200, {
         ok: true,
         code,
-        code_text: `牛牛改密 ${code}`,
+        code_text: `牛牛回家 ${code}`,
         expires_at: expiresAt,
         rooms,
         collector_degraded,
@@ -2677,7 +2717,7 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
         sendJson(res, 200, { ok: false, status: 'expired' });
         return true;
       }
-      const re = `^\\s*牛牛改密\\s*${codeRow.code}[\\s[:punct:]！。？，、~～!?.]*$`;
+      const re = buildHuyaCodeRegex('reset_pw', codeRow.code);
       const match = await db.qGet(
         `SELECT c.id
          FROM chats c
@@ -2687,8 +2727,8 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
          ORDER BY c.ts ASC, c.id ASC
          LIMIT 1`,
         String(codeRow.target_huya_uid),
-        Number(codeRow.created_at) - 2000,
-        Number(codeRow.expires_at),
+        Number(codeRow.created_at) - 10000,
+        Number(codeRow.expires_at) + 15000,
         re
       );
       if (!match) {

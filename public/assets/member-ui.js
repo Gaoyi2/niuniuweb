@@ -429,13 +429,13 @@
       if (!_resetSession) {
         bodyHtml =
           '<form class="nnm-form" id="nnmResetStartForm">' +
-            '<div class="nnm-note">输入已绑定虎牙的<b>用户名</b>或<b>虎牙 UID</b>，系统会生成一条 6 位验证口令，在任意牛牛直播间发送该弹幕即可自助重置密码。</div>' +
+            '<div class="nnm-note">输入已绑定虎牙的<b>用户名</b>或<b>虎牙 UID</b>，系统会生成一条专属汉字暗号，在任意牛牛直播间发送该弹幕即可自助重置密码。</div>' +
             '<div class="nnm-field">' +
               '<label class="nnm-label" for="nnmResetIdent">用户名或已绑虎牙 UID</label>' +
               '<input class="nnm-input" id="nnmResetIdent" type="text" maxlength="40" placeholder="例如：niuniu_fan 或 123456789" required>' +
             '</div>' +
             '<div class="nnm-msg" id="nnmMsg" aria-live="polite"></div>' +
-            '<button type="submit" class="nnm-submit" id="nnmSubmitBtn">获取改密弹幕口令</button>' +
+            '<button type="submit" class="nnm-submit" id="nnmSubmitBtn">获取改密弹幕暗号</button>' +
           '</form>';
       } else {
         var rooms = Array.isArray(_resetSession.rooms)

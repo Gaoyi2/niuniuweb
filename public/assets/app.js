@@ -4325,7 +4325,7 @@
     stopMeBindTimers();
     B.loading = true; B.msg = ''; B.msgTone = '';
     renderMeContent();
-    fetch('api/member/huya/bind/start', {
+    fetch('/api/member/huya/bind/start', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify({})
@@ -4334,17 +4334,17 @@
       .then(function (res) {
         B.loading = false;
         if (res.status >= 400 || !res.body || !res.body.code_text) {
-          B.msg = (res.body && res.body.error) || ('生成口令失败 (HTTP ' + res.status + ')');
+          B.msg = (res.body && res.body.error) || ('生成暗号失败 (HTTP ' + res.status + ')');
           B.msgTone = 'err';
           renderMeContent();
           return;
         }
         B.code = res.body.code || '';
-        B.codeText = res.body.code_text || ('牛牛认证 ' + B.code);
+        B.codeText = res.body.code_text || ('牛牛暗号 ' + B.code);
         B.expiresAt = num(res.body.expires_at) || (Date.now() + 300000);
         B.rooms = Array.isArray(res.body.rooms) ? res.body.rooms : [];
         B.collectorDegraded = !!res.body.collector_degraded;
-        B.msg = '已生成 6 位认证口令，请前往任意直播间发送整条弹幕后等待自动核验。';
+        B.msg = '已生成专属汉字暗号，请复制后前往任意牛牛直播间发送弹幕，发送后等待几秒自动核验（采用纯汉字规避虎牙数字过滤）。';
         B.msgTone = 'info';
         B.pollCount = 0;
         B.polling = true;
@@ -4356,13 +4356,13 @@
           el.textContent = left > 0 ? (pad2(mm) + ':' + pad2(ss)) : '已过期';
           if (left <= 0) {
             stopMeBindTimers();
-            B.msg = '认证口令已过期，请重新生成。';
+            B.msg = '认证暗号已过期，请重新生成。';
             B.msgTone = 'warn';
             if (state.route.name === 'me') renderMeContent();
           }
         }, 1000);
         B.pollTimer = setInterval(function () {
-          if (state.route.name !== 'me' || B.pollCount >= 20) {
+          if (state.route.name !== 'me' || B.pollCount >= 30) {
             stopMeBindTimers();
             if (state.route.name === 'me') renderMeContent();
             return;
@@ -4384,7 +4384,7 @@
     if (B.verifying) return;
     B.verifying = true;
     if (!silent) { B.msg = '正在核验弹幕…'; B.msgTone = 'info'; renderMeContent(); }
-    fetch('api/member/huya/bind/verify', {
+    fetch('/api/member/huya/bind/verify', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify({})
@@ -4436,7 +4436,7 @@
           if (state.route.name === 'me') renderMeContent();
         } else {
           var stEl = document.getElementById('meBindPollStatus');
-          if (stEl) stEl.textContent = '自动检测中（第 ' + B.pollCount + ' / 20 次）· 等待弹幕入库…';
+          if (stEl) stEl.textContent = '自动检测中（第 ' + B.pollCount + ' / 30 次）· 等待弹幕入库…';
         }
       })
       .catch(function () {
@@ -4451,7 +4451,7 @@
   function unbindMeHuya() {
     var pw = window.prompt('请输入当前水友账号密码以确认解绑虎牙：');
     if (!pw) return;
-    fetch('api/member/huya/unbind', {
+    fetch('/api/member/huya/unbind', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify({ password: pw })
@@ -4473,7 +4473,7 @@
     if (P.saving) return;
     P.saving = true; P.msg = '正在保存隐私设置…'; P.msgTone = 'info';
     renderMeContent();
-    fetch('api/member/privacy', {
+    fetch('/api/member/privacy', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify({ leaderboard_visibility: nextVis, profile_public: nextProfPub ? 1 : 0 })
@@ -4511,7 +4511,7 @@
     M.key = key; M.loading = true; M.error = '';
     setProgress(true);
     renderMeContent();
-    fetch('api/member/ledger?range=' + encodeURIComponent(M.range), { cache: 'no-store', headers: { Accept: 'application/json' } })
+    fetch('/api/member/ledger?range=' + encodeURIComponent(M.range), { cache: 'no-store', headers: { Accept: 'application/json' } })
       .then(function (r) {
         if (r.status === 401 || r.status === 400) return r.json().catch(function () { return {}; }).then(function (j) { var e = new Error(j.error || '请先登录并绑定虎牙'); e.status = r.status; throw e; });
         if (!r.ok) throw new Error('HTTP ' + r.status);
@@ -4564,23 +4564,23 @@
         '<section class="card me-bind-card">' +
           '<div class="me-bind-head">' +
             '<div><h2 class="me-sec-t">第一步：绑定你的虎牙账号</h2>' +
-            '<p class="me-sec-s">当前账号：<strong class="mono">' + esc(member.username) + '</strong> · 无需密码与手机号，只需在任意牛牛直播间发送一条 6 位认证弹幕。</p></div>' +
+            '<p class="me-sec-s">当前账号：<strong class="mono">' + esc(member.username) + '</strong> · 无需密码与手机号，只需在任意牛牛直播间发送一条专属汉字暗号弹幕。</p></div>' +
             '<button type="button" class="btn btn-ghost btn-sm" data-action="open-member-delete">注销账号</button>' +
           '</div>' +
           (B.collectorDegraded ? '<div class="me-warn-bar">提示：实时采集服务当前有短暂延迟，认证弹幕可能需要稍久才能入库。</div>' : '') +
           (B.msg ? '<div class="me-msg is-' + esc(B.msgTone || 'info') + '">' + esc(B.msg) + '</div>' : '') +
           (!B.codeText
-            ? '<div class="me-bind-cta"><button type="button" class="btn btn-ink" data-action="me-bind-start"' + (B.loading ? ' disabled' : '') + '>' + (B.loading ? '正在生成…' : '生成 6 位认证口令') + '</button></div>'
+            ? '<div class="me-bind-cta"><button type="button" class="btn btn-ink" data-action="me-bind-start"' + (B.loading ? ' disabled' : '') + '>' + (B.loading ? '正在生成…' : '生成专属汉字暗号') + '</button></div>'
             : '<div class="me-code-panel">' +
                 '<div class="me-code-box">' +
                   '<span class="me-code-txt mono" id="meBindCodeText">' + esc(B.codeText) + '</span>' +
-                  '<button type="button" class="btn btn-sm btn-ghost" data-action="me-bind-copy">复制口令</button>' +
+                  '<button type="button" class="btn btn-sm btn-ghost" data-action="me-bind-copy">复制暗号</button>' +
                 '</div>' +
                 '<div class="me-code-meta mono">有效倒计时：<strong id="meBindCountdown">' + leftStr + '</strong>' + (B.polling ? ' · <span id="meBindPollStatus">自动检测中…</span>' : '') + '</div>' +
                 (roomsHTML ? '<div class="me-room-label">选择任意直播间发送整条弹幕（绿点为当前开播）：</div><div class="me-room-grid">' + roomsHTML + '</div>' : '') +
                 '<div class="me-bind-acts">' +
                   '<button type="button" class="btn btn-ink" data-action="me-bind-verify"' + (B.verifying ? ' disabled' : '') + '>' + (B.verifying ? '正在核验…' : '我已发送弹幕，立即验证') + '</button>' +
-                  '<button type="button" class="btn btn-ghost btn-sm" data-action="me-bind-start"' + (B.loading ? ' disabled' : '') + '>重新生成口令</button>' +
+                  '<button type="button" class="btn btn-ghost btn-sm" data-action="me-bind-start"' + (B.loading ? ' disabled' : '') + '>重新生成暗号</button>' +
                 '</div>' +
               '</div>') +
         '</section>';

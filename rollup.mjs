@@ -38,8 +38,8 @@ export function normalizeChatToken(raw) {
   return s;
 }
 
-export const VERIFICATION_CHAT_SQL_REGEX = '^\\s*牛牛(?:认证|改密)\\s*\\d{4,6}(?:[^0-9]|$)';
-export const VERIFICATION_CHAT_RE = /^\s*牛牛(?:认证|改密)\s*\d{4,6}(?:[^0-9]|$)/;
+export const VERIFICATION_CHAT_SQL_REGEX = '^\\s*牛牛(?:(?:认证|改密)\\s*[0-9]{4,6}(?:[^0-9]|$)|(?:暗号|回家)[\\s：:，,、\\-—]*[一-龥]{2}\\s*[一-龥]{2}\\s*[一-龥]{2})';
+export const VERIFICATION_CHAT_RE = /^\s*牛牛(?:(?:认证|改密)\s*\d{4,6}(?:[^0-9]|$)|(?:暗号|回家)[\s：:，,、\-—]*[\u4e00-\u9fa5]{2}\s*[\u4e00-\u9fa5]{2}\s*[\u4e00-\u9fa5]{2})/;
 
 export function isVerificationChat(content) {
   return VERIFICATION_CHAT_RE.test(String(content ?? ''));
