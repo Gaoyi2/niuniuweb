@@ -344,7 +344,7 @@ function detectPlatform(urlStr) {
   return 'other';
 }
 
-export async function createCosmosService({ db, dataDir, log, getLiveOverviewToday, getLivePulse, getUserChatCountInRoom, checkRateLimit, getClientIp }) {
+export async function createCosmosService({ db, dataDir, log, getLiveOverviewToday, getLivePulse, getUserChatCountInRoom, checkRateLimit, getClientIp, onHiddenUidsChange }) {
   const uploadsDir = path.join(dataDir, 'uploads');
   fs.mkdirSync(dataDir, { recursive: true });
   fs.mkdirSync(uploadsDir, { recursive: true });
@@ -1503,7 +1503,10 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
       ].sort((a, b) => (Number(b.created_at) || 0) - (Number(a.created_at) || 0)).slice(0, 30);
 
       const approvedCount = filt(aNotes).length + filt(aMemes).length + filt(aClips).length + filt(aGal).length;
-      const activeBans = await db.qAll('SELECT ip_hash, reason, banned_by, expires_at, created_at FROM banned_ips WHERE expires_at > ? ORDER BY created_at DESC LIMIT 40', Date.now());
+      const [activeBans, hiddenUids] = await Promise.all([
+        db.qAll('SELECT ip_hash, reason, banned_by, expires_at, created_at FROM banned_ips WHERE expires_at > ? ORDER BY created_at DESC LIMIT 40', Date.now()),
+        db.qAll('SELECT uid, nick, reason, added_by, created_at FROM hidden_uids ORDER BY created_at DESC LIMIT 100'),
+      ]);
       sendJson(res, 200, {
         total: notes.length + memes.length + clips.length + gallery.length,
         approved_total: approvedCount,
@@ -1512,7 +1515,38 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
         recent,
         takedowns,
         active_bans: activeBans,
+        hidden_uids: hiddenUids,
       });
+      return true;
+    }
+
+    // 管理员隐私屏蔽名单（全站隐藏指定水友 UID 的弹幕检索、个人档案与欧非榜展示）
+    if (pathname === '/api/admin/privacy/hidden-uids' && req.method === 'POST') {
+      const body = await readJsonBody(req, 16 * 1024);
+      const uid = safeStr(body.uid, 32).replace(/[^\d]/g, '');
+      const reason = safeStr(body.reason || '本人隐私隐藏申请', 100) || '本人隐私隐藏申请';
+      if (!uid) { sendJson(res, 400, { error: '请输入有效的虎牙数字 UID' }); return true; }
+      const uRow = await db.qGet('SELECT nick FROM users WHERE uid = ?', uid);
+      const nick = safeStr(body.nick || (uRow && uRow.nick) || '', 32);
+      await db.qRun(`
+        INSERT INTO hidden_uids (uid, nick, reason, added_by, created_at)
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT (uid) DO UPDATE SET nick = EXCLUDED.nick, reason = EXCLUDED.reason, added_by = EXCLUDED.added_by, created_at = EXCLUDED.created_at
+      `, uid, nick, reason, admin.display_name || admin.username, Date.now());
+      if (typeof onHiddenUidsChange === 'function') onHiddenUidsChange();
+      await addAudit(admin, 'hide_uid', 'privacy', uid, `${nick || uid}: ${reason}`);
+      sendJson(res, 200, { ok: true, uid, nick });
+      return true;
+    }
+
+    if (pathname === '/api/admin/privacy/hidden-uids/remove' && req.method === 'POST') {
+      const body = await readJsonBody(req, 16 * 1024);
+      const uid = safeStr(body.uid, 32).replace(/[^\d]/g, '');
+      if (!uid) { sendJson(res, 400, { error: 'uid required' }); return true; }
+      await db.qRun('DELETE FROM hidden_uids WHERE uid = ?', uid);
+      if (typeof onHiddenUidsChange === 'function') onHiddenUidsChange();
+      await addAudit(admin, 'unhide_uid', 'privacy', uid, '取消隐私隐藏');
+      sendJson(res, 200, { ok: true });
       return true;
     }
 

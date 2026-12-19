@@ -242,6 +242,23 @@
       '</div></div>';
     }
 
+    var hiddenUids = Array.isArray(P.hidden_uids) ? P.hidden_uids : [];
+    blocks += '<div class="a-card"><h2>水友隐私隐藏名单（全站隐藏弹幕检索、个人页与欧非榜） <span>' + hiddenUids.length + '</span></h2>' +
+      '<form id="hideUidForm" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">' +
+        '<input class="a-inp" name="uid" required placeholder="输入虎牙数字 UID" style="max-width:200px">' +
+        '<input class="a-inp" name="reason" placeholder="备注原因（默认：本人隐私隐藏申请）" style="flex:1;min-width:180px">' +
+        '<button type="submit" class="a-btn a-btn-primary a-btn-sm">加入隐私隐藏</button>' +
+      '</form>' +
+      (hiddenUids.length
+        ? '<div class="a-list">' + hiddenUids.map(function (h) {
+            return '<div class="a-item"><div class="a-item-main">' +
+              '<div class="a-item-head"><span class="a-chip is-hot">UID ' + esc(h.uid) + '</span>' + (h.nick ? '<b>' + esc(h.nick) + '</b>' : '') + '<span>操作人 ' + esc(h.added_by) + ' · ' + fmtTime(h.created_at) + '</span></div>' +
+              '<div class="a-item-sub">' + esc(h.reason || '本人隐私隐藏申请') + '</div>' +
+            '</div><div class="a-item-acts"><button type="button" class="a-btn a-btn-soft a-btn-sm" data-unhide-uid="' + esc(h.uid) + '">取消隐藏</button></div></div>';
+          }).join('') + '</div>'
+        : '<div class="a-empty">暂无隐私隐藏记录。收到水友不愿公开展示的申请时，在此填入其虎牙 UID 即可全站隐藏。</div>') +
+    '</div>';
+
     var takedowns = Array.isArray(P.takedowns) ? P.takedowns : [];
     if (takedowns.length) {
       blocks += '<div class="a-card"><h2>已下架内容（可恢复上架或彻底删除） <span>' + takedowns.length + '</span></h2><div class="a-list">' +
@@ -526,6 +543,23 @@
       state.admin = null;
       renderLogin('');
     };
+
+    var huf = document.getElementById('hideUidForm');
+    if (huf) {
+      huf.onsubmit = async function (e) {
+        e.preventDefault();
+        var fd = new FormData(huf);
+        try {
+          var res = await api('/api/admin/privacy/hidden-uids', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ uid: fd.get('uid'), reason: fd.get('reason') }),
+          });
+          toast('已隐藏 UID ' + res.uid + (res.nick ? ('（' + res.nick + '）') : '') + '，全站立刻生效！');
+          await refreshAll();
+        } catch (err) { toast(err.message); }
+      };
+    }
 
     var covForm = document.getElementById('coverForm');
     if (covForm) {
@@ -830,6 +864,21 @@
           mod.disabled = false;
           toast(err.message);
         }
+        return;
+      }
+
+      var unhide = e.target.closest('[data-unhide-uid]');
+      if (unhide) {
+        var targetUid = unhide.getAttribute('data-unhide-uid');
+        try {
+          await api('/api/admin/privacy/hidden-uids/remove', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ uid: targetUid }),
+          });
+          toast('已恢复展示 UID ' + targetUid);
+          await refreshAll();
+        } catch (err) { toast(err.message); }
         return;
       }
 

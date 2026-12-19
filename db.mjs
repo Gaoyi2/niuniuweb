@@ -337,6 +337,14 @@ export async function initPgSchema(db, opts = {}) {
       created_at BIGINT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS hidden_uids (
+      uid TEXT PRIMARY KEY,
+      nick TEXT NOT NULL DEFAULT '',
+      reason TEXT NOT NULL DEFAULT '',
+      added_by TEXT NOT NULL DEFAULT '',
+      created_at BIGINT NOT NULL
+    );
+
     ALTER TABLE memes ADD COLUMN IF NOT EXISTS ip_hash TEXT NOT NULL DEFAULT '';
     ALTER TABLE clips ADD COLUMN IF NOT EXISTS ip_hash TEXT NOT NULL DEFAULT '';
     ALTER TABLE gallery_items ADD COLUMN IF NOT EXISTS ip_hash TEXT NOT NULL DEFAULT '';

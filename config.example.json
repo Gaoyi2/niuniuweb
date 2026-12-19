@@ -1,0 +1,31 @@
+{
+  "_comment": "复制为 config.json 并填入你要监控的公开直播间信息（config.json 已加入 .gitignore，不会提交到 Git）",
+  "rooms": [
+    {
+      "room": "100001",
+      "nick": "示例主播A",
+      "avatar": "",
+      "category": "CS2",
+      "fans": 0,
+      "badge_name": "粉丝牌A",
+      "group": "niuniu",
+      "group_label": "示例公会",
+      "role": "主播",
+      "tier": "核心",
+      "tagline": "示例主播简介"
+    },
+    {
+      "room": "100002",
+      "nick": "示例主播B",
+      "avatar": "",
+      "category": "无畏契约",
+      "fans": 0,
+      "badge_name": "粉丝牌B",
+      "group": "boss_niuniu",
+      "group_label": "示例老板",
+      "role": "主理人",
+      "tier": "老板",
+      "tagline": "示例主理人简介"
+    }
+  ]
+}

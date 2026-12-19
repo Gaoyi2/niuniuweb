@@ -25,7 +25,9 @@ const HOST = process.env.HOST || '127.0.0.1';
 const DATA_DIR = process.env.DATA_DIR || '/opt/niuniu-dev/data';
 const INDEX_HTML = path.join(__dirname, 'public', 'index.html');
 const ASSETS_DIR = path.join(__dirname, 'public', 'assets');
-const CONFIG_PATH = path.join(__dirname, 'config.json');
+const CONFIG_PATH = fs.existsSync(path.join(__dirname, 'config.json'))
+  ? path.join(__dirname, 'config.json')
+  : path.join(__dirname, 'config.example.json');
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
 
@@ -50,6 +52,23 @@ async function getExpFullStart() {
   if (_expFullStartCache.v != null || now - _expFullStartCache.at < 60000) return _expFullStartCache.v;
   _expFullStartCache = { v: await getExpFullStartMs(db), at: now };
   return _expFullStartCache.v;
+}
+
+// ---------- 水友隐私屏蔽名单（10s 内存缓存 + 后台修改实时清空） ----------
+let _hiddenUidsCache = { set: new Set(), at: 0 };
+async function getHiddenUidSet() {
+  const now = Date.now();
+  if (now - _hiddenUidsCache.at < 10000) return _hiddenUidsCache.set;
+  try {
+    const rows = await qAll('SELECT uid FROM hidden_uids');
+    _hiddenUidsCache = { set: new Set(rows.map((r) => String(r.uid))), at: now };
+  } catch {}
+  return _hiddenUidsCache.set;
+}
+function invalidatePrivacyCaches() {
+  _hiddenUidsCache = { set: new Set(), at: 0 };
+  apiCache.clear();
+  consumersBaseCache.clear();
 }
 function hasTable() { return true; }
 function hasGiftsPayIdCol() { return true; }
@@ -797,7 +816,9 @@ async function buildRoomDetail(roomId, range, opts) {
   ]);
 
   const stats = { ...baseStats, online_now: base.online_now };
+  const hiddenUids = await getHiddenUidSet();
   const sortedGifters = rawGifterCounts
+    .filter((r) => !hiddenUids.has(String(r.uid ?? '')))
     .map((r) => {
       const uid = String(r.uid ?? '');
       const st = outByUid.get(uid) || { outputFen: 0, spendFen: 0 };
@@ -825,38 +846,44 @@ async function buildRoomDetail(roomId, range, opts) {
     };
   });
 
-  const top_chatters = rawTopChatters.map((r) => ({
-    uid: String(r.uid ?? ''),
-    nick: String(r.nick ?? '') || '匿名',
-    avatar: normalizeAvatar(r.avatar),
-    count: num(r.cnt),
-  }));
+  const top_chatters = rawTopChatters
+    .filter((r) => !hiddenUids.has(String(r.uid ?? '')))
+    .map((r) => ({
+      uid: String(r.uid ?? ''),
+      nick: String(r.nick ?? '') || '匿名',
+      avatar: normalizeAvatar(r.avatar),
+      count: num(r.cnt),
+    }));
 
-  const recent_gifts = rawRecentGifts.map((r) => {
-    const gid = num(r.id);
-    const meta = num(r.amount_fen) > 0 ? kindById.get(gid) : null;
-    return {
-      id: gid,
+  const recent_gifts = rawRecentGifts
+    .filter((r) => !hiddenUids.has(String(r.uid ?? '')))
+    .map((r) => {
+      const gid = num(r.id);
+      const meta = num(r.amount_fen) > 0 ? kindById.get(gid) : null;
+      return {
+        id: gid,
+        ts: num(r.ts),
+        uid: String(r.uid ?? ''),
+        nick: String(r.nick ?? '') || '匿名',
+        avatar: normalizeAvatar(r.avatar),
+        item_name: String(r.item_name ?? ''),
+        count: num(r.count),
+        amount: round2(num(r.amount_fen) / 100),
+        kind: num(r.amount_fen) > 0 ? ((meta && meta.kind) || 'direct') : 'free',
+        activity_name: (meta && meta.activity_name) || '',
+      };
+    });
+
+  const recent_chats = rawRecentChats
+    .filter((r) => !hiddenUids.has(String(r.uid ?? '')))
+    .map((r) => ({
+      id: num(r.id),
       ts: num(r.ts),
       uid: String(r.uid ?? ''),
       nick: String(r.nick ?? '') || '匿名',
       avatar: normalizeAvatar(r.avatar),
-      item_name: String(r.item_name ?? ''),
-      count: num(r.count),
-      amount: round2(num(r.amount_fen) / 100),
-      kind: num(r.amount_fen) > 0 ? ((meta && meta.kind) || 'direct') : 'free',
-      activity_name: (meta && meta.activity_name) || '',
-    };
-  });
-
-  const recent_chats = rawRecentChats.map((r) => ({
-    id: num(r.id),
-    ts: num(r.ts),
-    uid: String(r.uid ?? ''),
-    nick: String(r.nick ?? '') || '匿名',
-    avatar: normalizeAvatar(r.avatar),
-    content: String(r.content ?? ''),
-  }));
+      content: String(r.content ?? ''),
+    }));
 
   const out = {
     room: base,
@@ -931,7 +958,7 @@ async function searchUsers(range, rawQ, roomId = null) {
   if (!q) return { range: rangeOut, room_id: roomId || null, users: [], has_history_matches: false };
   const { from, to } = range;
   const pattern = `%${escapeLike(q)}%`;
-  const [nickMap, candidates] = await Promise.all([
+  const [nickMap, rawCandidates, hiddenUids] = await Promise.all([
     roomNickMap(),
     qAll(
       `SELECT uid, nick, avatar, last_seen
@@ -941,7 +968,9 @@ async function searchUsers(range, rawQ, roomId = null) {
        LIMIT 160`,
       q, pattern, q
     ),
+    getHiddenUidSet(),
   ]);
+  const candidates = hiddenUids.size ? rawCandidates.filter((c) => !hiddenUids.has(String(c.uid))) : rawCandidates;
   if (!candidates.length) {
     return { range: rangeOut, room_id: roomId || null, users: [], has_history_matches: false };
   }
@@ -1039,6 +1068,8 @@ async function searchUsers(range, rawQ, roomId = null) {
 async function buildUserDetail(uid, range, opts = {}) {
   const id = String(uid ?? '').trim();
   if (!id) return null;
+  const hiddenUids = await getHiddenUidSet();
+  if (hiddenUids.has(id)) return null;
   const { from, to } = range;
   const roomId = opts.roomId || null;
   const chatLimit = clampInt(opts.chatLimit, 50, 1, 200);
@@ -1335,8 +1366,10 @@ async function searchChats(range, rawQ, opts = {}) {
     );
   }
 
-  const hasMore = rawRows.length > limit;
-  const sliced = hasMore ? rawRows.slice(0, limit) : rawRows;
+  const hiddenUids = await getHiddenUidSet();
+  const visibleRows = hiddenUids.size ? rawRows.filter((r) => !hiddenUids.has(String(r.uid ?? ''))) : rawRows;
+  const hasMore = visibleRows.length > limit;
+  const sliced = hasMore ? visibleRows.slice(0, limit) : visibleRows;
   const items = sliced.map((r) => ({
     id: num(r.id),
     ts: num(r.ts),
@@ -1375,14 +1408,17 @@ async function buildGroupGifters(range, groupFilter, limitRaw) {
   const ph = roomIds.map(() => '?').join(',');
   const { from, to } = range;
 
-  const paidRows = await queryPaidGifts(`room_id IN (${ph}) AND ts >= ? AND ts < ?`, ...roomIds, from, to);
+  const [paidRows, hiddenUids] = await Promise.all([
+    queryPaidGifts(`room_id IN (${ph}) AND ts >= ? AND ts < ?`, ...roomIds, from, to),
+    getHiddenUidSet(),
+  ]);
   const attributed = attributeGifts(paidRows);
   let totalOutputFen = 0;
   const byUid = new Map();
   for (const a of attributed) {
     totalOutputFen += a.outputFen;
     const uid = String(a.row.uid ?? '').trim();
-    if (!uid) continue;
+    if (!uid || hiddenUids.has(uid)) continue;
     let st = byUid.get(uid);
     if (!st) {
       st = {
@@ -2359,12 +2395,16 @@ async function buildConsumers(range, opts = {}) {
   const roomIds = group === 'all' ? null : targetRooms.map((r) => String(r.room_id));
   const nickMap = new Map(allRooms.map((r) => [String(r.room_id), String(r.nick || r.room_id)]));
   const qStr = String(opts.q || '').trim();
-  const base = await getConsumersBaseCached(range, group, roomIds, nickMap);
+  const [base, hiddenUids] = await Promise.all([
+    getConsumersBaseCached(range, group, roomIds, nickMap),
+    getHiddenUidSet(),
+  ]);
   let agg = sliceConsumersBase(base, {
     q: qStr,
     sort: opts.sort,
     page: opts.page,
     pageSize: opts.pageSize,
+    hiddenUids,
   });
   let fallbackRange = null;
   if (qStr && agg.pagination.total === 0 && (range.key === 'today' || range.key === 'yesterday')) {
@@ -2376,6 +2416,7 @@ async function buildConsumers(range, opts = {}) {
         sort: opts.sort,
         page: opts.page,
         pageSize: opts.pageSize,
+        hiddenUids,
       });
       if (fbAgg.pagination.total > 0) {
         agg = fbAgg;
@@ -2407,6 +2448,8 @@ async function buildConsumers(range, opts = {}) {
 async function buildConsumerDetail(uid, range, opts = {}) {
   const id = String(uid || '').trim();
   if (!id) return null;
+  const hiddenUids = await getHiddenUidSet();
+  if (hiddenUids.has(id)) return null;
   const group = String(opts.group || 'all').trim() || 'all';
   const allRooms = (await getRooms()).map(roomBase);
   const roomInfoMap = new Map(allRooms.map((r) => [String(r.room_id), r]));
@@ -2755,25 +2798,27 @@ const cosmos = await createCosmosService({
     const cacheKey = `cosmos_pulse:${range.from}`;
     const raw = await cachedJson(cacheKey, 10000, async () => {
       try {
-        const [chatRows, giftRows] = await Promise.all([
+        const [chatRows, giftRows, hiddenUids] = await Promise.all([
           qAll(
-            `SELECT c.room_id, c.ts, COALESCE(NULLIF(u.nick, ''), NULLIF(c.nick, ''), '水友') AS nick, c.content
+            `SELECT c.room_id, c.ts, c.uid, COALESCE(NULLIF(u.nick, ''), NULLIF(c.nick, ''), '水友') AS nick, c.content
              FROM chats c LEFT JOIN users u ON u.uid = c.uid
              WHERE c.ts >= ? AND char_length(c.content) BETWEEN 2 AND 36
              ORDER BY c.ts DESC LIMIT 160`,
             range.from
           ),
           qAll(
-            `SELECT g.room_id, g.ts, COALESCE(NULLIF(u.nick, ''), NULLIF(g.nick, ''), '神秘大哥') AS nick, g.item_name, g.count, g.amount_fen
+            `SELECT g.room_id, g.ts, g.uid, COALESCE(NULLIF(u.nick, ''), NULLIF(g.nick, ''), '神秘大哥') AS nick, g.item_name, g.count, g.amount_fen
              FROM gifts g LEFT JOIN users u ON u.uid = g.uid
              WHERE g.ts >= ? AND g.amount_fen >= 600
              ORDER BY g.ts DESC LIMIT 12`,
             range.from
           ),
+          getHiddenUidSet(),
         ]);
         const seenChat = new Set();
         const byRoom = new Map();
         for (const r of chatRows) {
+          if (hiddenUids.has(String(r.uid ?? ''))) continue;
           const txt = String(r.content || '').trim();
           if (!txt || /^[\s\p{P}\p{S}]+$/u.test(txt)) continue;
           const rid = String(r.room_id);
@@ -2801,7 +2846,7 @@ const cosmos = await createCosmosService({
           if (!added) break;
           round++;
         }
-        const gifts = giftRows.map((r) => ({
+        const gifts = giftRows.filter((r) => !hiddenUids.has(String(r.uid ?? ''))).map((r) => ({
           room_id: String(r.room_id),
           ts: num(r.ts),
           nick: String(r.nick || '神秘大哥'),
@@ -2826,6 +2871,7 @@ const cosmos = await createCosmosService({
   },
   checkRateLimit,
   getClientIp,
+  onHiddenUidsChange: invalidatePrivacyCaches,
 });
 
 function sendJson(res, status, body, extraHeaders = null) {

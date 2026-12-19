@@ -49,13 +49,19 @@ function parseArgs(argv) {
 const args = parseArgs(process.argv.slice(2));
 const DB_PATH = args.db ? path.resolve(args.db) : path.join(DATA_DIR, 'niuniu.db');
 
-// ---------- 配置 ----------
+// ---------- 配置（优先读取 config.json，未配置时回退 config.example.json） ----------
 let configRooms = [];
+const CONFIG_FILE = fs.existsSync(path.join(__dirname, 'config.json'))
+  ? path.join(__dirname, 'config.json')
+  : path.join(__dirname, 'config.example.json');
 try {
-  const cfg = JSON.parse(fs.readFileSync(path.join(__dirname, 'config.json'), 'utf8'));
+  const cfg = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'));
   configRooms = Array.isArray(cfg.rooms) ? cfg.rooms : [];
+  if (CONFIG_FILE.endsWith('config.example.json')) {
+    log('[main] notice: config.json not found, loaded config.example.json (copy config.example.json -> config.json for production)');
+  }
 } catch (e) {
-  log(`[main] load config.json error: ${e.message}`);
+  log(`[main] load ${path.basename(CONFIG_FILE)} error: ${e.message}`);
 }
 const configByRoom = new Map(configRooms.map((r) => [String(r.room), r]));
 let roomIds = args.rooms

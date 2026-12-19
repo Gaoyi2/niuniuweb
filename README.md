@@ -97,7 +97,8 @@
 ├── collector.mjs              # 虎牙 WebSocket 实时采集器
 ├── cosmos.mjs                 # 社区后端（投稿防线、IP 封禁、上传托管、RBAC、B站自动同步）
 ├── jce.mjs / rollup.mjs / spending.mjs / migrate-pg.mjs
-├── config.json / lottery_catalog.json
+├── config.example.json        # 直播间配置示例（复制为 config.json 使用，不提交真实列表）
+├── lottery_catalog.json
 ├── CONTRIBUTING.md            # ★ 粉丝认领与共建指南
 └── LICENSE                    # MIT License
 ```
@@ -121,6 +122,8 @@ node dev-preview.mjs
 
 ```bash
 npm install
+cp config.example.json config.json
+# 编辑 config.json 填入你要监控的公开直播间
 export DATABASE_URL="postgres://niuniu:your_password@127.0.0.1:5432/niuniu"
 
 # 终端 1：启动实时采集器（可选）
@@ -135,6 +138,7 @@ node server.mjs
 完整运维与 `pg_dump` 备份说明见 [deploy/ops-README.md](deploy/ops-README.md)：
 
 ```bash
+cp config.example.json config.json
 cd deploy
 cp .env.example .env
 # 编辑 .env 设置 DOMAIN（例如 example.com）与 PG_PASSWORD（随机强密码）
@@ -143,7 +147,12 @@ docker compose up -d --build
 
 ---
 
-## 免责声明与开源协议
+## 免责声明、权利边界与下架 / 隐私申诉通道
 
-- 本项目仅供技术学习、直播数据可视化研究与粉丝社区交流使用，数据均来自公开直播间实时推送与公开检索接口，请合理控制请求频率并遵守各平台服务条款。
-- 本项目基于 [MIT License](LICENSE) 开源。
+1. **开源协议适用范围**：本仓库的 [MIT License](LICENSE) **仅适用于原创源代码**，不包含且不授予任何第三方商标、平台接口、主播肖像、粉丝二创作品、视频封面或直播公开数据的商业使用许可；相关素材与内容权益均归原权利人所有。
+2. **用途限定**：本项目仅为非商业性质的粉丝社区交流与实时数据可视化技术学习项目，不提供任何商业数据售卖、代充、诱导打赏或违法违规服务；部署者需自行遵守所在地区法律法规及目标平台服务条款，合理控制请求频率。
+3. **内置隐私屏蔽与内容防线**：
+   - 支持管理员在后台（`/admin`）将任意水友 UID 加入 **「隐私隐藏名单（`hidden_uids`）」**，加入后全站立即停止展示该 UID 的历史弹幕检索、个人档案、大哥榜及欧非榜记录；
+   - 水友公开投稿内置广告/敏感词/手机号隐私拦截、一键下架及 24 小时 IP 封禁机制。
+4. **侵权删除与隐私隐藏通道（24 小时内处理）**：
+   - 如您是主播本人、公会、视频 UP 主、作品权利人，或不希望个人公开弹幕/送礼记录在演示站展示的水友，请通过 [GitHub Issues](https://github.com/Soonkeira/niuniuweb/issues) 提交删除或隐私隐藏申请（附上对应 UID、切片链接或素材位置），核实后将在 **24 小时内** 完成下架或永久隐藏处理。

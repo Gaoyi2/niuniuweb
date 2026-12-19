@@ -424,9 +424,11 @@ export function buildConsumersBase(giftRows, opts = {}) {
 
 export function sliceConsumersBase(base, opts = {}) {
   const q = String(opts.q || '').trim().toLowerCase();
+  const hidden = opts.hiddenUids && opts.hiddenUids.size ? opts.hiddenUids : null;
+  let visibleBase = hidden ? base.list.filter((u) => !hidden.has(u.uid)) : base.list;
   let list = q
-    ? base.list.filter((u) => u._nickLower.includes(q) || u._uidLower.includes(q))
-    : base.list.slice();
+    ? visibleBase.filter((u) => u._nickLower.includes(q) || u._uidLower.includes(q))
+    : visibleBase.slice();
 
   const sort = String(opts.sort || 'spend');
   if (sort === 'output') {
@@ -437,6 +439,24 @@ export function sliceConsumersBase(base, opts = {}) {
     list.sort((a, b) => (a._pnlFen - b._pnlFen) || (b._spendFen - a._spendFen));
   } else {
     list.sort((a, b) => (b._spendFen - a._spendFen) || (b._outputFen - a._outputFen));
+  }
+
+  let summary = base.summary;
+  if (hidden && ((summary.luckiest && hidden.has(summary.luckiest.uid)) || (summary.unluckiest && hidden.has(summary.unluckiest.uid)))) {
+    let luckiest = null;
+    let unluckiest = null;
+    for (const u of visibleBase) {
+      if (u.ticket_spend > 0) {
+        if (!luckiest || u._pnlFen > luckiest._pnlFen) luckiest = u;
+        if (!unluckiest || u._pnlFen < unluckiest._pnlFen) unluckiest = u;
+      }
+    }
+    summary = {
+      ...summary,
+      spender_count: visibleBase.length,
+      luckiest: luckiest ? { uid: luckiest.uid, nick: luckiest.nick, avatar: luckiest.avatar, pnl: luckiest.pnl, roi_pct: luckiest.roi_pct } : null,
+      unluckiest: unluckiest ? { uid: unluckiest.uid, nick: unluckiest.nick, avatar: unluckiest.avatar, pnl: unluckiest.pnl, roi_pct: unluckiest.roi_pct } : null,
+    };
   }
 
   const total = list.length;
@@ -450,7 +470,7 @@ export function sliceConsumersBase(base, opts = {}) {
   });
 
   return {
-    summary: base.summary,
+    summary,
     pagination: { page, page_size: pageSize, total, total_pages: totalPages },
     catalog_activities: base.catalog_activities,
     items,
