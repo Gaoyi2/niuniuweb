@@ -345,6 +345,20 @@ export async function initPgSchema(db, opts = {}) {
       created_at BIGINT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS site_visitors (
+      visitor_hash TEXT PRIMARY KEY,
+      first_seen BIGINT NOT NULL,
+      last_seen BIGINT NOT NULL,
+      visits BIGINT NOT NULL DEFAULT 1
+    );
+
+    CREATE TABLE IF NOT EXISTS site_daily_visits (
+      day TEXT NOT NULL,
+      visitor_hash TEXT NOT NULL,
+      hits BIGINT NOT NULL DEFAULT 1,
+      PRIMARY KEY (day, visitor_hash)
+    );
+
     ALTER TABLE memes ADD COLUMN IF NOT EXISTS ip_hash TEXT NOT NULL DEFAULT '';
     ALTER TABLE clips ADD COLUMN IF NOT EXISTS ip_hash TEXT NOT NULL DEFAULT '';
     ALTER TABLE gallery_items ADD COLUMN IF NOT EXISTS ip_hash TEXT NOT NULL DEFAULT '';
@@ -364,6 +378,7 @@ export async function initPgSchema(db, opts = {}) {
     CREATE INDEX IF NOT EXISTS idx_admin_sessions_exp ON admin_sessions(expires_at);
     CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs(created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_banned_ips_exp ON banned_ips(expires_at);
+    CREATE INDEX IF NOT EXISTS idx_site_daily_visits_day ON site_daily_visits(day);
   `);
 
   if (!skipHeavyIndexes) {

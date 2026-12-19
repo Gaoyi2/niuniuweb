@@ -593,6 +593,34 @@
     dlg.showModal();
   }
 
+  function biliCardHtml(c) {
+    var sn = c.star ? c.star.name.replace(/【牛牛】/g, '') : c.star_slug;
+    var desc = (c.description && c.description.trim())
+      ? c.description.trim()
+      : ('UP主 ' + (c.author_nick || '水友') + ' 分享的 ' + sn + ' 精选切片，点击直接前往观看。');
+    var playTxt = fmtPlay(c.play_count);
+    var cover = c.cover_url || ('/stars/' + encodeURIComponent(c.star_slug) + '/cover.jpg');
+    var isBili = (c.platform || '').toLowerCase() === 'bilibili';
+    return '<a class="bili-card" href="' + esc(c.url) + '" target="_blank" rel="noopener noreferrer">' +
+      '<div class="bc-title">' + esc(c.title) + '</div>' +
+      '<div class="bc-body">' +
+        '<div class="bc-desc">' + esc(desc) + '</div>' +
+        '<div class="bc-thumb">' +
+          '<img src="' + esc(cover) + '" alt="' + esc(c.title) + '" loading="lazy">' +
+          (c.duration ? '<span class="bc-dur">' + esc(c.duration) + '</span>' : '') +
+        '</div>' +
+      '</div>' +
+      '<div class="bc-foot">' +
+        '<span class="bc-brand">' +
+          '<span class="bc-bili-tag">' + BILI_TV_SVG + (isBili ? '哔哩哔哩' : esc((c.platform || 'VIDEO').toUpperCase())) + '</span>' +
+          '<span class="bc-star-pill">' + esc(sn) + '</span>' +
+          '<span style="overflow:hidden;text-overflow:ellipsis">@' + esc(c.author_nick || 'UP主') + '</span>' +
+        '</span>' +
+        '<span class="bc-meta">' + (playTxt ? ('<span>' + esc(playTxt) + '播放</span>') : '') + ICO_UR + '</span>' +
+      '</div>' +
+    '</a>';
+  }
+
   function renderBiliShareCards() {
     var stageEl = document.getElementById('cinemaStage');
     var filterEl = document.getElementById('biliFilterRow');
@@ -636,33 +664,7 @@
     }
 
     // 微信风格 B站分享卡：标题 + 左简介/右缩略图（带时长）+ 底部 B站标识/UP/播放量
-    stageEl.innerHTML = list.slice(0, 6).map(function (c) {
-      var sn = c.star ? c.star.name.replace(/【牛牛】/g, '') : c.star_slug;
-      var desc = (c.description && c.description.trim())
-        ? c.description.trim()
-        : ('UP主 ' + (c.author_nick || '水友') + ' 分享的 ' + sn + ' 精选切片，点击直接前往观看。');
-      var playTxt = fmtPlay(c.play_count);
-      var cover = c.cover_url || ('/stars/' + encodeURIComponent(c.star_slug) + '/cover.jpg');
-      var isBili = (c.platform || '').toLowerCase() === 'bilibili';
-      return '<a class="bili-card" href="' + esc(c.url) + '" target="_blank" rel="noopener noreferrer">' +
-        '<div class="bc-title">' + esc(c.title) + '</div>' +
-        '<div class="bc-body">' +
-          '<div class="bc-desc">' + esc(desc) + '</div>' +
-          '<div class="bc-thumb">' +
-            '<img src="' + esc(cover) + '" alt="' + esc(c.title) + '" loading="lazy">' +
-            (c.duration ? '<span class="bc-dur">' + esc(c.duration) + '</span>' : '') +
-          '</div>' +
-        '</div>' +
-        '<div class="bc-foot">' +
-          '<span class="bc-brand">' +
-            '<span class="bc-bili-tag">' + BILI_TV_SVG + (isBili ? '哔哩哔哩' : esc((c.platform || 'VIDEO').toUpperCase())) + '</span>' +
-            '<span class="bc-star-pill">' + esc(sn) + '</span>' +
-            '<span style="overflow:hidden;text-overflow:ellipsis">@' + esc(c.author_nick || 'UP主') + '</span>' +
-          '</span>' +
-          '<span class="bc-meta">' + (playTxt ? ('<span>' + esc(playTxt) + '播放</span>') : '') + ICO_UR + '</span>' +
-        '</div>' +
-      '</a>';
-    }).join('');
+    stageEl.innerHTML = list.slice(0, 6).map(biliCardHtml).join('');
   }
 
   function renderHubAndFeed(stars, hl, tel, duel) {
@@ -886,6 +888,189 @@
     if (elSub) elSub.textContent = '10 间直播间累计开播 ' + durStr + ' · 活跃水友 ' + fmtInt(t.active_users || 0) + ' 人 · 进度条仅展示相对占比';
   }
 
+  function renderSiteStats(st) {
+    if (!st) return;
+    var uv = Math.max(0, Number(st.total_uv) || 0);
+    var todayUv = Math.max(0, Number(st.today_uv) || 0);
+    var pv = Math.max(0, Number(st.total_pv) || 0);
+    var elChip = document.getElementById('stageVisitTxt');
+    var elVal = document.getElementById('tbVisitors');
+    var elSub = document.getElementById('tbVisitorsSub');
+    if (elChip) {
+      elChip.textContent = uv > 0
+        ? ('已有 ' + fmtInt(uv) + ' 人来过 · 今日 ' + fmtInt(todayUv) + ' 人')
+        : '全站访客统计已开启';
+    }
+    if (elVal) elVal.textContent = fmtInt(uv) + ' 人';
+    if (elSub) {
+      elSub.textContent = '今日 +' + fmtInt(todayUv) + ' 位 · 累计 ' + fmtInt(pv) + ' 次访问';
+    }
+  }
+
+  /* ---------- 全站 B站切片库弹窗 ---------- */
+  var clipsDlg = document.getElementById('clipsDialog');
+  var clipsModalGrid = document.getElementById('clipsModalGrid');
+  var clipsModalStars = document.getElementById('clipsModalStars');
+  var clipsModalSearch = document.getElementById('clipsModalSearch');
+  var clipsModalSort = document.getElementById('clipsModalSort');
+  var clipsModalTotal = document.getElementById('clipsModalTotal');
+  var clipsModalStatus = document.getElementById('clipsModalStatus');
+  var clipsModalMore = document.getElementById('clipsModalMore');
+  var clipsModalBody = document.getElementById('clipsModalBody');
+  var clipsState = { star: 'all', q: '', sort: 'latest', page: 1, limit: 24, total: 0, allTotal: 0, loaded: 0, counts: {}, loading: false, reqSeq: 0 };
+  var clipsSearchTimer = null;
+
+  function renderClipsModalStars() {
+    if (!clipsModalStars) return;
+    var allCnt = clipsState.allTotal || cinemaTotalCount || 0;
+    var pills = [{ slug: 'all', label: '全部' + (allCnt ? (' ' + allCnt) : '') }];
+    starsData.forEach(function (s) {
+      if (s.is_core) return;
+      var cnt = clipsState.counts[s.slug];
+      if (cnt === undefined) cnt = (s.counts && s.counts.clips) || 0;
+      var cn = s.name.replace(/【牛牛】/g, '');
+      pills.push({ slug: s.slug, label: cn + (cnt > 0 ? (' ' + cnt) : '') });
+    });
+    clipsModalStars.innerHTML = pills.map(function (p) {
+      return '<button type="button" class="bf-pill' + (p.slug === clipsState.star ? ' is-on' : '') + '" data-cstar="' + esc(p.slug) + '">' + esc(p.label) + '</button>';
+    }).join('');
+  }
+
+  function fetchAllClips(reset) {
+    if (!clipsModalGrid) return;
+    if (reset) {
+      clipsState.page = 1;
+      clipsState.loaded = 0;
+      clipsModalGrid.innerHTML = '<div class="ef-empty" style="grid-column:1/-1">正在加载全站切片…</div>';
+      if (clipsModalBody) clipsModalBody.scrollTop = 0;
+    }
+    clipsState.loading = true;
+    var seq = ++clipsState.reqSeq;
+    if (clipsModalMore) {
+      clipsModalMore.disabled = true;
+      clipsModalMore.textContent = '加载中…';
+    }
+    var qs = 'star=' + encodeURIComponent(clipsState.star) +
+      '&q=' + encodeURIComponent(clipsState.q) +
+      '&sort=' + encodeURIComponent(clipsState.sort) +
+      '&page=' + clipsState.page +
+      '&limit=' + clipsState.limit;
+    fetch('/api/cosmos/clips?' + qs, { cache: 'no-store' })
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        if (seq !== clipsState.reqSeq || !d) return;
+        clipsState.loading = false;
+        clipsState.total = Number(d.total) || 0;
+        clipsState.allTotal = Number(d.all_total) || clipsState.total;
+        if (d.counts_by_star) clipsState.counts = d.counts_by_star;
+        renderClipsModalStars();
+        var items = Array.isArray(d.items) ? d.items : [];
+        if (reset) {
+          clipsModalGrid.innerHTML = items.length
+            ? items.map(biliCardHtml).join('')
+            : '<div class="ef-empty" style="grid-column:1/-1">当前筛选条件下暂无匹配的切片，换个关键词或主播试试吧。</div>';
+          clipsState.loaded = items.length;
+        } else {
+          clipsModalGrid.insertAdjacentHTML('beforeend', items.map(biliCardHtml).join(''));
+          clipsState.loaded += items.length;
+        }
+        if (clipsModalTotal) {
+          clipsModalTotal.textContent = '全站共 ' + fmtInt(clipsState.allTotal) + ' 条切片';
+        }
+        if (clipsModalStatus) {
+          clipsModalStatus.textContent = clipsState.total > 0
+            ? ('已展示 ' + fmtInt(clipsState.loaded) + ' / ' + fmtInt(clipsState.total) + ' 条')
+            : '暂无匹配结果';
+        }
+        if (clipsModalMore) {
+          clipsModalMore.hidden = !d.has_more;
+          clipsModalMore.disabled = false;
+          clipsModalMore.textContent = '加载更多切片';
+        }
+      })
+      .catch(function () {
+        if (seq !== clipsState.reqSeq) return;
+        clipsState.loading = false;
+        if (reset) {
+          clipsModalGrid.innerHTML = '<div class="ef-empty" style="grid-column:1/-1">切片库加载失败，请稍后重试。</div>';
+        }
+        if (clipsModalMore) {
+          clipsModalMore.disabled = false;
+          clipsModalMore.textContent = '重试加载';
+        }
+      });
+  }
+
+  function openAllClipsModal(initialSlug) {
+    if (!clipsDlg) return;
+    clipsState.star = initialSlug || biliFilterSlug || 'all';
+    clipsState.q = '';
+    clipsState.sort = 'latest';
+    if (clipsModalSearch) clipsModalSearch.value = '';
+    if (clipsModalSort) {
+      clipsModalSort.querySelectorAll('[data-csort]').forEach(function (b) {
+        b.classList.toggle('active', b.getAttribute('data-csort') === 'latest');
+      });
+    }
+    renderClipsModalStars();
+    clipsDlg.showModal();
+    fetchAllClips(true);
+  }
+
+  var openClipsBtn = document.getElementById('openAllClipsBtn');
+  if (openClipsBtn) {
+    openClipsBtn.addEventListener('click', function () { openAllClipsModal(biliFilterSlug); });
+  }
+  var clipsDlgClose = document.getElementById('clipsDialogClose');
+  if (clipsDlgClose && clipsDlg) {
+    clipsDlgClose.addEventListener('click', function () { clipsDlg.close(); });
+  }
+  if (clipsDlg) {
+    clipsDlg.addEventListener('click', function (e) { if (e.target === clipsDlg) clipsDlg.close(); });
+  }
+  if (clipsModalStars) {
+    clipsModalStars.addEventListener('click', function (e) {
+      var btn = e.target.closest('[data-cstar]');
+      if (!btn) return;
+      var next = btn.getAttribute('data-cstar') || 'all';
+      if (next === clipsState.star) return;
+      clipsState.star = next;
+      renderClipsModalStars();
+      fetchAllClips(true);
+    });
+  }
+  if (clipsModalSort) {
+    clipsModalSort.addEventListener('click', function (e) {
+      var btn = e.target.closest('[data-csort]');
+      if (!btn) return;
+      var next = btn.getAttribute('data-csort') || 'latest';
+      if (next === clipsState.sort) return;
+      clipsState.sort = next;
+      clipsModalSort.querySelectorAll('[data-csort]').forEach(function (b) {
+        b.classList.toggle('active', b === btn);
+      });
+      fetchAllClips(true);
+    });
+  }
+  if (clipsModalSearch) {
+    clipsModalSearch.addEventListener('input', function () {
+      var val = clipsModalSearch.value.trim();
+      if (clipsSearchTimer) clearTimeout(clipsSearchTimer);
+      clipsSearchTimer = setTimeout(function () {
+        if (val === clipsState.q) return;
+        clipsState.q = val;
+        fetchAllClips(true);
+      }, 260);
+    });
+  }
+  if (clipsModalMore) {
+    clipsModalMore.addEventListener('click', function () {
+      if (clipsState.loading) return;
+      clipsState.page += 1;
+      fetchAllClips(false);
+    });
+  }
+
   /* ---------- 筛选控件 + 全家福弹窗 + ⌘K 快捷面板 ---------- */
   var tabBox = document.getElementById('worldFilterTabs');
   if (tabBox) {
@@ -1077,6 +1262,7 @@
         starsData = d.stars;
         highlightsData = d.highlights;
         renderTelemetry(d.telemetry);
+        renderSiteStats(d.site_stats);
         if (initial || !nodeEls.length) {
           buildOrrery(starsData);
           buildMobileCosmos(starsData);

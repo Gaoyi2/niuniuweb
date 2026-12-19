@@ -959,10 +959,14 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
       };
     };
 
-    const contributors = await buildContributorsList(stars);
+    const [contributors, siteStats] = await Promise.all([
+      buildContributorsList(stars),
+      getSiteVisitStats(),
+    ]);
 
     return {
       generated_at: Date.now(),
+      site_stats: siteStats,
       telemetry: {
         live_seconds: Number(T.live_seconds) || 0,
         chats: Number(T.chats) || 0,
@@ -1492,6 +1496,171 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
     return { ipHash, ban: row || null };
   }
 
+  // ---------- 全站访客统计（匿名不可逆哈希 UV/PV，不存明文 IP） ----------
+  function beijingDayStr(ms = Date.now()) {
+    const d = new Date(ms + 8 * 3600 * 1000);
+    const y = d.getUTCFullYear();
+    const m = String(d.getUTCMonth() + 1).padStart(2, '0');
+    const dd = String(d.getUTCDate()).padStart(2, '0');
+    return `${y}-${m}-${dd}`;
+  }
+  const BOT_UA_RE = /bot|spider|crawl|slurp|curl|wget|python|go-http-client|uptime|monitor|lighthouse|pingdom|datadog|axios|node-fetch|postman/i;
+  let siteVisitCache = { day: '', total_uv: 0, today_uv: 0, total_pv: 0, loaded_at: 0 };
+  const visitDebounce = new Map();
+
+  async function getSiteVisitStats(force = false) {
+    const day = beijingDayStr();
+    const nowMs = Date.now();
+    if (!force && siteVisitCache.day === day && nowMs - siteVisitCache.loaded_at < 30000) {
+      return {
+        total_uv: siteVisitCache.total_uv,
+        today_uv: siteVisitCache.today_uv,
+        total_pv: siteVisitCache.total_pv,
+      };
+    }
+    try {
+      const [totRow, dayRow] = await Promise.all([
+        db.qGet('SELECT COUNT(*) AS uv, COALESCE(SUM(visits), 0) AS pv FROM site_visitors'),
+        db.qGet('SELECT COUNT(*) AS uv FROM site_daily_visits WHERE day = ?', day),
+      ]);
+      siteVisitCache = {
+        day,
+        total_uv: Number(totRow && totRow.uv) || 0,
+        today_uv: Number(dayRow && dayRow.uv) || 0,
+        total_pv: Number(totRow && totRow.pv) || 0,
+        loaded_at: nowMs,
+      };
+    } catch {}
+    return {
+      total_uv: siteVisitCache.total_uv,
+      today_uv: siteVisitCache.today_uv,
+      total_pv: siteVisitCache.total_pv,
+    };
+  }
+
+  async function recordSiteVisit(req, ip) {
+    const ua = String(req.headers['user-agent'] || '').trim();
+    if (!ua || BOT_UA_RE.test(ua)) return;
+    const cleanIp = String(ip || '').trim();
+    if (!cleanIp || cleanIp === '127.0.0.1' || cleanIp === '::1') return;
+    const nowMs = Date.now();
+    const day = beijingDayStr(nowMs);
+    const uaKey = ua.slice(0, 96).toLowerCase();
+    const vHash = crypto.createHash('sha256').update(`niuniu-uv:${cleanIp}|${uaKey}`).digest('hex').slice(0, 24);
+    const dKey = `${day}:${vHash}`;
+    const prev = visitDebounce.get(dKey) || 0;
+    if (nowMs - prev < 30 * 60 * 1000) return;
+    if (visitDebounce.size > 12000) {
+      for (const [k, ts] of visitDebounce.entries()) {
+        if (!k.startsWith(day + ':') || nowMs - ts > 30 * 60 * 1000) visitDebounce.delete(k);
+      }
+    }
+    visitDebounce.set(dKey, nowMs);
+    try {
+      const [rTot, rDay] = await Promise.all([
+        db.qGet(
+          `INSERT INTO site_visitors (visitor_hash, first_seen, last_seen, visits)
+           VALUES (?, ?, ?, 1)
+           ON CONFLICT (visitor_hash) DO UPDATE SET last_seen = EXCLUDED.last_seen, visits = site_visitors.visits + 1
+           RETURNING (xmax = 0) AS is_new`,
+          vHash, nowMs, nowMs
+        ),
+        db.qGet(
+          `INSERT INTO site_daily_visits (day, visitor_hash, hits)
+           VALUES (?, ?, 1)
+           ON CONFLICT (day, visitor_hash) DO UPDATE SET hits = site_daily_visits.hits + 1
+           RETURNING (xmax = 0) AS is_new_today`,
+          day, vHash
+        ),
+      ]);
+      if (siteVisitCache.day !== day) {
+        await getSiteVisitStats(true);
+      } else if (siteVisitCache.loaded_at > 0) {
+        if (rTot && rTot.is_new) siteVisitCache.total_uv += 1;
+        if (rDay && rDay.is_new_today) siteVisitCache.today_uv += 1;
+        siteVisitCache.total_pv += 1;
+      }
+      if ((rTot && rTot.is_new) || (rDay && rDay.is_new_today)) {
+        // 新访客到来时顺手触发一次静默刷新，让后续请求很快看到最新数字
+        homeCacheAt = 0;
+      }
+    } catch {}
+  }
+
+  // ---------- 全站切片库分页检索 ----------
+  async function queryAllClips({ star = 'all', q = '', sort = 'latest', page = 1, limit = 24 } = {}) {
+    const cleanStar = String(star || 'all').trim().toLowerCase();
+    const filterStar = cleanStar !== 'all' && STAR_BY_SLUG.has(cleanStar) ? cleanStar : '';
+    const kw = safeStr(q, 40);
+    const pg = Math.max(1, Math.min(200, Number.parseInt(page, 10) || 1));
+    const lim = Math.max(6, Math.min(48, Number.parseInt(limit, 10) || 24));
+    const offset = (pg - 1) * lim;
+
+    const where = ["status = 'approved'"];
+    const params = [];
+    if (filterStar) {
+      where.push('star_slug = ?');
+      params.push(filterStar);
+    }
+    if (kw) {
+      const like = `%${kw}%`;
+      where.push('(title ILIKE ? OR description ILIKE ? OR author_nick ILIKE ? OR tags ILIKE ?)');
+      params.push(like, like, like, like);
+    }
+    const whereSql = where.join(' AND ');
+    const orderSql = sort === 'play'
+      ? 'play_count DESC, COALESCE(NULLIF(pub_ts, 0), created_at) DESC, id DESC'
+      : 'featured DESC, COALESCE(NULLIF(pub_ts, 0), created_at) DESC, play_count DESC, id DESC';
+
+    const [totRow, starCntRows, rows, profileRows] = await Promise.all([
+      db.qGet(`SELECT COUNT(*) AS c FROM clips WHERE ${whereSql}`, ...params),
+      db.qAll("SELECT star_slug, COUNT(*) AS c FROM clips WHERE status = 'approved' GROUP BY star_slug"),
+      db.qAll(
+        `SELECT id, star_slug, title, platform, url, cover_url, duration, tags, featured, author_nick,
+                bvid, description, play_count, pub_ts, source, created_at
+         FROM clips WHERE ${whereSql}
+         ORDER BY ${orderSql}
+         LIMIT ? OFFSET ?`,
+        ...params, lim, offset
+      ),
+      db.qAll('SELECT slug, room_id, name, accent_color FROM star_profiles'),
+    ]);
+
+    const starMeta = new Map();
+    for (const p of profileRows) {
+      starMeta.set(p.slug, {
+        slug: p.slug,
+        name: p.name,
+        accent_color: p.accent_color,
+        avatar_proxy: `/api/room-avatar/${encodeURIComponent(p.room_id)}`,
+      });
+    }
+    const countsByStar = {};
+    let allTotal = 0;
+    for (const r of starCntRows) {
+      const n = Number(r.c) || 0;
+      countsByStar[r.star_slug] = n;
+      allTotal += n;
+    }
+    const total = Number(totRow && totRow.c) || 0;
+    const items = rows.map((r) => ({
+      ...r,
+      play_count: Number(r.play_count) || 0,
+      pub_ts: Number(r.pub_ts) || 0,
+      created_at: Number(r.created_at) || 0,
+      star: starMeta.get(r.star_slug) || null,
+    }));
+    return {
+      total,
+      all_total: allTotal,
+      page: pg,
+      limit: lim,
+      has_more: offset + items.length < total,
+      counts_by_star: countsByStar,
+      items,
+    };
+  }
+
   let homeCacheStr = '';
   let homeCacheAt = 0;
   let homeInFlight = null;
@@ -1536,6 +1705,7 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
 
     // ===== 公开接口 =====
     if (pathname === '/api/cosmos/home' && req.method === 'GET') {
+      const visitPromise = recordSiteVisit(req, ip).catch(() => {});
       const nowMs = Date.now();
       const age = nowMs - homeCacheAt;
       const startRefresh = () => {
@@ -1551,6 +1721,7 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
         return homeInFlight;
       };
       if (!homeCacheStr || age > 180000) {
+        await visitPromise;
         await startRefresh();
       } else if (age > 8000) {
         startRefresh().catch(() => {});
@@ -1559,8 +1730,21 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
       return true;
     }
 
+    if (pathname === '/api/cosmos/clips' && req.method === 'GET') {
+      const data = await queryAllClips({
+        star: url.searchParams.get('star') || 'all',
+        q: url.searchParams.get('q') || '',
+        sort: url.searchParams.get('sort') || 'latest',
+        page: url.searchParams.get('page') || '1',
+        limit: url.searchParams.get('limit') || '24',
+      });
+      sendJson(res, 200, data);
+      return true;
+    }
+
     const ms = pathname.match(/^\/api\/cosmos\/star\/([a-z0-9_-]+)$/i);
     if (ms && req.method === 'GET') {
+      recordSiteVisit(req, ip).catch(() => {});
       const detail = await buildStarDetail(ms[1]);
       if (!detail) { sendJson(res, 404, { error: 'star not found' }); return true; }
       sendJson(res, 200, detail);

@@ -78,9 +78,15 @@
   <canvas class="cosmos-canvas" id="cosmosCanvas" aria-hidden="true"></canvas>
 
   <div class="stage-corner-left">
-    <div class="stage-live-chip">
-      <span class="pulse-dot" aria-hidden="true"></span>
-      <span id="stageLiveSummary">实时连接虎牙 10 间直播间…</span>
+    <div class="stage-chips-row">
+      <div class="stage-live-chip">
+        <span class="pulse-dot" aria-hidden="true"></span>
+        <span id="stageLiveSummary">实时连接虎牙 10 间直播间…</span>
+      </div>
+      <div class="stage-visit-chip" id="stageVisitChip" title="按匿名特征去重统计全站累计来访人数">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+        <span id="stageVisitTxt">累计访客统计中…</span>
+      </div>
     </div>
     <h1 class="stage-h1">牛牛宇宙</h1>
     <p class="stage-lead">全公会 10 间直播间实时脉搏 · 点击星体直达虎牙现场或进入主播独立世界。</p>
@@ -140,7 +146,7 @@
 <main class="main-canvas" id="mainStart">
   <div class="wrap">
 
-    <!-- 5 格今日公会实时脉搏条 -->
+    <!-- 6 格今日公会实时脉搏条（含全站累计访客数） -->
     <section class="swiss-strip" aria-label="今日实时数据摘要">
       <div class="swiss-cell">
         <div class="swiss-k">今日累计直播时长</div>
@@ -153,6 +159,11 @@
       <div class="swiss-cell">
         <div class="swiss-k">今日实时弹幕</div>
         <div class="swiss-v" id="tbChats">--</div>
+      </div>
+      <div class="swiss-cell">
+        <div class="swiss-k">全站累计访客</div>
+        <div class="swiss-v" id="tbVisitors">--</div>
+        <div class="swiss-sub" id="tbVisitorsSub">今日来访统计中…</div>
       </div>
       <div class="swiss-cell">
         <div class="swiss-k">今日人气榜首</div>
@@ -257,7 +268,7 @@
           <h2 class="h1">B站切片精选与水友应援墙</h2>
         </div>
         <div class="head-acts">
-          <a class="btn btn-outline" href="/star/liaoliao#/clips">逛全部切片</a>
+          <button type="button" class="btn btn-outline" id="openAllClipsBtn">逛全部切片</button>
           <a class="btn btn-outline" href="/admin">打开水友协作后台<svg class="ni-ico ni-ico-ur" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.8 11.2L11.2 4.8"/><path d="M5.8 4.8h5.4v5.4"/></svg></a>
         </div>
       </div>
@@ -369,6 +380,37 @@
   </div>
   <div class="nd-body">
     <img id="dialogImg" src="/assets/niuniu-family.jpg" alt="大图预览" loading="lazy" decoding="async">
+  </div>
+</dialog>
+
+<!-- 全站 B站切片库弹窗 -->
+<dialog class="clips-dialog" id="clipsDialog" aria-label="全站切片库">
+  <div class="cd-head">
+    <div class="cd-head-l">
+      <strong>全站 B站切片库</strong>
+      <span class="badge badge-bili" id="clipsModalTotal">加载中…</span>
+    </div>
+    <button type="button" class="btn btn-outline cd-close" id="clipsDialogClose" aria-label="关闭切片库">✕</button>
+  </div>
+  <div class="cd-toolbar">
+    <div class="bili-filter-row cd-stars" id="clipsModalStars" role="tablist" aria-label="按主播筛选全站切片"></div>
+    <div class="cd-controls">
+      <div class="cd-search-wrap">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+        <input type="search" id="clipsModalSearch" placeholder="搜标题 / UP主 / 关键词…" autocomplete="off">
+      </div>
+      <div class="seg-tabs cd-sort" id="clipsModalSort" role="tablist" aria-label="切片排序">
+        <button type="button" class="seg-tab active" data-csort="latest">最新发布</button>
+        <button type="button" class="seg-tab" data-csort="play">最多播放</button>
+      </div>
+    </div>
+  </div>
+  <div class="cd-body" id="clipsModalBody">
+    <div class="bili-card-grid cd-grid" id="clipsModalGrid"></div>
+    <div class="cd-foot" id="clipsModalFoot">
+      <span class="mono cd-status" id="clipsModalStatus"></span>
+      <button type="button" class="btn btn-outline" id="clipsModalMore" hidden>加载更多切片</button>
+    </div>
   </div>
 </dialog>
 
