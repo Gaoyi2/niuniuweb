@@ -102,7 +102,7 @@
   const root = document.documentElement;
   const choices = document.querySelectorAll('[data-choice]');
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-  let liveStatus, nextLive = '晚间';
+  let liveStatus, nextLive = '睡醒就播';
   function setTheme(key) {
     const theme = themes[key];
     dayCycle.loadPhoto(key);
@@ -186,7 +186,8 @@
     roll('duration', live?.live_seconds);
     roll('chats', live?.chats);
     liveStatus = live?.live_status ?? null;
-    nextLive = (star?.schedule_text || '').replace(/(常驻|不定期)?开播$/, '') || '晚间';
+    const plan = star?.schedule_text || '';
+    nextLive = !plan || plan.includes('睡醒就播') ? '睡醒就播' : plan.replace(/(常驻|不定期)?开播$/, '');
     renderStatus();
   }
 
@@ -200,9 +201,7 @@
       if (!response.ok) throw new Error(response.status);
       const data = await response.json();
       if (!data.star) throw new Error('缺少主播资料');
-      for (const notice of data.star.notices || []) {
-        notice.text = notice.text.replace('欢迎步入邦邦的法式玫瑰花园！', '欢迎来到「邦邦 · 一日四景」！');
-      }
+      data.star = BangbangPages.correct(data.star);
       updateLive(data.star);
       if (!state.data || state.route === 'home') {
         state.data = data;
