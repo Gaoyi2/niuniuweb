@@ -257,6 +257,11 @@ body:has(dialog[open]){overflow:hidden}
 .reel button,#fullPhoto{transition:opacity .25s,transform .25s,background-color .25s,box-shadow .25s}
 
 .site-links{position:absolute;top:calc(100% + 10px);left:var(--pad);display:flex;gap:18px;font-size:12px;color:white;text-shadow:0 1px 5px #0009}
+.site-links a{display:inline-flex;align-items:center;gap:4px}
+.site-links .ni-ico{width:13px;height:13px;flex-shrink:0;transition:transform .2s}
+.site-links a:hover .ni-ico-l{transform:translateX(-2px)}
+.site-links a:hover .ni-ico-ur{transform:translate(1.5px,-1.5px)}
+.pager button{display:inline-flex;align-items:center;justify-content:center}
 .inside .site-links{color:var(--strong);text-shadow:none}
 .site-links a:hover{text-decoration:underline}
 @media(max-width:860px){.site-links{background:#10233480;padding:5px 12px;border-radius:20px}.inside .site-links{color:white}.inside #bbView{margin-top:56px}}
