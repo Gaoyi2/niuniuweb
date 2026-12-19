@@ -257,7 +257,7 @@
       '<div class="a-card"><div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:12px"><h2 style="margin:0">已收录内容管理（切片 ' + sd.clips.length + ' · 图片 ' + sd.gallery.length + ' · 梗 ' + sd.memes.length + ' · 留言 ' + sd.notes.length + '）</h2>' +
         '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
           '<button type="button" class="a-btn a-btn-soft a-btn-sm" data-bili-sync="' + esc(pr.slug) + '">同步 TA 的 B站切片</button>' +
-          (state.me && state.me.role === 'super_admin' ? '<button type="button" class="a-btn a-btn-primary a-btn-sm" data-bili-sync="">同步全站 8 人 B站切片</button>' : '') +
+          (state.admin && state.admin.role === 'super_admin' ? '<button type="button" class="a-btn a-btn-primary a-btn-sm" data-bili-sync="">同步全站 8 人 B站切片</button>' : '') +
         '</div></div>' +
         '<div class="a-list">' +
           sd.clips.map(function (c) {
@@ -521,7 +521,7 @@
       };
     }
 
-    app.querySelectorAll('[data-bili-sync]').forEach(function (b) {
+    root.querySelectorAll('[data-bili-sync]').forEach(function (b) {
       b.onclick = async function () {
         var target = b.getAttribute('data-bili-sync') || '';
         var origTxt = b.textContent;
@@ -726,17 +726,23 @@
 
       var mod = e.target.closest('[data-mod]');
       if (mod) {
+        if (mod.disabled) return;
         var parts = mod.getAttribute('data-mod').split('|');
         if (parts[2] === 'delete' && !confirm('确定永久删除这条内容吗？')) return;
+        mod.disabled = true;
         try {
           await api('/api/admin/moderate', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ type: parts[0], id: Number(parts[1]), action: parts[2] }),
           });
-          toast('操作已完成');
+          var actionMsg = { approve: '已通过上架', reject: '已驳回', delete: '已删除', pin: '已置顶', unpin: '已取消置顶', feature: '已设为精选', unfeature: '已取消精选' };
+          toast(actionMsg[parts[2]] || '操作已完成');
           await refreshAll();
-        } catch (err) { toast(err.message); }
+        } catch (err) {
+          mod.disabled = false;
+          toast(err.message);
+        }
         return;
       }
 
