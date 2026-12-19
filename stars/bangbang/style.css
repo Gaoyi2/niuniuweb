@@ -1,11 +1,11 @@
 *{box-sizing:border-box}
 body{margin:0;color:var(--ink);font:15px/1.6 var(--sans);--pad:6vw}
-dd,time,.pager span,.sm-sec-meta,.sm-like-btn{font-variant-numeric:tabular-nums}
+time,.sm-sec-meta,.sm-like-btn{font-variant-numeric:tabular-nums}
 input,textarea,select{color:var(--ink)}
 a{color:inherit;text-decoration:none}
 button{cursor:pointer;background:none;color:inherit;font:inherit;border:0;padding:0}
-header,.intro,.reel,.pager,figcaption{position:absolute;z-index:2;color:var(--on-photo)}
-header,nav,.brand,.chapter,.chapter button,.actions,.reel,.pager,.button,.eyebrow,figcaption,footer{display:flex;align-items:center}
+header,.intro,.reel,.pager{position:absolute;z-index:2;color:var(--on-photo)}
+header,nav,.brand,.chapter,.chapter button,.actions,.reel,.pager,.button,.eyebrow,footer{display:flex;align-items:center}
 header{inset:0 0 auto;padding:0 var(--pad);height:84px;justify-content:space-between;border-bottom:1px solid color-mix(in srgb,var(--on-photo) 16%,transparent)}
 .brand{font:bold italic 27px Georgia;gap:10px}
 .brand svg{width:36px}
@@ -30,7 +30,6 @@ figure,.scene,.portrait,figure:after{position:absolute;inset:0;margin:0}
 figure:after{content:"";background:linear-gradient(180deg,color-mix(in srgb,var(--veil) 40%,transparent),transparent 22%,transparent 66%,color-mix(in srgb,var(--veil) 71%,transparent))}
 .intro{left:var(--pad);top:45%;transform:translateY(-50%);text-shadow:0 2px 22px color-mix(in srgb,var(--veil) 13%,transparent)}
 .eyebrow{gap:12px;color:var(--light);letter-spacing:.16em;font:600 12px Arial,sans-serif}
-.eyebrow i{height:1px;width:38px;background:currentColor}
 h1{font:800 clamp(86px,8.8vw,156px)/1.25 var(--serif);margin:20px 0 14px;letter-spacing:.03em}
 h1 em{font:italic .44em "Segoe Script","Snell Roundhand",cursive;display:inline-block;transform:rotate(-9deg) translate(-.95em,.22em);color:var(--light);letter-spacing:-.07em}
 .greeting{font:500 clamp(25px,2.15vw,38px)/1.6 var(--serif);letter-spacing:.08em;margin:0}
@@ -48,13 +47,8 @@ h1 em{font:italic .44em "Segoe Script","Snell Roundhand",cursive;display:inline-
 .reel span{display:flex;align-items:end;padding:8px 11px;font-size:12px;font-weight:600;background:linear-gradient(transparent 30%,color-mix(in srgb,var(--veil) 80%,transparent))}
 .reel button:is(.current,[aria-pressed=true]){opacity:1;outline:2px solid var(--light);outline-offset:3px;border-radius:10px}
 .pager{right:var(--pad);bottom:6%;gap:12px}
-.pager span{font:14px Georgia;letter-spacing:.18em;margin-right:10px}
 .pager button{width:47px;height:47px;border-radius:50%;border:1px solid color-mix(in srgb,var(--on-photo) 50%,transparent);font:24px Arial;transition:.25s}
-figcaption{right:var(--pad);bottom:16%;font:11px var(--mono);letter-spacing:.14em;gap:20px}
-figcaption span+span{display:none}
-.inside header{position:relative;background:var(--shade)!important}
-.inside dl{display:none}
-dl,#bbView{width:min(90%,1120px);margin:38px auto}
+#bbView{width:min(90%,1120px);margin:38px auto}
 footer{justify-content:center;gap:14px;font-size:13px;margin:40px auto}
 .sm-pill-tag{transform:none;color:var(--accent-strong);background:transparent;padding:0}
 .ni-ico{width:1em;height:1em}
@@ -115,7 +109,6 @@ dialog::backdrop{background:color-mix(in srgb,var(--veil) 50%,transparent)}
  .brand{font-size:19px;gap:5px}
  .chapter,time,nav{font-size:12px}
  .eyebrow{font-size:9px;gap:6px;letter-spacing:.09em}
- .eyebrow i{width:20px}
  h1{font-size:clamp(54px,15vw,78px);margin:9px 0}
  .greeting{font-size:21px}
  .bio{font-size:12px;margin:6px 0 17px}
@@ -126,7 +119,7 @@ dialog::backdrop{background:color-mix(in srgb,var(--veil) 50%,transparent)}
  .reel::-webkit-scrollbar{display:none}
  .reel button{flex:none;width:118px;scroll-snap-align:center}
  .reel span{font-size:11px;padding:6px;white-space:nowrap}
- .pager,figcaption{display:none}
+ .pager{display:none}
 }
 @media(prefers-reduced-motion:reduce){.weather{display:none}*{transition:none!important}}
 @media(max-width:680px){
@@ -225,40 +218,4 @@ body:has(dialog[open]){overflow:hidden}
 .scroll-hint svg{animation:nudge 2.2s ease-in-out infinite}
 @keyframes nudge{50%{transform:translateY(4px)}}
 
-/* 直播数据条：只在这里和选手卡用一点 HUD 味道 */
-.hud{position:relative;display:grid;grid-template-columns:repeat(3,1fr);border:1px solid var(--line);background:color-mix(in srgb,var(--surface) 72%,transparent)}
-.hud::before{content:"";position:absolute;left:-1px;top:-1px;width:18px;height:18px;border:solid var(--accent);border-width:3px 0 0 3px}
-.hud div{padding:18px 24px 16px;min-width:0}
-.hud div+div{border-left:1px solid var(--line)}
-.hud dt{display:flex;justify-content:space-between;gap:8px;font-size:13px;color:var(--ink-dim)}
-.hud dt span{font:600 10.5px/1.9 var(--mono);letter-spacing:.12em}
-.hud dd{margin:8px 0 0;min-height:36px;font:700 28px/36px var(--mono);color:var(--ink);white-space:nowrap}
-.hud dd small{font:500 13px var(--sans);color:var(--ink-dim);margin:0 6px 0 3px}
-#status:not(.live){font:700 21px/36px var(--serif)}
-#status:not(.live) small{margin:0 10px 0 0}
-#status.live{color:var(--accent-strong);letter-spacing:.06em}
-#status.live small{letter-spacing:0;margin-left:10px}
-#status i{display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--accent);margin-right:10px;vertical-align:3px;animation:breathe 1.8s ease-in-out infinite}
 @keyframes breathe{0%,100%{box-shadow:0 0 0 0 color-mix(in srgb,var(--accent) 60%,transparent)}50%{box-shadow:0 0 12px 5px color-mix(in srgb,var(--accent) 45%,transparent)}}
-@media(max-width:680px){
- .hud div{padding:12px 10px 10px}
- .hud dt{font-size:11.5px}.hud dt span{display:none}
- .hud dd,#status:not(.live){margin-top:4px;min-height:28px;font-size:18px;line-height:28px}
- .hud dd small{font-size:11px;margin:0 2px 0 1px}
- #status small{display:block;margin:0!important;line-height:16px}
- #status:not(.live){line-height:22px}
- #status i{width:8px;height:8px;margin-right:6px;vertical-align:2px}
-}
-
-/* 压在照片上的文字都垫一层当前景的深色，任何一张照片上都读得清 */
-header{background:color-mix(in srgb,var(--shade) 72%,transparent);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
-nav a{opacity:1}
-#fullPhoto,figcaption span:first-child{background:color-mix(in srgb,var(--shade) 72%,transparent)}
-#fullPhoto:hover{background:var(--shade)}
-figcaption span:first-child{padding:4px 10px;border-radius:20px}
-@media(max-width:860px){
- .site-links{background:color-mix(in srgb,var(--shade) 72%,transparent)}
- .inside .site-links{background:none}
- figcaption{display:none}
- .intro::before{content:"";position:absolute;z-index:-1;inset:-64px -100vw -60px;pointer-events:none;background:linear-gradient(transparent,color-mix(in srgb,var(--shade) 76%,transparent) 64px,color-mix(in srgb,var(--shade) 88%,transparent))}
-}

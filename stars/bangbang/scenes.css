@@ -1,5 +1,6 @@
 /* 一日四景 · 主题变量。全站颜色只在这个文件里定义，其它样式一律引用变量。
    data-scene 由 day.js 写到 <html> 上：dawn 清晨 / noon 正午 / dusk 黄昏 / night 深夜 */
+@font-face{font-family:"Bang Hand";src:url("/stars/bangbang/fonts/bang-hand.woff2") format("woff2");font-display:swap}
 @font-face{font-family:"Bang Serif";src:url("/stars/bangbang/fonts/bang-serif.woff2") format("woff2");font-weight:500 800;font-display:swap}
 
 /* 注册成颜色类型后，变量本身才能做渐变过渡 */
@@ -56,6 +57,15 @@
   --bird:#204867; --sun:#FFFAD4; --sun-low:#FFD48C; --sun-halo:#FF993F; --haze:#DD6246; --rain:#FFEAD0;
   --card-paper:#FFF8EA; --card-edge:#FFFDF5; --card-ink:#46372D; --card-dim:#7A5A3E; --card-line:#966645;
 
+  /* 手账材质：胶带、卡纸、相纸、阴影，全部由当前景的颜色调出来 */
+  --card:color-mix(in srgb,var(--surface) 97%,var(--ink));
+  --print:var(--card); --print-ink:var(--ink);
+  --tape:repeating-linear-gradient(115deg,color-mix(in srgb,var(--accent) 34%,transparent) 0 7px,color-mix(in srgb,var(--accent) 20%,transparent) 7px 14px);
+  --torn:polygon(0 0,3% 18%,0 34%,3% 52%,0 70%,3% 86%,0 100%,100% 100%,97% 84%,100% 66%,97% 50%,100% 32%,97% 16%,100% 0);
+  --lift:0 1px 2px color-mix(in srgb,var(--shade) 22%,transparent),0 14px 24px -14px color-mix(in srgb,var(--shade) 55%,transparent);
+  --ease:cubic-bezier(.2,.7,.2,1);
+
+  --hand:"Bang Hand","Kaiti SC",KaiTi,cursive;
   --serif:"Bang Serif","Noto Serif SC","Source Han Serif SC","Songti SC",SimSun,serif;
   --sans:"Noto Sans SC","Source Han Sans SC","PingFang SC","Microsoft YaHei",sans-serif;
   --mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
@@ -71,6 +81,9 @@
     --on-accent .6s,--accent-soft .6s,--glow .6s,--line .6s,--note-a .6s,--note-b .6s,--note-c .6s,
     --shade .6s,--light .6s;
 }
+
+/* 深夜也用暖白相纸，照片才像真的贴在夜里 */
+:root[data-scene="night"]{--card:color-mix(in srgb,var(--surface) 92%,var(--ink));--print:color-mix(in srgb,var(--card-paper) 90%,var(--shade));--print-ink:var(--card-ink)}
 
 html{background:var(--bg)}
 /* 当前景的环境光，铺在所有页面底下 */

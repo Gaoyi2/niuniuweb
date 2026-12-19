@@ -1,0 +1,234 @@
+/* 首页：首屏是写真杂志（衬线大标题、照片化进页面底色），往下是手账拼贴（拍立得、胶带、便签纸）。
+   这套风格是全站基准：大标题用衬线体配手绘下划线，手写体只给照片说明和便签。 */
+
+/* 胶片颗粒 */
+body::after{content:"";position:fixed;inset:0;z-index:60;pointer-events:none;background:url("/stars/bangbang/assets/grain.webp") 0 0/180px;opacity:.17}
+
+/* ---- 首屏：照片直接化进页面底色，不再有深色底和分界线 ---- */
+main{overflow-x:clip}
+#home{overflow:visible;background:none;height:83svh;--up:27svh}
+.scene{bottom:calc(var(--up) * -1);transform:translateY(calc(var(--scrolled,0) * 7svh));
+  --side:linear-gradient(90deg,transparent 0,rgb(0 0 0/.06) 7%,rgb(0 0 0/.3) 17%,rgb(0 0 0/.72) 29%,#000 42%);
+  --foot:linear-gradient(#000 52%,rgb(0 0 0/.8) 64%,rgb(0 0 0/.4) 78%,rgb(0 0 0/.12) 90%,transparent);
+  -webkit-mask-image:var(--side),var(--foot);mask-image:var(--side),var(--foot);-webkit-mask-composite:source-in;mask-composite:intersect}
+figure::after,.intro::before{display:none}
+.atmosphere{color:var(--accent)}
+body :is(header,.intro,.pager,.scroll-hint,.site-links){color:var(--ink);text-shadow:none}
+body header{border:0;background:none;backdrop-filter:none;-webkit-backdrop-filter:none}
+body header::before{content:"";position:absolute;z-index:-1;inset:0 0 -46px;pointer-events:none;background:linear-gradient(color-mix(in srgb,var(--bg) 94%,transparent),color-mix(in srgb,var(--bg) 78%,transparent) 62%,transparent)}
+body nav .is-on::after{background:var(--accent)}
+body .brand g{fill:var(--bg)}
+body .chapter i{background:color-mix(in srgb,var(--ink) 26%,transparent)}
+body .chapter i::after{background:var(--surface)}
+body .chapter [aria-pressed=true] i{background:var(--accent-strong)}
+body #ambience{border-color:transparent;background:color-mix(in srgb,var(--ink) 8%,transparent)}
+body #ambience[aria-pressed=true]{background:var(--accent-strong);color:var(--on-accent)}
+.eyebrow{color:var(--ink);font:500 15px var(--serif);letter-spacing:.12em}
+.eyebrow .orbit{color:var(--accent-strong)}
+@media(min-width:861px){.intro{top:48%}}
+h1 em{color:var(--accent-strong)}
+.bio{color:var(--ink)}
+.intro .button{border-color:transparent;background:color-mix(in srgb,var(--surface) 72%,transparent);color:var(--ink)}
+.intro .button:hover{background:var(--surface)}
+.intro .button.primary{background:var(--accent-strong);color:var(--on-accent)}
+.intro .button.primary:hover{background:color-mix(in srgb,var(--accent-strong) 86%,var(--ink))}
+#fullPhoto{border-color:transparent;background:color-mix(in srgb,var(--bg) 84%,transparent);color:var(--ink)}
+#fullPhoto:hover{background:var(--bg)}
+.reel button:is(.current,[aria-pressed=true]){outline:0;box-shadow:none}
+.reel button:is(.current,[aria-pressed=true])::after{display:none}
+.pager{right:calc(var(--pad) + 116px)}
+.pager button{border-color:transparent;background:color-mix(in srgb,var(--bg) 80%,transparent)}
+.pager button:hover{background:var(--bg)}
+
+/* ---- 内容区 ---- */
+body:not(.inside) #bbView{position:relative;z-index:3;margin-top:0}
+#bbView .m-h2{margin:0;color:var(--ink)}
+.m-scribble{display:block;color:var(--accent)}
+.m-scribble path{stroke-width:3;stroke-dasharray:1;stroke-dashoffset:1;transition:stroke-dashoffset 1.3s .35s ease-out}
+.is-in .m-scribble path,.is-in>.m-scribble path{stroke-dashoffset:0}
+.m-link{display:inline-flex;align-items:center;gap:5px;color:var(--accent-strong);font-weight:600;font-size:15px;padding:6px 0;white-space:nowrap}
+.m-link .ni-ico{transition:transform .35s}
+:is(a.m-link,.m-first):hover .ni-ico{transform:translateX(4px)}
+.m-shot{display:block;text-align:left;width:100%}
+.m-frame{display:block;overflow:hidden}
+.m-frame img{display:block;width:100%;height:100%;object-fit:cover;scale:1.12;translate:0 calc(var(--drift,0) * 9%)}
+.m-first{display:grid;color:var(--ink)}
+.m-first-txt>span{display:block;text-wrap:pretty}
+.m-first-txt b{display:inline-block}
+.m-words ul{list-style:none;margin:0;padding:0}
+.m-words p{margin:0;text-wrap:pretty}
+.m-today b{font-weight:inherit;color:var(--accent-strong);white-space:nowrap}
+.m-today small{display:block;font:14px/1.6 var(--sans);color:var(--ink-dim)}
+.m-today.is-live .m-today-t::after{content:"";display:inline-block;width:9px;height:9px;margin-left:8px;border-radius:50%;background:var(--accent);animation:breathe 2.4s ease-in-out infinite}
+.m-orn{display:flex;align-items:center;justify-content:center;color:var(--accent)}
+.m-orn svg{display:none;height:54px;flex:none;fill:none;stroke:var(--accent-strong);stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.m-orn .f{fill:var(--accent-soft)}
+.m-orn .k{fill:var(--accent)}
+.m-orn .o-dusk .k{stroke:none}
+[data-scene=dawn] .m-orn .o-dawn,[data-scene=noon] .m-orn .o-noon,[data-scene=dusk] .m-orn .o-dusk,[data-scene=night] .m-orn .o-night{display:block}
+
+/* 动效：错落入场，悬停轻轻抬起 */
+@media(prefers-reduced-motion:no-preference){
+ .rise{opacity:0;translate:0 26px;transition:opacity .9s ease calc(var(--i,0) * .13s),translate 1.1s var(--ease) calc(var(--i,0) * .13s)}
+ .rise.is-in{opacity:1;translate:0 0}
+ .m-frame,.m-today,.m-shot{transition-property:opacity,translate,transform,rotate,box-shadow}
+ .m-shot .m-frame,.m-first .m-frame{transition:transform .6s var(--ease),box-shadow .6s}
+}
+@media(prefers-reduced-motion:reduce){.m-scribble path{stroke-dashoffset:0}.scene{transform:none}}
+
+@media(max-width:860px){
+ #home{height:88svh;--up:0px}
+ .scene{bottom:26%;--side:linear-gradient(#000,#000);--foot:linear-gradient(#000 44%,rgb(0 0 0/.76) 57%,rgb(0 0 0/.3) 73%,rgb(0 0 0/.08) 88%,transparent)}
+ .intro{bottom:calc(20px + 17vw)}
+ .reel{bottom:0}
+ body .site-links{background:color-mix(in srgb,var(--bg) 84%,transparent)}
+ .scroll-hint{display:none}
+}
+@media(max-width:680px){
+ .intro{bottom:118px}
+ .eyebrow{font-size:13px}
+ #home{min-height:640px;max-height:820px}
+}
+
+/* ================= 首屏 ================= */
+h1{font-size:clamp(110px,12.4vw,208px);line-height:1.08;letter-spacing:.01em;margin:14px 0 22px}
+h1 em{font-size:.32em;transform:rotate(-7deg) translate(-.7em,.1em)}
+.greeting{font-weight:500;letter-spacing:.1em}
+.intro .button{border-radius:3px}
+.intro .button:not(.primary){background:none;padding-inline:8px;text-decoration:underline;text-decoration-color:var(--accent);text-underline-offset:7px;text-decoration-thickness:1px}
+@media(min-width:861px){h1{font-size:clamp(96px,min(12vw,20svh),208px)}}
+@media(max-width:680px){
+ h1{font-size:clamp(88px,27vw,118px);margin:6px 0 10px}
+}
+
+/* ================= 首屏以下：拍立得、胶带、手绘线、便签纸 ================= */
+body{background:radial-gradient(circle,color-mix(in srgb,var(--accent) 26%,transparent) 1.1px,transparent 1.4px) 0 0/26px 26px}
+.reel{gap:14px;bottom:3%}
+.reel button{width:clamp(82px,7.2vw,112px);aspect-ratio:auto;opacity:1;padding:6px 6px 0;background:var(--print);box-shadow:var(--lift);border-radius:2px;transition:transform .5s var(--ease)}
+.reel button:nth-child(odd){transform:rotate(-3deg)}
+.reel button:nth-child(even){transform:rotate(2.5deg)}
+.reel button:hover{transform:translateY(-6px) rotate(0)}
+.reel button:is(.current,[aria-pressed=true]){transform:translateY(-10px) rotate(-1deg);box-shadow:var(--lift);border-radius:2px;outline:2px solid var(--accent);outline-offset:0}
+.reel img{position:static;display:block;height:auto;aspect-ratio:1.2;border-radius:1px}
+.reel span{position:static;display:block;height:auto;padding:3px 0 5px;background:none;border-radius:0;text-align:center;color:var(--print-ink);font:400 15px var(--hand)}
+body #bbView{width:min(90%,1160px)}
+
+.m-today{position:relative;width:fit-content;max-width:100%;margin:34px 4% 0 auto;padding:24px 34px 22px;background:var(--note-c);box-shadow:var(--lift);font:400 clamp(21px,1.9vw,27px)/1.5 var(--hand);rotate:-1.8deg;text-wrap:balance}
+.m-today::before{content:"";position:absolute;right:26px;top:-14px;width:104px;height:27px;background:var(--tape);clip-path:var(--torn);rotate:5deg}
+.m-today-t{display:block;font-size:17px;color:var(--ink-dim)}
+.m-photos{margin-top:58px}
+.m-head{display:flex;align-items:end;gap:20px;margin-bottom:46px}
+.m-h2,.m-first b{font:800 clamp(42px,4.7vw,70px)/1.12 var(--serif);letter-spacing:.02em;width:fit-content}
+.m-scribble{width:0;min-width:104%;height:15px;margin:2px 0 0 -2%}
+.m-head p{margin:0 0 17px;color:var(--ink-dim);font:500 17px var(--serif)}
+.m-head .m-link{margin:0 0 11px auto}
+.m-row{display:flex;justify-content:center}
+.m-shot{position:relative;flex:0 1 356px;margin:0 -5px;padding:13px 13px 0;background:var(--print);box-shadow:var(--lift);border-radius:2px;rotate:var(--r);transition:opacity .9s ease calc(var(--i) * .13s),translate 1.1s var(--ease) calc(var(--i) * .13s),rotate .6s var(--ease),transform .6s var(--ease)}
+.m-shot:nth-child(1){--r:-4deg}
+.m-shot:nth-child(2){--r:2.5deg;margin-top:34px}
+.m-shot:nth-child(3){--r:-1.6deg;margin-top:-6px}
+.m-shot::before{content:"";position:absolute;z-index:1;left:32%;top:-14px;width:96px;height:27px;background:var(--tape);clip-path:var(--torn);rotate:-5deg}
+.m-shot:nth-child(even)::before{left:auto;right:-20px;top:4px;rotate:38deg}
+.m-shot:hover{rotate:calc(var(--r) * .25);transform:translateY(-12px);z-index:2}
+.m-shot .m-frame{aspect-ratio:4/5}
+.m-cap{display:block;padding:13px 2px 17px;text-align:center;font:400 19px/1.2 var(--hand);color:var(--print-ink)}
+.m-orn{gap:18px;margin:84px auto 72px}
+.m-orn i{width:min(26%,240px);height:3px;border-radius:3px;background:repeating-linear-gradient(90deg,currentColor 0 13px,transparent 13px 22px);opacity:.5;rotate:-.8deg}
+.m-orn svg{height:60px;rotate:-6deg}
+.m-words{position:relative;max-width:860px;margin:0 auto}
+.m-sticky{display:none}
+@media(min-width:1001px){
+ .m-words{max-width:none;display:grid;grid-template-columns:minmax(0,1fr) 262px;gap:0 62px;align-items:center;padding:0 34px 0 0}
+ .m-words .m-h2{grid-column:1/-1}
+ .m-sticky{display:block;position:relative;margin-top:26px;padding:34px 24px 18px;background:var(--note-c);box-shadow:var(--lift);rotate:3.5deg;transition:opacity .9s ease .26s,translate 1.1s var(--ease) .26s,transform .6s var(--ease)}
+ .m-sticky::before{content:"";position:absolute;left:34%;top:-14px;width:88px;height:27px;background:var(--tape);clip-path:var(--torn);rotate:-4deg}
+ .m-sticky:hover{transform:translateY(-8px) rotate(-2deg)}
+ .m-sticky-t{display:block;color:var(--ink-dim);font:400 17px var(--hand)}
+ .m-sticky q{display:block;margin:9px 0 5px;quotes:none;font-size:18px;font-weight:600;line-height:1.7;overflow-wrap:anywhere}
+ .m-sticky small{display:block;font-size:14px;color:var(--ink-dim);margin-bottom:8px}
+}
+.m-letter{position:relative;margin-top:26px;padding:34px 44px 34px 76px;rotate:.7deg;box-shadow:var(--lift);background:
+ linear-gradient(90deg,transparent 53px,color-mix(in srgb,var(--accent) 50%,transparent) 53px 54.5px,transparent 54.5px),
+ repeating-linear-gradient(transparent 0 35px,color-mix(in srgb,var(--line) 70%,transparent) 35px 36px) 0 32px,var(--card)}
+.m-letter::before{content:"";position:absolute;left:18px;top:26px;bottom:26px;width:15px;background:radial-gradient(circle,var(--bg) 6px,transparent 7px) 0 0/15px 54px}
+.m-letter::after{content:"";position:absolute;right:54px;top:-14px;width:112px;height:28px;background:var(--tape);clip-path:var(--torn);rotate:3deg}
+.m-letter p{font-size:16.5px;line-height:36px}
+.m-pin p{font-weight:700;font-size:18px}
+.m-letter .m-link{padding:0;line-height:36px}
+.m-letter li{margin-top:36px;display:grid;grid-template-columns:auto 1fr;gap:16px}
+.m-letter li>span{align-self:start;margin-top:5px;padding:2px 11px;background:var(--accent-soft);color:var(--accent-strong);font-size:14px;font-weight:700;border-radius:10px 8px 12px 7px;rotate:-3deg}
+.m-first{grid-template-columns:auto 1fr;gap:58px;align-items:center;max-width:860px;margin:0 auto 70px}
+.m-first-pic{position:relative;width:290px;padding:13px 13px 46px;background:var(--print);box-shadow:var(--lift);rotate:-4deg}
+.m-first-pic::before{content:"";position:absolute;z-index:1;left:-24px;top:8px;width:96px;height:27px;background:var(--tape);clip-path:var(--torn);rotate:-42deg}
+.m-first .m-frame{aspect-ratio:1}
+.m-first-txt>span{margin-top:20px;font-size:16.5px;line-height:1.9;max-width:24em}
+.m-first-txt>.m-link{display:inline-flex;margin-top:18px;padding:11px 24px;background:var(--accent-strong);color:var(--on-accent);border-radius:3px;transition:transform .5s var(--ease)}
+.m-first:hover .m-first-txt>.m-link{transform:translateY(-3px) rotate(-1.5deg)}
+.m-first:hover .m-frame{transform:none}
+@media(max-width:860px){
+ .m-row{display:grid;grid-template-columns:1fr 1fr;gap:30px 0;max-width:600px;margin:0 auto}
+ .m-shot{margin-inline:0}
+ .m-shot:nth-child(3){grid-column:1/-1;justify-self:center;width:58%;margin-top:-14px}
+}
+@media(max-width:680px){
+ .reel{gap:8px;justify-content:space-between;overflow:visible;padding-block:0}
+ .reel button{width:23%;padding:5px 5px 0}
+ .reel span{font-size:14px;padding:2px 0 3px}
+ .m-today{margin:20px auto 0;padding:20px 24px 18px;font-size:21px}
+ .m-head{display:grid;grid-template-columns:auto 1fr;justify-items:start;align-items:baseline;gap:8px 14px;margin-bottom:34px}
+ .m-head p{margin:0}
+ .m-head .m-link{margin:0;padding:0}
+ .m-shot{padding:8px 8px 0}
+ .m-shot::before,.m-shot:nth-child(even)::before{width:66px;height:21px;top:-10px;right:auto;left:30%;rotate:-5deg}
+ .m-cap{font-size:16px;padding:9px 0 12px}
+ .m-orn{margin:60px auto 52px}
+ .m-letter{padding:34px 20px 34px 48px;background:
+  linear-gradient(90deg,transparent 35px,color-mix(in srgb,var(--accent) 50%,transparent) 35px 36.5px,transparent 36.5px),
+  repeating-linear-gradient(transparent 0 35px,color-mix(in srgb,var(--line) 70%,transparent) 35px 36px) 0 32px,var(--card)}
+ .m-letter::before{left:10px}
+ .m-letter li{display:block}
+ .m-letter li>span{display:inline-block}
+ .m-first{grid-template-columns:1fr;gap:30px;justify-items:center}
+ .m-first-pic{width:240px;padding-bottom:36px}
+}
+
+.m-letter::before{background-image:radial-gradient(circle,color-mix(in srgb,var(--accent) 30%,var(--bg)) 5.5px,transparent 6.5px)}
+@media(max-width:860px){
+ .eyebrow{color:var(--ink);width:fit-content;gap:7px;padding:3px 13px 3px 8px;border-radius:20px;background:color-mix(in srgb,var(--bg) 84%,transparent)}
+}
+@media(max-width:680px){
+ .m-head .m-h2{grid-column:1/-1}
+ .intro{bottom:134px}
+}
+.m-today i{font-style:normal}
+/* 手机上一行放不下，分隔点换成换行 */
+@media(max-width:680px){.m-today i{display:block;height:0;overflow:hidden}}
+
+/* ---- 两个名字共用的「落笔」和「流光」 ----
+   落笔：斜着把字写出来，墨线从「邦邦」底下一路画进 Bangbang 的爱心。换景时重写一遍。
+   流光：一道当前景的颜色顺着笔画流过去，先中文后英文，首尾接得上。 */
+h1{position:relative;width:fit-content}
+.name-cn,.name-en{display:inline-block;background-repeat:no-repeat;-webkit-text-fill-color:transparent;-webkit-background-clip:text;background-clip:text}
+.name-cn{padding:.06em .04em .1em 0;margin:-.06em -.04em -.1em 0;background-image:linear-gradient(108deg,var(--ink) 40%,var(--accent-strong) 46%,var(--accent) 50%,var(--accent-strong) 54%,var(--ink) 60%);background-size:340% 100%;background-position:100% 0}
+.name-en{padding:.3em .34em .3em .2em;margin:-.3em -.34em -.3em -.2em;background-image:linear-gradient(108deg,var(--accent-strong) 40%,var(--accent) 45%,var(--ink) 50%,var(--accent) 55%,var(--accent-strong) 60%);background-size:340% 100%;background-position:100% 0}
+.thread{position:absolute;left:.02em;top:100%;width:2.06em;margin-top:-.015em;color:var(--accent-strong);overflow:visible;pointer-events:none}
+.glint{display:none}
+@media(prefers-reduced-motion:no-preference){
+ .name-cn,.name-en{-webkit-mask:linear-gradient(104deg,#000 42%,transparent 58%) 0 0/260% 100% no-repeat;mask:linear-gradient(104deg,#000 42%,transparent 58%) 0 0/260% 100% no-repeat}
+ .name-cn{animation:write 1.5s cubic-bezier(.45,.1,.3,1) both,flowcn 10s ease-in-out 2.6s infinite}
+ .name-en{animation:write 1.3s .75s cubic-bezier(.45,.1,.3,1) both,flowen 10s ease-in-out 2.6s infinite}
+ .thread path:not(.glint),.flourish path:not(.glint){stroke-dasharray:1;animation:ink 1.1s .5s ease-in both}
+ .flourish path:not(.glint){animation:ink 1.2s 1.55s ease-out both}
+ .glint{display:block;stroke:var(--accent);stroke-width:4;stroke-dasharray:.1 2!important;stroke-dashoffset:.12;opacity:0;animation:run 10s linear 2.6s infinite!important}
+ .flourish .glint{animation-name:runen!important}
+}
+@keyframes write{from{-webkit-mask-position:100% 0;mask-position:100% 0}to{-webkit-mask-position:0 0;mask-position:0 0}}
+@keyframes flowcn{0%{background-position:100% 0}32%,100%{background-position:0 0}}
+@keyframes flowen{0%,18%{background-position:100% 0}46%,100%{background-position:0 0}}
+@keyframes run{0%{stroke-dashoffset:.12;opacity:1}23%{opacity:1}24%,100%{stroke-dashoffset:-1.02;opacity:0}}
+@keyframes runen{0%,22%{stroke-dashoffset:.12;opacity:0}23%,46%{opacity:1}48%,100%{stroke-dashoffset:-1.02;opacity:0}}
+
+/* 内页页眉：不叠在照片上，跟着纸面走 */
+.inside header{position:relative}
+.inside header::before{display:none}
+.inside #bbView{margin-top:56px}

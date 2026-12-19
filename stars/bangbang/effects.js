@@ -74,8 +74,8 @@
   });
   new MutationObserver(() => {
     if (reduced.matches) return;
-    stage.querySelector('.flourish path').animate(
-      [{strokeDashoffset:1},{strokeDashoffset:0}], {duration:1050,easing:'ease-out'});
+    // 换景时把两个名字和下划线重新写一遍
+    stage.querySelector('h1').getAnimations({subtree: true}).forEach(a => { a.cancel(); a.play(); });
     stage.querySelector('.greeting').animate(
       [{opacity:.1,transform:'translateY(8px)'},{opacity:1,transform:'none'}], {duration:480});
   }).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});

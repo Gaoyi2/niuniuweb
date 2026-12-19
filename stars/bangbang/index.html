@@ -1,26 +1,28 @@
 <!doctype html>
-<html lang="zh-CN" data-home data-theme="summer" data-scene="dawn">
+<html lang="zh-CN" data-theme="summer" data-scene="dawn">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 100 100%27%3E%3Ctext y=%2785%27 font-size=%2780%27%3E🐼%3C/text%3E%3C/svg%3E">
   <title>邦邦【牛牛】· 一日四景</title>
   <meta name="description" content="牛牛传媒主播邦邦的一日四景，主玩无畏契约和户外。来逛名场面切片、高清壁纸库与粉丝留言墙。">
-  <script src="/stars/bangbang/day.js?v=20261219r8"></script>
+  <script src="/stars/bangbang/day.js?v=20261219r12"></script>
   <link rel="stylesheet" href="/assets/star-modules.css?v=20261219c">
   <link rel="preload" href="/stars/bangbang/fonts/bang-serif.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/stars/bangbang/scenes.css?v=20261219r8">
-  <link rel="stylesheet" href="/stars/bangbang/style.css?v=20261219r8">
+  <link rel="stylesheet" href="/stars/bangbang/scenes.css?v=20261219r12">
+  <link rel="stylesheet" href="/stars/bangbang/style.css?v=20261219r12">
   <script defer src="/assets/star-modules.js?v=20261219e"></script>
-  <script defer src="/stars/bangbang/pages.js?v=20261219r8"></script>
-  <script defer src="/stars/bangbang/home-mood.js?v=20261219r8"></script>
-  <script defer src="/stars/bangbang/app.js?v=20261219r8"></script>
-  <script defer src="/stars/bangbang/effects.js?v=20261219r8"></script>
-  <script defer src="/stars/bangbang/ambience.js?v=20261219r8"></script>
-  <link rel="stylesheet" href="/stars/bangbang/pet.css?v=20261219r8">
-  <link rel="stylesheet" href="/stars/bangbang/pages.css?v=20261219r8">
-  <link rel="stylesheet" href="/stars/bangbang/home-mood.css?v=20261219r8">
-  <script defer src="/stars/bangbang/pet.js?v=20261219r8"></script>
+  <script defer src="/stars/bangbang/pages.js?v=20261219r12"></script>
+  <script defer src="/stars/bangbang/home.js?v=20261219r12"></script>
+  <script defer src="/stars/bangbang/archive.js?v=20261219r12"></script>
+  <script defer src="/stars/bangbang/app.js?v=20261219r12"></script>
+  <script defer src="/stars/bangbang/effects.js?v=20261219r12"></script>
+  <script defer src="/stars/bangbang/ambience.js?v=20261219r12"></script>
+  <link rel="stylesheet" href="/stars/bangbang/pet.css?v=20261219r12">
+  <link rel="stylesheet" href="/stars/bangbang/pages.css?v=20261219r12">
+  <link rel="stylesheet" href="/stars/bangbang/journal.css?v=20261219r12">
+  <link rel="stylesheet" href="/stars/bangbang/archive.css?v=20261219r12">
+  <script defer src="/stars/bangbang/pet.js?v=20261219r12"></script>
 </head>
 <body>
   <header>
@@ -45,8 +47,6 @@
             <script>dayCycle.loadPhoto(document.documentElement.dataset.theme, true)</script>
             <div class="weather" aria-hidden="true"></div>
           </div>
-
-        <figcaption><span></span><span></span></figcaption>
       </figure>
       <div class="atmosphere" aria-hidden="true">
         <svg class="tide" viewBox="0 0 900 220" preserveAspectRatio="none">
@@ -56,8 +56,8 @@
       </div>
       <button id="fullPhoto" aria-label="查看当前写真原图"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 9V3H9M15 3H21V9M21 15V21H15M9 21H3V15"/></svg>看原图</button>
       <section class="intro">
-        <div class="eyebrow"><svg class="orbit" viewBox="0 0 50 50" aria-hidden="true" stroke="currentColor" fill="none"><circle cx="25" cy="25" r="10" stroke-width="1.6"/><circle cx="25" cy="25" r="18" stroke-dasharray="1.4 5.67" stroke-width="6"/><path d="M2 29H48M10 34H40" stroke-width="1.6"/></svg> 一日四景 <span> / </span> <span class="subtitle"></span></div>
-        <h1>邦邦 <em>Bangbang<svg class="flourish" aria-hidden="true" viewBox="0 0 290 55" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"><path pathLength="1" d="M3 38Q84 14 226 28Q245 30 206 32Q138 33 91 47Q208 28 250 33C239 10 251 5 257 19C272-5 284 14 250 33Q266 31 286 22"/></svg></em></h1>
+        <div class="eyebrow"><svg class="orbit" viewBox="0 0 50 50" aria-hidden="true" stroke="currentColor" fill="none"><circle cx="25" cy="25" r="10" stroke-width="1.6"/><circle cx="25" cy="25" r="18" stroke-dasharray="1.4 5.67" stroke-width="6"/><path d="M2 29H48M10 34H40" stroke-width="1.6"/></svg> 一日四景</div>
+        <h1><span class="name-cn">邦邦</span> <em><span class="name-en">Bangbang</span><svg class="flourish" aria-hidden="true" viewBox="0 0 290 55" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"><path pathLength="1" d="M3 38Q84 14 226 28Q245 30 206 32Q138 33 91 47Q208 28 250 33C239 10 251 5 257 19C272-5 284 14 250 33Q266 31 286 22"/><path class="glint" pathLength="1" d="M3 38Q84 14 226 28Q245 30 206 32Q138 33 91 47Q208 28 250 33C239 10 251 5 257 19C272-5 284 14 250 33Q266 31 286 22"/></svg></em><svg class="thread" aria-hidden="true" viewBox="0 0 320 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"><path pathLength="1" d="M3 13C44 3 92 4 138 11S226 19 262 9S300 6 317 12"/><path class="glint" pathLength="1" d="M3 13C44 3 92 4 138 11S226 19 262 9S300 6 317 12"/></svg></h1>
         <p class="greeting"></p>
         <p class="bio">无畏契约 / 户外主播 <span>·</span> 粉丝团 i邦 <span>·</span> 虎牙 31460373</p>
         <div class="actions">
@@ -66,20 +66,14 @@
         </div>
       </section>
       <div class="reel" role="group" aria-label="手动选择场景">
-        <button data-choice="summer"><img src="/stars/bangbang/assets/hero-summer-thumb.webp" width="360" height="240" decoding="async" alt=""><span>01　清晨</span></button>
-        <button data-choice="sea"><img src="/stars/bangbang/assets/hero-sea-thumb.webp" width="360" height="240" decoding="async" alt=""><span>02　正午</span></button>
-        <button data-choice="sunset"><img src="/stars/bangbang/assets/hero-sunset-thumb.webp" width="360" height="240" decoding="async" alt=""><span>03　黄昏</span></button>
-        <button data-choice="night"><img src="/stars/bangbang/assets/hero-night-thumb.webp" width="360" height="240" decoding="async" alt=""><span>04　深夜</span></button>
+        <button data-choice="summer"><img src="/stars/bangbang/assets/hero-summer-thumb.webp" width="360" height="240" decoding="async" alt=""><span>清晨</span></button>
+        <button data-choice="sea"><img src="/stars/bangbang/assets/hero-sea-thumb.webp" width="360" height="240" decoding="async" alt=""><span>正午</span></button>
+        <button data-choice="sunset"><img src="/stars/bangbang/assets/hero-sunset-thumb.webp" width="360" height="240" decoding="async" alt=""><span>黄昏</span></button>
+        <button data-choice="night"><img src="/stars/bangbang/assets/hero-night-thumb.webp" width="360" height="240" decoding="async" alt=""><span>深夜</span></button>
       </div>
-      <div class="pager"><span></span><button aria-label="上一景"><svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.5 8H3.5"/><path d="M7.5 4L3.5 8l4 4"/></svg></button><button aria-label="下一景"><svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8h9"/><path d="M8.5 4l4 4-4 4"/></svg></button></div>
-      <button class="scroll-hint" type="button" aria-label="向下看直播数据与公告"><svg viewBox="0 0 24 24" width="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+      <div class="pager"><button aria-label="上一景"><svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.5 8H3.5"/><path d="M7.5 4L3.5 8l4 4"/></svg></button><button aria-label="下一景"><svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8h9"/><path d="M8.5 4l4 4-4 4"/></svg></button></div>
+      <button class="scroll-hint" type="button" aria-label="向下看邦邦今天的状态"><svg viewBox="0 0 24 24" width="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
     </div>
-    <dl class="hud" aria-label="今日直播数据">
-      <div><dt>今日直播时长 <span>ON AIR</span></dt><dd id="duration">—</dd></div>
-      <div><dt>今日弹幕 <span>DANMU</span></dt><dd id="chats">—</dd></div>
-      <div><dt>直播状态 <span>STATUS</span></dt><dd id="status" aria-live="polite">连接中…</dd></div>
-    </dl>
-
     <div id="bbView"></div>
   </main>
   <footer><a href="/">返回牛牛宇宙</a> · <a href="/data">数据看板</a> · <a href="/admin">管理员后台</a></footer>

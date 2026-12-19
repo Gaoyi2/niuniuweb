@@ -5,8 +5,6 @@
 /* 用户写的标题字不在标题字体子集里，用正文字体避免一句话两种字形 */
 :is(.sm-clip-t,.sm-bc-title,.sm-gal-t){font-family:var(--sans)}
 
-.sm-n-kind.is-leave{background:var(--surface);color:var(--ink-dim);box-shadow:inset 0 0 0 1px var(--line)}
-.sm-n-kind.is-act{background:var(--accent-strong);color:var(--on-accent)}
 
 .sm-note{background:var(--note-a);border-color:var(--line);box-shadow:var(--shadow)}
 .sm-note:nth-child(3n+2){background:var(--note-b)}
@@ -27,31 +25,3 @@
 
 #bbView .button{border-color:var(--line);background:var(--surface)}
 #bbView :focus-visible{outline:2px solid var(--accent-strong);outline-offset:2px}
-
-/* ===== 首页 ===== */
-.bb-pinned{display:flex;align-items:center;gap:14px;margin-bottom:20px;padding:16px 20px;border-radius:var(--radius);background:var(--accent-soft);border-left:4px solid var(--accent);color:var(--ink)}
-.bb-pinned svg:not(.ni-ico){flex:none;color:var(--accent-strong)}
-.bb-pinned-tag{flex:none;font-weight:700;font-size:13px;color:var(--accent-strong)}
-.bb-pinned p{flex:1;margin:0;font-size:15.5px;font-weight:600;text-wrap:pretty}
-.bb-pinned .sm-btn{flex:none}
-.bb-home-grid{display:grid;grid-template-columns:1.25fr 1fr;gap:20px;align-items:stretch}
-.bb-notices ul{list-style:none;margin:0;padding:0}
-.bb-notices li{display:grid;grid-template-columns:4.6em 3em 1fr;gap:12px;align-items:baseline;padding:12px 0;border-top:1px solid var(--line)}
-.bb-notices li:first-child{border-top:0;padding-top:0}
-.bb-notices time{font:600 13px var(--mono);color:var(--ink-dim);letter-spacing:0}
-.bb-notices li p,.bb-quiet{margin:0;font-size:14px;line-height:1.65}
-.bb-quiet{color:var(--ink-dim)}
-.bb-notices .sm-n-link{margin:0 0 0 4px;font-size:13px;white-space:nowrap}
-.bb-start{display:grid;grid-template-columns:38% 1fr;padding:0;overflow:hidden;min-height:230px;transition:transform .2s}
-.bb-start:hover{transform:translateY(-3px)}
-.bb-start img{position:absolute;left:0;top:0;width:38%;height:100%;object-fit:cover;object-position:50% 34%}
-.bb-start>div{grid-column:2;padding:22px;align-self:center}
-.bb-start h2{margin:4px 0 8px;font:700 24px/1.3 var(--serif)}
-.bb-start p{margin:0 0 16px;font-size:14px;color:var(--ink-dim)}
-.bb-start:hover .sm-btn{background:var(--accent-strong);border-color:var(--accent-strong);color:var(--on-accent)}
-@media(max-width:860px){.bb-home-grid{grid-template-columns:1fr}}
-@media(max-width:680px){
- .bb-pinned{flex-wrap:wrap;gap:8px 10px;padding:14px 16px}
- .bb-pinned p{flex:1 0 100%;font-size:15px}
- .bb-start>div{padding:18px 16px}
-}

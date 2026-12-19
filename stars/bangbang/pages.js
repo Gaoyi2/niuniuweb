@@ -1,4 +1,4 @@
-// 邦邦各页面的内容渲染。公共模块 star-modules.js 仍负责表单提交、点赞等接口交互。
+// 邦邦各页面共用的小工具。公共模块 star-modules.js 仍负责表单提交、点赞等接口交互。
 window.BangbangPages = (() => {
   const esc = value => String(value ?? '').replace(/[&<>"']/g,
     c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[c]);
@@ -27,6 +27,7 @@ window.BangbangPages = (() => {
   const outdated = new Map(Object.entries({
     'CS2 主播': '无畏契约 / 户外主播',
     'CS2': '无畏契约 / 户外',
+    '法式玫瑰花园': '一日四景',
     '牛牛传媒 CS2 主播，直播氛围明快又有趣。欢迎 i邦 们来逛名场面切片、高清壁纸库与粉丝留言墙。':
       '牛牛传媒主播，主玩无畏契约和户外，直播氛围明快又有趣。欢迎 i邦 们来逛名场面切片、高清壁纸库与粉丝留言墙。',
     '晚间常驻开播': '每天下午或晚上开播 · 睡醒就播，时间不固定',
@@ -43,43 +44,20 @@ window.BangbangPages = (() => {
     return value;
   }
 
-  const kindClass = kind => kind === '请假' ? ' is-leave' : kind === '活动' ? ' is-act' : '';
   function noticeLink(n, cls) {
     const href = safeLink(n.link);
     return href ? `<a class="${cls}" href="${esc(href)}">${esc(n.link_text || '去看看')}${arrow}</a>` : '';
   }
 
-  function home(data) {
-    const {pinned, rest} = sortNotices(Array.isArray(data.star.notices) ? data.star.notices : []);
-    return pinned.map(n => `
-      <aside class="bb-pinned" aria-label="置顶公告">
-        <svg viewBox="0 0 24 24" width="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3h6l-1 6 4 4H6l4-4z"/><path d="M12 13v8"/></svg>
-        <span class="bb-pinned-tag">置顶${n.kind ? ' · ' + esc(n.kind) : ''}</span>
-        <p>${esc(n.text)}</p>
-        ${noticeLink(n, 'sm-btn sm-btn-solid')}
-      </aside>`).join('') + `
-      <div class="bb-home-grid">
-        <section class="sm-card bb-notices">
-          <div class="sm-sec-head">
-            <div class="sm-sec-title"><span class="sm-pill-tag">NOTICE</span><h2 class="sm-sec-h2">公告 &amp; 请假记录</h2></div>
-            <span class="sm-sec-meta">${String(rest.length).padStart(2, '0')} 条</span>
-          </div>
-          ${rest.length ? `<ul>${rest.map(n => `
-            <li><time>${esc(n.date || '最新')}</time><span class="sm-n-kind${kindClass(n.kind)}">${esc(n.kind || '公告')}</span>
-              <p>${esc(n.text)} ${noticeLink(n, 'sm-n-link')}</p></li>`).join('')}</ul>`
-            : '<p class="bb-quiet">最近没有请假，正常开播。</p>'}
-        </section>
-        <a class="sm-card bb-start" href="#/archive">
-          <img src="/stars/bangbang/assets/photo-dawn-1-640.webp" width="640" height="846" alt="" loading="lazy" decoding="async">
-          <div>
-            <span class="sm-pill-tag">START HERE</span>
-            <h2>第一次来？</h2>
-            <p>三分钟认识邦邦：选手卡、性格标签、直播间黑话和高光大事件都在这里。</p>
-            <span class="sm-btn">新人入坑指南${arrow}</span>
-          </div>
-        </a>
-      </div>`;
-  }
+  // 大标题下面的手绘线
+  const scribble = '<svg class="m-scribble" viewBox="0 0 220 16" preserveAspectRatio="none" fill="none" stroke="currentColor" stroke-linecap="round" aria-hidden="true"><path pathLength="1" d="M4 9c38-6 80-6 120-3 32 2 62 1 91-3M22 14c44-5 92-5 150-3"/></svg>';
+  const heading = (text, more = '') => `<div class="m-head rise"><h2 class="m-h2">${text}${scribble}</h2>${more}</div>`;
 
-  return {esc, home, correct, sortNotices, noticeLink, arrow};
+  // 带 .rise 的元素进入视口时错落淡入
+  const seen = new IntersectionObserver(list => list.forEach(x => {
+    if (x.isIntersecting) { x.target.classList.add('is-in'); seen.unobserve(x.target); }
+  }), {rootMargin: '0px 0px -6% 0px'});
+  const enter = root => root.querySelectorAll('.rise').forEach(el => seen.observe(el));
+
+  return {esc, correct, sortNotices, noticeLink, arrow, scribble, heading, enter};
 })();

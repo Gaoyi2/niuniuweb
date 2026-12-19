@@ -1,6 +1,6 @@
 // 首页首屏以下的内容：今日便签、拍立得写真、公告笔记纸、新人入口，以及入场和视差动效。
-window.BangbangMood = (() => {
-  const {esc, sortNotices, noticeLink, arrow} = BangbangPages;
+window.BangbangHome = (() => {
+  const {esc, sortNotices, noticeLink, arrow, scribble, heading, enter} = BangbangPages;
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const dir = '/stars/bangbang/assets/';
 
@@ -34,13 +34,20 @@ window.BangbangMood = (() => {
     <svg class="o-night" viewBox="0 0 72 64"><path class="f" d="M36 8c8 13 13 20 13 28a13 13 0 0 1-26 0c0-8 5-15 13-28z"/><path class="f" d="M12 26c4 7 7 10 7 15a7 7 0 0 1-14 0c0-5 3-8 7-15zM60 30c4 7 7 10 7 15a7 7 0 0 1-14 0c0-5 3-8 7-15z"/><path class="h" d="M30 36c0 4 2 7 5 8"/></svg>`;
   const ornament = `<div class="m-orn rise" aria-hidden="true"><i></i>${ornaments}<i></i></div>`;
 
-  const scribble = '<svg class="m-scribble" viewBox="0 0 220 16" preserveAspectRatio="none" fill="none" stroke="currentColor" stroke-linecap="round" aria-hidden="true"><path pathLength="1" d="M4 9c38-6 80-6 120-3 32 2 62 1 91-3M22 14c44-5 92-5 150-3"/></svg>';
-
   function polaroid(id, i) {
     const {text, at, small} = photos[id];
     return `<button class="m-shot rise" style="--i:${i}" data-photo="${id}" aria-label="看大图：${text}">
       <span class="m-frame"><img data-drift src="${dir}${small || `photo-${id}-640.webp`}" alt="${text}" style="object-position:${at}" loading="lazy" decoding="async"></span>
       <span class="m-cap">${text}</span></button>`;
+  }
+
+  // 公告旁边的小便签：挑墙上最近一张短留言（置顶优先，刷屏的重复字跳过），只在桌面显示
+  function wallNote(notes) {
+    const note = (Array.isArray(notes) ? [...notes] : []).sort((a, b) => b.pinned - a.pinned || b.created_at - a.created_at)
+      .find(n => n.content && n.content.length <= 40 && !/^(.{1,4})\1{3,}$/.test(n.content));
+    return `<a class="m-sticky rise" style="--i:2" href="#/wall"><span class="m-sticky-t">${note ? '墙上刚贴的' : '墙上还空着'}</span>
+      <q>${esc(note ? note.content : '来贴第一张便签吧')}</q>${note ? `<small>${esc(note.nick)}</small>` : ''}
+      <span class="m-link">我也写一张${arrow}</span></a>`;
   }
 
   function home(data) {
@@ -49,18 +56,19 @@ window.BangbangMood = (() => {
     return `
       <p class="m-today rise" aria-live="polite"><span class="m-today-t">邦邦今天</span><span class="m-today-s"></span></p>
       <section class="m-photos">
-        <div class="m-head rise"><h2>今日写真${scribble}</h2><p>${when[scene]}的邦邦，先看这几张</p><a class="m-link" href="#/gallery">翻开整本写真集${arrow}</a></div>
+        ${heading('今日写真', `<p>${when[scene]}的邦邦，先看这几张</p><a class="m-link" href="#/gallery">翻开整本写真集${arrow}</a>`)}
         <div class="m-row">${picks[scene].map(polaroid).join('')}</div>
       </section>
       ${ornament}
       <section class="m-words">
-        <h2 class="rise">给 i邦 的话${scribble}</h2>
+        <h2 class="m-h2 rise">给 i邦 的话${scribble}</h2>
         <div class="m-letter rise" style="--i:1">
           ${pinned.map(n => `<div class="m-pin"><p>${esc(n.text)}</p>${noticeLink(n, 'm-link')}</div>`).join('')}
           ${rest.length ? `<ul>${rest.map(n => `
             <li><span>${esc([n.date, n.kind === '公告' ? '' : n.kind].filter(Boolean).join(' · ') || '最新')}</span><p>${esc(n.text)} ${noticeLink(n, 'm-link')}</p></li>`).join('')}</ul>`
             : '<p class="m-quiet">最近没有请假，睡醒就播。</p>'}
         </div>
+        ${wallNote(data.notes)}
       </section>
       ${ornament}
       <a class="m-first" href="#/archive">
@@ -89,13 +97,7 @@ window.BangbangMood = (() => {
     if (el.shown !== html) el.innerHTML = el.shown = html;
   }
 
-  // 缩略图只留景名，不要编号
-  document.querySelectorAll('.reel span').forEach(el => { el.textContent = el.textContent.replace(/^\d+\s*/, ''); });
-
-  // 进入视口时错落淡入；照片随滚动轻轻错位
-  const seen = new IntersectionObserver(list => list.forEach(x => {
-    if (x.isIntersecting) { x.target.classList.add('is-in'); seen.unobserve(x.target); }
-  }), {rootMargin: '0px 0px -6% 0px'});
+  // 照片随滚动轻轻错位
   let queued = 0;
   function drift() {
     queued = 0;
@@ -123,7 +125,7 @@ window.BangbangMood = (() => {
     else view.replaceChildren(next.content);
     view.rest = rest;
 
-    view.querySelectorAll('.rise').forEach(el => seen.observe(el));
+    enter(view);
     // 便签在首屏底边露个头，提示下面还有内容，所以不等滚动就入场
     requestAnimationFrame(() => view.querySelector('.m-today').classList.add('is-in'));
     view.querySelectorAll('[data-photo]').forEach(b => b.onclick = () =>
