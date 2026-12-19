@@ -1,96 +1,168 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="light">
-<meta name="theme-color" content="#FDF8F1">
-<title>鲤鱼炫 · 电饭煲暖调生活志 — 独立专属网站</title>
-<meta name="description" content="鲤鱼炫【牛牛】独立专属网站：日系书脊竖排导览 × 暖调烟火生活志，含卷首、烟火放映厅、图鉴壁纸、表情包匣、电饭煲词话与锦鲤祈福签墙。">
-<link rel="icon" type="image/png" href="/assets/logo.png?v=__V_LOGO__">
-<link rel="stylesheet" href="/assets/star-modules.css?v=__V_STAR_MOD_CSS__">
-<link rel="stylesheet" href="/stars/liyuxuan/style.css?v=__V_CSS__">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#000000">
+  <title>鲤鱼炫</title>
+  <meta name="description" content="鲤鱼炫的个人主页，观看虎牙直播、Bilibili 切片与直播回放。">
+  <link rel="icon" type="image/png" href="/assets/logo.png?v=__V_LOGO__">
+  <link rel="stylesheet" href="/assets/star-modules.css?v=__V_STAR_MOD_CSS__">
+  <link rel="stylesheet" href="/stars/liyuxuan/style.css?v=__V_CSS__">
+  <script defer src="/assets/star-modules.js?v=__V_STAR_MOD_JS__"></script>
+  <script defer src="/stars/liyuxuan/app.js?v=__V_JS__"></script>
 </head>
 <body>
-
-<div class="kz-shell">
-  <!-- 左侧固定日系书脊导览栏（与了了的顶部刊头完全不同的网站架构！） -->
-  <aside class="kz-rail" aria-label="鲤鱼炫生活志导览">
-    <div class="kr-top">
-      <a class="kr-back" href="/"><svg class="ni-ico ni-ico-l" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.5 8H3.5"/><path d="M7.5 4L3.5 8l4 4"/></svg>返回牛牛宇宙</a>
-      <div class="kr-seal-row">
-        <div class="kr-brand">
-          <span class="kr-name">鲤鱼炫</span>
-          <span class="kr-sub">暖调生活志 · № 02</span>
-        </div>
-        <span class="kr-stamp" aria-label="粉丝牌 电饭煲">电饭煲</span>
-      </div>
-      <div class="kr-live" id="krLive"><i></i><span>连接直播间…</span></div>
-    </div>
-
-    <nav class="kr-nav" id="krNav">
-      <a class="kr-link is-on" href="#/home" data-route="home"><span class="kn-ch">卷首</span><span class="kn-en">HOME</span></a>
-      <a class="kr-link" href="#/archive" data-route="archive"><span class="kn-ch">档案入坑</span><span class="kn-en">ARCHIVE</span></a>
-      <a class="kr-link" href="#/clips" data-route="clips"><span class="kn-ch">切片与表情</span><span class="kn-en">CLIPS</span></a>
-      <a class="kr-link" href="#/gallery" data-route="gallery"><span class="kn-ch">写真图鉴</span><span class="kn-en">GALLERY</span></a>
-      <a class="kr-link" href="#/wall" data-route="wall"><span class="kn-ch">锦鲤应援墙</span><span class="kn-en">WALL</span></a>
-      <a class="kr-link" href="#/submit" data-route="submit"><span class="kn-ch">水友投稿</span><span class="kn-en">SUBMIT</span></a>
-    </nav>
-
-    <div class="kr-bottom">
-      <a class="kr-cta" href="https://www.huya.com/25294100" target="_blank" rel="noopener noreferrer">
-        <span>去虎牙开饭</span>
-        <span class="kr-cta-orb" aria-hidden="true"><svg class="ni-ico ni-ico-ur" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.8 11.2L11.2 4.8"/><path d="M5.8 4.8h5.4v5.4"/></svg></span>
-      </a>
-      <div class="kr-mini-links">
-        <a href="/data#/room/25294100">实时数据</a>
-        <span>·</span>
-        <a href="/admin">后台</a>
-      </div>
-    </div>
-  </aside>
-
-  <!-- 移动端顶部精简切换条 -->
-  <header class="kz-mob-bar">
-    <a class="km-back" href="/"><svg class="ni-ico ni-ico-l" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.5 8H3.5"/><path d="M7.5 4L3.5 8l4 4"/></svg>星图</a>
-    <span class="km-title">鲤鱼炫 · 电饭煲生活志</span>
-    <a class="km-live" href="https://www.huya.com/25294100" target="_blank" rel="noopener noreferrer">虎牙<svg class="ni-ico ni-ico-ur" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.8 11.2L11.2 4.8"/><path d="M5.8 4.8h5.4v5.4"/></svg></a>
+  <header class="site-header frame">
+    <a class="wordmark" href="#/home" aria-label="鲤鱼炫首页">鲤鱼炫</a>
+    <a class="site-back" href="/">返回牛牛宇宙 <span aria-hidden="true">↗</span></a>
   </header>
-  <nav class="kz-mob-tabs" id="krMobNav" aria-label="移动端栏目">
-    <a href="#/home" data-route="home">卷首</a>
-    <a href="#/archive" data-route="archive">档案</a>
-    <a href="#/clips" data-route="clips">切片</a>
-    <a href="#/gallery" data-route="gallery">图鉴</a>
-    <a href="#/wall" data-route="wall">应援墙</a>
-    <a href="#/submit" data-route="submit">投稿</a>
-  </nav>
 
-  <!-- 右侧宽幅生活志主画布 -->
-  <main class="kz-main" id="kzView" aria-live="polite">
-    <div class="kz-loading">正在温热电饭煲，翻开本期生活志…</div>
+  <main>
+    <div id="home">
+      <div class="portraits" id="portraits">
+        <div class="portrait-slide day is-current">
+          <div class="day-extension" aria-hidden="true"></div>
+          <img class="hero-photo" src="/stars/liyuxuan/assets/hero-day.jpg" width="1440" height="2160" alt="鲤鱼炫身着花纹和服的日景照" fetchpriority="high">
+        </div>
+        <div class="portrait-slide night" aria-hidden="true">
+          <img class="hero-photo" src="/stars/liyuxuan/assets/hero-night.jpg" width="1220" height="2321" alt="鲤鱼炫在夜色中的侧脸" fetchpriority="low">
+        </div>
+        <div class="portrait-slide railing" aria-hidden="true">
+          <img class="hero-photo" src="/stars/liyuxuan/assets/hero-railing.jpg" width="1280" height="1707" alt="鲤鱼炫穿白色上衣倚在栏杆旁回望" fetchpriority="low">
+        </div>
+        <div class="portrait-slide coast" aria-hidden="true">
+          <div class="coast-fill" aria-hidden="true"></div>
+          <img class="hero-photo" src="/stars/liyuxuan/assets/hero-coast.jpg" width="1440" height="1802" alt="鲤鱼炫穿红裙坐在海边礁石上" fetchpriority="low">
+        </div>
+      </div>
+      <section class="hero" aria-labelledby="heroTitle" aria-roledescription="照片轮播">
+        <div class="hero-copy">
+          <h1 id="heroTitle">鲤鱼炫</h1>
+          <div class="hero-actions">
+            <a class="hero-button" href="https://www.huya.com/25294100" target="_blank" rel="noopener noreferrer">
+              去虎牙直播间
+              <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                <path d="M3 17 16.5 3.5M4 3.5h12.5V16"/>
+              </svg>
+            </a>
+            <span class="hero-status" id="liveBadge" role="status" hidden></span>
+          </div>
+          <dl class="live-summary" aria-label="今日直播数据">
+            <div hidden><dt>今日直播时长</dt><dd id="liveDuration"></dd></div>
+            <div hidden><dt>今日弹幕</dt><dd id="liveChats"></dd></div>
+          </dl>
+        </div>
+        <div class="photo-controls">
+          <button type="button" aria-label="上一张照片" aria-controls="portraits" data-step="-1">
+            <svg width="24" height="18" viewBox="0 0 24 18" aria-hidden="true"><path d="M23 9H2m8-8L2 9l8 8"/></svg>
+          </button>
+          <span class="photo-index" aria-live="polite" aria-atomic="true">
+            <span id="photoNumber">01</span><span class="photo-track"></span><span id="photoTotal">04</span>
+          </span>
+          <button type="button" aria-label="下一张照片" aria-controls="portraits" data-step="1">
+            <svg width="24" height="18" viewBox="0 0 24 18" aria-hidden="true"><path d="M1 9h21M14 1l8 8-8 8"/></svg>
+          </button>
+        </div>
+        <svg class="scroll-cue" width="26" height="14" viewBox="0 0 26 14" aria-hidden="true"><path d="m2 2 11 9L24 2" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>
+      </section>
+
+      <div class="video-library">
+        <section aria-labelledby="clipsHeading">
+          <div class="section-heading">
+            <h2 id="clipsHeading">Bilibili 切片</h2>
+            <div class="clip-sort" role="group" aria-label="切片排序" hidden>
+              <button type="button" data-sort="latest" aria-pressed="true">最新</button>
+              <button type="button" data-sort="popular" aria-pressed="false">最热</button>
+            </div>
+          </div>
+          <p class="clip-message" role="status">正在加载切片…</p>
+          <button type="button" class="text-action" id="retryClips" hidden>重新加载</button>
+          <ul id="clipList" class="clip-list"></ul>
+          <div class="list-actions">
+            <button class="text-action" type="button" id="moreClips" aria-controls="clipList" hidden>更多切片</button>
+            <button class="text-action collapse" type="button" id="lessClips" aria-controls="clipList" hidden>收起切片</button>
+          </div>
+        </section>
+
+        <section aria-labelledby="replaysHeading">
+          <div class="section-heading">
+            <h2 id="replaysHeading">直播回放</h2>
+          </div>
+          <p class="replay-message" role="status">正在加载回放…</p>
+          <ul id="replayList" class="replay-list"></ul>
+          <div class="list-actions">
+            <button type="button" class="text-action" id="moreReplays" aria-controls="replayList" aria-expanded="false" hidden>更多回放</button>
+          </div>
+        </section>
+      </div>
+    </div>
+
+    <div class="content frame" id="starContent" hidden>
+      <nav class="site-nav" aria-label="站内栏目">
+        <a href="#/archive" data-route="archive">主播档案</a>
+        <a href="#/clips" data-route="clips">名场面</a>
+        <a href="#/gallery" data-route="gallery">写真图鉴</a>
+        <a href="#/wall" data-route="wall">应援墙</a>
+        <a href="#/submit" data-route="submit">投稿</a>
+      </nav>
+      <div id="starView">
+        <p class="load-message" role="status">正在读取主播档案…</p>
+      </div>
+    </div>
   </main>
-</div>
 
-<!-- 原生 <dialog> 投稿箱 & 原图灯箱 -->
-<dialog class="k-dialog" id="submitDialog" closedby="any" aria-labelledby="sdTitle">
-  <div class="kd-head">
-    <h1 class="kd-title" id="sdTitle">投喂电饭煲编辑部</h1>
-    <button type="button" class="kd-close" id="sdClose" aria-label="关闭">✕</button>
-  </div>
-  <form class="kd-body" id="submitForm"></form>
-</dialog>
+  <template id="clipTemplate">
+    <li>
+      <button type="button" class="clip" aria-haspopup="dialog">
+        <span class="clip-art">
+          <img alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">
+          <span class="clip-length"></span>
+        </span>
+        <span class="video-title"></span>
+        <span class="video-meta"></span>
+      </button>
+    </li>
+  </template>
 
-<dialog class="k-dialog k-lightbox" id="lightboxDialog" closedby="any" aria-labelledby="lbTitle">
-  <div class="kd-head">
-    <h1 class="kd-title" id="lbTitle">原图鉴赏</h1>
-    <button type="button" class="kd-close" id="lbClose" aria-label="关闭">✕</button>
-  </div>
-  <div class="kl-body" id="lbBody"></div>
-</dialog>
+  <template id="replayTemplate">
+    <li>
+      <button type="button" class="replay" aria-haspopup="dialog">
+        <time></time>
+        <span class="replay-info">
+          <span class="video-title"></span>
+          <span class="video-meta"></span>
+        </span>
+        <span class="replay-length"></span>
+        <svg width="36" height="36" viewBox="0 0 36 36" aria-hidden="true">
+          <circle cx="18" cy="18" r="17" fill="none" stroke="currentColor" stroke-opacity=".45"/>
+          <path d="m15 12 9 6-9 6z" fill="currentColor"/>
+        </svg>
+      </button>
+    </li>
+  </template>
 
-<div class="k-toast" id="kzToast" role="status" aria-live="polite" hidden></div>
+  <dialog class="player-dialog" id="player" aria-labelledby="videoTitle" closedby="any">
+    <div class="player-heading">
+      <h2 id="videoTitle"></h2>
+      <form method="dialog"><button type="submit" aria-label="关闭视频" autofocus>×</button></form>
+    </div>
+    <div id="videoFrame"></div>
+    <div class="player-footer">
+      <select id="videoPart" aria-label="选择回放分集" hidden></select>
+      <a id="videoSource" target="_blank" rel="noopener noreferrer">在 B 站打开原片 ↗</a>
+    </div>
+  </dialog>
 
-<script defer src="/assets/star-modules.js?v=__V_STAR_MOD_JS__"></script>
-<script defer src="/stars/liyuxuan/app.js?v=__V_JS__"></script>
+  <dialog class="photo-dialog" id="lightboxDialog" closedby="any" aria-labelledby="lbTitle">
+    <div class="photo-dialog-header">
+      <h2 id="lbTitle">原图预览</h2>
+      <form method="dialog"><button type="submit" aria-label="关闭原图">×</button></form>
+    </div>
+    <img id="lbImage" alt="">
+    <a class="sm-btn" id="lbDownload" download>下载原图</a>
+  </dialog>
+
+  <div class="toast" id="starToast" role="status" hidden></div>
 </body>
 </html>
