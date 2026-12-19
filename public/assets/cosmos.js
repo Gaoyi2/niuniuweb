@@ -343,8 +343,7 @@
     var cnt = s.counts || {};
     var cpills = [];
     if (s.builder && s.builder.name) {
-      var bUrl = s.builder.github ? ('https://github.com/' + encodeURIComponent(s.builder.github)) : 'https://github.com/Soonkeira/niuniuweb';
-      cpills.push('<a class="tw-cpill is-builder" href="' + esc(bUrl) + '" target="_blank" rel="noopener noreferrer" title="' + esc(s.builder.note || '社区共建者') + '">由 @' + esc(s.builder.name) + ' 共建' + ICO_UR + '</a>');
+      cpills.push('<a class="tw-cpill is-builder" href="#builders" title="' + esc((s.builder.note || '社区共建者') + ' · 点击查看贡献榜') + '">由 @' + esc(s.builder.name) + ' 共建</a>');
     }
     if (cnt.clips) cpills.push('<span class="tw-cpill">切片 ' + cnt.clips + '</span>');
     if (cnt.gallery) cpills.push('<span class="tw-cpill">写真 ' + cnt.gallery + '</span>');
