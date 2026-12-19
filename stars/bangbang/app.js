@@ -21,7 +21,7 @@
 
   const openLightbox = BangbangLightbox.open;
   document.getElementById("fullPhoto").onclick = () => {
-    const photo = document.querySelector(".portrait[aria-hidden=false]");
+    const photo = document.querySelector('.portrait.' + document.documentElement.dataset.theme);
     openLightbox({title: photo.alt, image_url: photo.dataset.full});
   };
   // 公共模块只给出点中的那一张，这里补上同一组的其它张，好左右翻
@@ -91,20 +91,49 @@
     summer: '早呀，和邦邦去吹吹风',
     sea: '正午，去海边看白鸥',
     sunset: '陪邦邦等一场日落',
+    christmas: '陪邦邦等一场初雪',
     night: '夜深了，听一会儿雨'
   };
   const root = document.documentElement;
   const choices = document.querySelectorAll('[data-choice]');
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  const portraits = [...home.querySelectorAll('.portrait')];
+  let photoFrame, photoRequest = 0;
+  function revealPhoto(key) {
+    const request = ++photoRequest;
+    const next = portraits.find(img => img.classList.contains(key));
+    const reveal = () => {
+      if (request !== photoRequest) return;
+      for (const img of portraits) img.setAttribute('aria-hidden', img !== next);
+    };
+    // 首次直接显示。弱网换景保留上一帧，过期的解码结果不能覆盖最后一次选择。
+    if (home.hidden || next.getAttribute('aria-hidden') === 'false' || !portraits.some(img => img.getAttribute('aria-hidden') === 'false')) {
+      reveal();
+    } else {
+      next.decode().then(reveal, () => {
+        if (request !== photoRequest) return;
+        if (next.naturalWidth) reveal();
+        else if (!next.complete) next.addEventListener('load', reveal, {once:true});
+        else toast('写真加载失败，请稍后再试');
+      });
+    }
+  }
   function setTheme(key) {
-    if (parseRoute() === 'home') dayCycle.loadPhoto(key);
+    if (state.route === 'home' && parseRoute() === 'home') dayCycle.loadPhoto(key, true);
     dayCycle.apply(key);
     document.querySelector('.greeting').textContent = greetings[key];
-    document.querySelectorAll('.portrait').forEach(img => img.setAttribute('aria-hidden', !img.classList.contains(key)));
-    if (state.data && state.route === 'home') render();
+    revealPhoto(key);
+    // 合并同一帧内的多次切换。
+    cancelAnimationFrame(photoFrame);
+    photoFrame = requestAnimationFrame(() => {
+      if (state.data && state.route === 'home') render();
+    });
     // 手机上缩略图是横滑的，把当前景滑到中间
     const reel = document.querySelector('.reel'), frame = reel.querySelector('[data-choice=' + key + ']');
-    reel.scrollTo({left: frame.offsetLeft - (reel.clientWidth - frame.offsetWidth) / 2, behavior: reduced.matches ? 'auto' : 'smooth'});
+    requestAnimationFrame(() => {
+      if (home.hidden || root.dataset.theme !== key || reel.scrollWidth <= reel.clientWidth) return;
+      reel.scrollTo({left: frame.offsetLeft - (reel.clientWidth - frame.offsetWidth) / 2, behavior: reduced.matches ? 'auto' : 'smooth'});
+    });
   }
   const clock = document.querySelector('.chapter time');
   function syncDay() {
@@ -113,6 +142,9 @@
     if (root.dataset.theme !== key || !clock.textContent) setTheme(key);
     const auto = dayCycle.mode === 'auto';
     const stamp = now.toTimeString().slice(0, 5);
+    if (clock.dateTime === stamp && clock.dataset.mode === dayCycle.mode && clock.dataset.scene === key) return;
+    clock.dataset.mode = dayCycle.mode;
+    clock.dataset.scene = key;
     clock.dateTime = stamp;
     clock.textContent = stamp;
     choices.forEach(button => {
@@ -125,13 +157,6 @@
     dayCycle.select(turnOff ? root.dataset.theme : button.dataset.choice);
     syncDay();
   }));
-  const frames = [...document.querySelectorAll('.reel button')];
-  document.querySelectorAll('.pager button').forEach((button, i) => {
-    button.onclick = () => {
-      const index = frames.findIndex(frame => frame.dataset.choice === root.dataset.theme);
-      frames[(index + (i ? 1 : -1) + frames.length) % frames.length].click();
-    };
-  });
   syncDay();
   setInterval(syncDay, 10000);
   window.addEventListener('pageshow', syncDay);
@@ -181,9 +206,27 @@
   document.querySelector('.scroll-hint').onclick = () =>
     (document.querySelector('.m-today') || view)?.scrollIntoView({block: 'start', behavior: reduced.matches ? 'auto' : 'smooth'});
   // 另外三景等访客动了鼠标或手指再取，不和首屏抢网速；一直没动就过会儿再取
-  const rest = () => { if (!home.hidden) Object.keys(greetings).forEach(key => dayCycle.loadPhoto(key)); };
-  ['pointermove', 'pointerdown', 'keydown'].forEach(type => addEventListener(type, rest, {passive: true}));
-  window.addEventListener('load', () => setTimeout(rest, 8000));
+  const triggers = ['pointermove', 'pointerdown', 'keydown'];
+  function rest() {
+    if (home.hidden) return;
+    triggers.forEach(type => removeEventListener(type, rest));
+    clearTimeout(warmup);
+    const pending = Object.keys(greetings).filter(key => key !== root.dataset.theme);
+    const next = () => {
+      if (!pending.length || home.hidden || navigator.connection?.saveData) return;
+      const key = pending.shift();
+      dayCycle.loadPhoto(key);
+      const photo = document.querySelector('.portrait.' + key);
+      photo.decode().catch(() => {}).then(() => {
+        if (window.requestIdleCallback) requestIdleCallback(next, {timeout: 800});
+        else setTimeout(next, 100);
+      });
+    };
+    if (document.readyState === 'complete') next();
+    else addEventListener('load', next, {once:true});
+  }
+  triggers.forEach(type => addEventListener(type, rest, {passive: true}));
+  const warmup = setTimeout(rest, 8000);
   BangbangWorks.watch(render);
   state.route = parseRoute();
   load();
@@ -193,10 +236,16 @@
     if (!document.hidden && (state.route === 'home' || ++ticks % 3 === 0)) load();
   }, 60000);
   const hero = home.querySelector('figure');
+  let pastAt = hero.offsetHeight * .82 - 64;
   const onScroll = () => {
+    const past = !home.hidden && scrollY > pastAt;
     document.body.classList.toggle('scrolled', scrollY > 24);
-    document.body.classList.toggle('past', !home.hidden && scrollY > hero.offsetHeight * .82 - 64);
+    document.body.classList.toggle('past', past);
   };
+  new ResizeObserver(([entry]) => {
+    pastAt = entry.contentRect.height * .82 - 64;
+    onScroll();
+  }).observe(hero);
   addEventListener('scroll', onScroll, {passive: true});
   onScroll();
 })();

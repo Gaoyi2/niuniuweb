@@ -6,7 +6,7 @@ window.BangbangPet = (() => {
     {from: '12-24', to: '12-26', hat: 'santa', lines: ['圣诞快乐！礼物是我', '叮叮当，帽子好看吗？']},
     {from: '12-31', to: '01-01', hat: 'party', lines: ['新年快乐！今年也一起玩', '新的一年，第一个遇见你']}
   ];
-  const SETTLE = 600;                   // 连点停下多久才结算次数
+  const SETTLE = 720;                   // 连点停下多久才结算次数
   const RUSH = 30;                      // 一口气点超过这么多下就跑掉
   const GUEST = 15000;                  // 皇帝邦客串多久
   const QUIET = 20000;                  // 两句自动台词至少隔这么久
@@ -25,7 +25,7 @@ window.BangbangPet = (() => {
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const docked = matchMedia('(max-width:860px)');
   const names = {A: '海岛邦', B: '御姐邦', C: '熊猫邦', D: '邦邦两拳', E: '皇帝邦'};
-  const scenes = {summer: 'A', sea: 'D', sunset: 'B', night: 'C'};
+  const scenes = dayCycle.pets;
   const poses = ['待机', '开心', '生气', '害羞', '睡觉', '拎起'];
   const lines = {
     A: ['', '一起去吹风！', '头发都乱啦', '别看啦～', '晚安呀', '带我去哪？'],
@@ -46,15 +46,15 @@ window.BangbangPet = (() => {
     party: '<svg viewBox="0 0 100 76"><path class="h-gold" d="M50 8l30 62q-30 8-60 0z"/><path class="h-red" d="M41 27l17-3 7 14-31 5zM28 54l43-7 6 14-55 4z"/><circle class="h-trim" cx="50" cy="9" r="8"/></svg>'
   };
   // 手机、菜单和图鉴里都显示得小，用小图就够清楚
-  const url = who => `url("/stars/bangbang/assets/pet-${who}${docked.matches ? '-480' : ''}.webp")`;
+  const source = dayCycle.petSource;
   const thumb = who => `url('/stars/bangbang/assets/pet-${who}-480.webp')`;
   const spot = pose => `${(pose % 3) * 50}% ${Math.floor(pose / 3) * 100}%`;
 
   // ---- 存档：只在这台设备上 ----
-  const KEY = 'bangbang.pet.v1';
+  const KEY = dayCycle.petKey;
   const store = {mode: 'auto', mini: false, unlocked: false, seen: [], full: false, said: {}};
   try {
-    const old = JSON.parse(localStorage.getItem(KEY)) || {};
+    const old = dayCycle.petState;
     store.unlocked = old.unlocked === true;
     if (Object.hasOwn(names, old.mode) && (old.mode !== 'E' || store.unlocked)) store.mode = old.mode;
     store.mini = old.mini === true;
@@ -77,25 +77,80 @@ window.BangbangPet = (() => {
   const night = () => document.documentElement.dataset.scene === 'night';
   const selected = () => guest || (store.mode === 'auto' ? scenes[document.documentElement.dataset.theme] : store.mode);
   let now = {who: '', pose: 0};
-  // 桌宠的图等首屏下完再取
-  let awake = document.readyState === 'complete';
-  addEventListener('load', () => { awake = true; const on = store.mini ? menu : art; on.style.backgroundImage = store.mini ? thumb(now.who) : url(now.who); });
+  // 当前形态只显示目标分辨率，解码完成前保留上一帧。
+  let currentSrc, previous, fading;
+  const sheets = new Map();
+  function prepare(src, priority = 'auto') {
+    if (!sheets.has(src)) {
+      const image = src === dayCycle.firstPet.getAttribute('src') ? dayCycle.firstPet : new Image();
+      if (!image.src) {
+        image.fetchPriority = priority;
+        image.src = src;
+      }
+      const ready = image.decode().then(() => image, () => {
+        sheets.delete(src);
+        return null;
+      });
+      sheets.set(src, {ready, image});
+    }
+    const sheet = sheets.get(src);
+    if (priority === 'high') sheet.image.fetchPriority = 'high';
+    return sheet.ready;
+  }
+  async function display(who, pose) {
+    const request = now;
+    const src = source(who);
+    if (currentSrc !== src) {
+      const image = await prepare(src, 'high');
+      if (request !== now || store.mini || !image) return;
+    } else if (pet.dataset.pose === String(pose)) return;
+    previous?.remove();
+    fading?.cancel();
+    if (pet.dataset.role && !reduced.matches && !drag) {
+      const old = art.cloneNode(true);
+      previous = old;
+      old.style.animation = 'none';
+      old.setAttribute('aria-hidden', 'true');
+      actor.insertBefore(old, art);
+      const timing = {duration: pet.dataset.role === who ? 95 : 180, easing:'ease-in-out'};
+      old.animate([{opacity:1},{opacity:0}], timing).onfinish = () => old.remove();
+      fading = art.animate([{opacity:0},{opacity:1}], timing);
+    }
+    pet.dataset.pose = pose;
+    pet.dataset.role = who;
+    currentSrc = src;
+    art.style.backgroundImage = 'url("' + src + '")';
+    art.style.backgroundPosition = spot(pose);
+    const [x, y, tilt] = heads[who]?.[pose] || [];
+    hat.hidden = !x;
+    if (x) hat.style.cssText = `left:${x / 3.2}%;top:${y / 3.2}%;rotate:${tilt}deg;width:${{A: 20, B: 17}[who] || 25}%`;
+  }
+  function warmChoices() {
+    if (navigator.connection?.saveData) return;
+    for (const key of store.unlocked ? 'ABCDE' : 'ABCD') prepare(source(key), 'low');
+  }
+  function warmHolidayPet() {
+    if (!store.mini && store.mode === 'auto') prepare(source(scenes.christmas), 'high');
+  }
+  const holiday = document.querySelector('[data-choice=christmas]');
+  for (const type of ['pointerenter','pointerdown','focus']) holiday.addEventListener(type, warmHolidayPet);
+  menu.addEventListener('pointerenter', warmChoices, {once:true});
+  addEventListener('load', () => {
+    if (!store.mini && !document.hidden && !/2g/.test(navigator.connection?.effectiveType)) {
+      if (window.requestIdleCallback) requestIdleCallback(warmChoices);
+      else setTimeout(warmChoices, 600);
+    }
+  }, {once:true});
 
   // say 不传就用这个动作自带的台词；hold 是台词停留多久；href 让气泡可以点
   function show(pose = 0, {who = selected(), say, hold = 3300, href} = {}) {
     clearTimeout(timer);
     now = {who, pose};
     pet.classList.toggle('mini', store.mini);
-    pet.dataset.pose = pose;
-    pet.dataset.role = who;
-    if (awake) art.style.backgroundImage = url(who);
-    art.style.backgroundPosition = spot(pose);
-    const [x, y, tilt] = heads[who]?.[pose] || [];
-    hat.hidden = !x;
-    if (x) hat.style.cssText = `left:${x / 3.2}%;top:${y / 3.2}%;rotate:${tilt}deg;width:${{A: 20, B: 17}[who] || 25}%`;
+    if (!store.mini) display(who, pose);
     menu.setAttribute('aria-label', store.mini ? '展开桌宠' : `${names[who]}，切换桌宠与动作`);
     menu.firstElementChild.textContent = names[who];
-    menu.style.backgroundImage = store.mini && awake ? thumb(who) : '';
+    menu.style.backgroundImage = store.mini ? thumb(who) : '';
     actor.setAttribute('aria-label', `${names[who]} · ${poses[pose]}，点击互动或拖动`);
     const words = say ?? lines[who][pose];
     bubble.textContent = words;
@@ -214,6 +269,9 @@ window.BangbangPet = (() => {
   };
   menu.onclick = () => {
     if (store.mini) { store.mini = false; save(); show(1); clamp(); return; }
+    resetTaps();
+    show();
+    warmChoices();
     drawPanel();
     panel.showModal();
   };
@@ -247,31 +305,65 @@ window.BangbangPet = (() => {
   }
 
   // ================= 拖动 =================
+  // 拖动只合成位移，放下时才写回布局坐标。
+  let dragFrame = 0;
+  function movePet() {
+    dragFrame = 0;
+    const {left, top, xNext, yNext, width, half} = drag;
+    pet.style.translate = (xNext - left) + 'px ' + (yNext - top) + 'px';
+    const center = xNext + width / 2;
+    const offset = Math.max(half - center, Math.min(0, innerWidth - half - center));
+    bubble.style.translate = offset + 'px';
+  }
+  function finishDrag() {
+    cancelAnimationFrame(dragFrame);
+    dragFrame = 0;
+    if (drag.moved) {
+      pet.style.translate = bubble.style.translate = '';
+      place(drag.xNext, drag.yNext);
+    }
+    drag = null;
+  }
   actor.onpointerdown = e => {
     if (e.button !== 0 || drag || running) return;
     actor.setPointerCapture(e.pointerId);
-    clearTimeout(timer);
+    if (!count) clearTimeout(timer);
     clearTimeout(back);
+    clearTimeout(settle);
+    press();
     drag = {id: e.pointerId, x: e.clientX, y: e.clientY, left: pet.offsetLeft, top: pet.offsetTop};
   };
   actor.onpointermove = e => {
     if (drag?.id !== e.pointerId) return;
     const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
-    if (!drag.moved && Math.hypot(dx, dy) < 6) return;
+    if (!drag.moved && Math.hypot(dx, dy) < (e.pointerType === 'touch' ? 14 : 8)) return;
     if (!drag.moved) { drag.moved = true; resetTaps(); show(5); }
-    place(drag.left + dx, drag.top + dy);
+    if (!drag.width) {
+      drag.width = pet.offsetWidth;
+      drag.height = pet.offsetHeight;
+      drag.half = bubble.offsetWidth / 2 + 6;
+      bubble.style.left = '50%';
+    }
+    drag.xNext = Math.max(0, Math.min(innerWidth - drag.width, drag.left + dx));
+    drag.yNext = Math.max(40, Math.min(innerHeight - drag.height - 6, drag.top + dy));
+    dragFrame ||= requestAnimationFrame(movePet);
   };
   actor.onpointerup = e => {
     if (drag?.id !== e.pointerId) return;
     const moved = drag.moved;
-    drag = null;
+    finishDrag();
     if (!moved) return tap(e.clientY < actor.getBoundingClientRect().top + actor.offsetHeight * .35);
     const text = photoUnder(e.clientX, e.clientY);
     if (text) show(3, {say: photoLines[Math.floor(Math.random() * photoLines.length)](text), hold: 4600});
     else show(1);
     headHome(text ? 4600 : 2400);
   };
-  actor.onlostpointercapture = () => { if (drag) { drag = null; show(); headHome(600); } };
+  actor.onlostpointercapture = e => {
+    if (drag?.id !== e.pointerId) return;
+    finishDrag();
+    if (count) settleTaps();
+    else { show(); headHome(600); }
+  };
   function photoUnder(x, y) {
     for (const el of document.elementsFromPoint(x, y)) {
       const shot = el.closest('.m-shot,.g-shot,.m-first,.a-card');
@@ -283,31 +375,55 @@ window.BangbangPet = (() => {
     return '';
   }
 
-  // ================= 连点：停下 0.6 秒再数 =================
-  let count = 0, head = false, settle;
-  function resetTaps() { count = 0; clearTimeout(settle); }
+  // 连点时即时显示次数，长连击留出更长的换手时间。
+  let count = 0, startedAs, settle;
+  const combo = document.createElement('span');
+  combo.className = 'pet-combo';
+  combo.setAttribute('aria-hidden', 'true');
+  actor.append(combo);
+  function resetTaps() {
+    count = 0;
+    clearTimeout(settle);
+    combo.textContent = '';
+  }
+  function settleTaps() {
+    clearTimeout(settle);
+    settle = setTimeout(() => {
+      const n = count;
+      resetTaps();
+      if (n > 3) play(n);
+    }, count >= 7 ? 1000 : SETTLE);
+  }
+  let feedback;
+  function press() {
+    if (reduced.matches) return;
+    feedback?.cancel();
+    feedback = art.animate([{scale:'1.05 .93'}, {scale:1}], {duration:135, easing:'ease-out'});
+  }
   function tap(onHead) {
     if (running) return;
     count++;
-    head = onHead;
+    combo.textContent = '×' + count;
+    if (count === 1) startedAs = now.who;
     clearTimeout(settle);
     clearTimeout(timer);
-    if (!reduced.matches) art.animate([{scale: 1}, {scale: '1.05 .93'}, {scale: 1}], {duration: 180});
+    // 前三次松手立即回应。需要区分最终次数的彩蛋等连击结束，只触发一次。
+    if (count <= 3) play(count, onHead);
     if (count > RUSH) { resetTaps(); return runAway(); }
-    settle = setTimeout(() => { const n = count; count = 0; play(n); }, SETTLE);
+    settleTaps();
   }
-  actor.onclick = e => { if (!e.detail) tap(false); };
+  actor.onclick = e => { if (!e.detail && !running) { press(); tap(false); } };
 
-  function play(n) {
+  function play(n, head) {
     const who = selected();
     if (n === 1) show(head ? 3 : 1);
     else if (n === 2) show(3, {who: store.mode === 'auto' && !guest ? 'A' : who});
     else if (n === 3) show(2, {who: who === 'E' ? 'E' : 'D'});
-    else if (n === 5 && night() && now.who === 'C') { show(1, {say: '竹子！都是我的！'}); fall('bamboo', 26); }
+    else if (n === 5 && night() && startedAs === 'C') { show(1, {say: '竹子！都是我的！'}); fall('bamboo', 26); }
     else if (n === 5) { show(1, {say: 'Headshot！'}); aim(1); }
     else if (n === 6) { visit(); show(1, {say: '上朝！i邦还不接驾？', hold: 5000}); }
     else if (n === 10) { show(1, {say: 'ACE！'}); aim(5); }
-    else if (n === 23) {
+    else if (n >= 23) {
       store.unlocked = true;
       save();
       visit();
@@ -360,7 +476,7 @@ window.BangbangPet = (() => {
   }
 
   new MutationObserver(() => {
-    if (store.mode === 'auto' && !guest && !drag && !running) show();
+    if (store.mode === 'auto' && !guest && !drag && !running && !count) show();
   }).observe(document.documentElement, {attributes: true, attributeFilter: ['data-theme']});
   show();
 
