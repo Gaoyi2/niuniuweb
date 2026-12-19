@@ -28,6 +28,18 @@ function loadStarCardConfig(slug) {
     if (/^#[0-9a-fA-F]{6}$/.test(acc)) {
       out.accent_color = acc;
     }
+    if (raw && raw.builder && typeof raw.builder === 'object') {
+      const bName = safeStr(raw.builder.name || raw.builder.github, 32);
+      const bGh = String(raw.builder.github || '').trim().replace(/^@/, '');
+      const bNote = safeStr(raw.builder.note, 64);
+      if (bName) {
+        out.builder = {
+          name: bName,
+          github: /^[a-zA-Z0-9-]{1,39}$/.test(bGh) ? bGh : '',
+          note: bNote,
+        };
+      }
+    }
     cardCfgCache.set(cleanSlug, { mtimeMs: st.mtimeMs, val: out });
     return out;
   } catch {
@@ -384,6 +396,177 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
 
   const biliCacheDir = path.join(uploadsDir, 'bili_cache');
   fs.mkdirSync(biliCacheDir, { recursive: true });
+  const ghAvatarDir = path.join(uploadsDir, 'gh_avatars');
+  fs.mkdirSync(ghAvatarDir, { recursive: true });
+
+  // ---------- 开源共建者贡献榜（1 小时缓存 + 站内 GitHub 头像代理） ----------
+  const GH_REPO = 'Soonkeira/niuniuweb';
+  const GH_CACHE_TTL_MS = 3600 * 1000;
+  let ghContribCache = { at: 0, list: [] };
+  let ghContribInFlight = null;
+
+  async function fetchGithubContributorsCached() {
+    const nowMs = Date.now();
+    if (ghContribCache.list.length && (nowMs - ghContribCache.at) < GH_CACHE_TTL_MS) {
+      return ghContribCache.list;
+    }
+    if (!ghContribInFlight) {
+      ghContribInFlight = (async () => {
+        const ctrl = new AbortController();
+        const t = setTimeout(() => ctrl.abort(), 6000);
+        try {
+          const r = await fetch(`https://api.github.com/repos/${GH_REPO}/contributors?per_page=30`, {
+            signal: ctrl.signal,
+            headers: {
+              'Accept': 'application/vnd.github+json',
+              'User-Agent': 'niuniu-cosmos-contributors',
+            },
+          });
+          if (!r.ok) throw new Error(`HTTP ${r.status}`);
+          const arr = await r.json();
+          if (Array.isArray(arr) && arr.length) {
+            const clean = arr
+              .filter((x) => x && x.login && x.type !== 'Bot')
+              .map((x) => ({
+                login: String(x.login),
+                contributions: Number(x.contributions) || 0,
+                html_url: `https://github.com/${encodeURIComponent(String(x.login))}`,
+              }));
+            ghContribCache = { at: Date.now(), list: clean };
+          }
+        } catch {
+          // 保持旧缓存或走本地 card.json 兜底
+        } finally {
+          clearTimeout(t);
+          ghContribInFlight = null;
+        }
+        return ghContribCache.list;
+      })();
+    }
+    if (ghContribCache.list.length) return ghContribCache.list;
+    return ghContribInFlight;
+  }
+
+  async function buildContributorsList(stars) {
+    const ghList = await fetchGithubContributorsCached();
+    const byLogin = new Map();
+    const ensure = (login, displayName) => {
+      const key = String(login || displayName || '').toLowerCase();
+      if (!key) return null;
+      let cur = byLogin.get(key);
+      if (!cur) {
+        const validGh = /^[a-zA-Z0-9-]{1,39}$/.test(String(login || '')) ? String(login) : '';
+        cur = {
+          login: validGh || String(displayName || ''),
+          name: String(displayName || validGh || ''),
+          github: validGh,
+          html_url: validGh ? `https://github.com/${encodeURIComponent(validGh)}` : `https://github.com/${GH_REPO}`,
+          avatar_proxy: validGh ? `/api/gh-avatar/${encodeURIComponent(validGh)}` : '/assets/logo.png',
+          contributions: 0,
+          role: '社区共建者',
+          note: '',
+          stars: [],
+          is_founder: false,
+        };
+        byLogin.set(key, cur);
+      }
+      return cur;
+    };
+
+    const founder = ensure('Soonkeira', 'Soonkeira');
+    founder.is_founder = true;
+    founder.role = '项目发起 · 全栈架构';
+    founder.note = '牛牛宇宙框架、实时数据中心与开源维护';
+
+    for (const g of ghList) {
+      const item = ensure(g.login, g.login);
+      if (item) {
+        item.contributions = Math.max(item.contributions, Number(g.contributions) || 0);
+      }
+    }
+
+    for (const st of stars) {
+      if (st.is_core || !st.builder || !st.builder.name) continue;
+      const item = ensure(st.builder.github || st.builder.name, st.builder.name);
+      if (!item) continue;
+      const cleanStarName = String(st.name || st.slug).replace(/【牛牛】/g, '');
+      if (!item.stars.some((x) => x.slug === st.slug)) {
+        item.stars.push({
+          slug: st.slug,
+          name: cleanStarName,
+          accent_color: st.card_accent_color || st.accent_color || '#FF6A1A',
+        });
+      }
+      if (!item.is_founder) {
+        item.role = `${cleanStarName} 独立站共建`;
+        if (st.builder.note) item.note = st.builder.note;
+      }
+    }
+
+    return Array.from(byLogin.values()).sort((a, b) => {
+      if (a.is_founder !== b.is_founder) return a.is_founder ? -1 : 1;
+      if (b.stars.length !== a.stars.length) return b.stars.length - a.stars.length;
+      return b.contributions - a.contributions;
+    });
+  }
+
+  async function serveGithubAvatar(req, res, rawLogin) {
+    const login = String(rawLogin || '').trim();
+    if (!/^[a-zA-Z0-9-]{1,39}$/.test(login)) {
+      res.writeHead(400, { 'Cache-Control': 'no-store' });
+      res.end();
+      return;
+    }
+    const cacheFile = path.join(ghAvatarDir, `${login.toLowerCase()}.img`);
+    try {
+      const st = fs.statSync(cacheFile);
+      if (st.isFile() && st.size > 100 && (Date.now() - st.mtimeMs) < 7 * 24 * 3600 * 1000) {
+        const buf = fs.readFileSync(cacheFile);
+        const info = detectImageType(buf);
+        res.writeHead(200, {
+          'Content-Type': (info && info.ct) || 'image/png',
+          'Content-Length': buf.length,
+          'Cache-Control': 'public, max-age=86400',
+        });
+        res.end(req.method === 'HEAD' ? undefined : buf);
+        return;
+      }
+    } catch {}
+
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 8000);
+    try {
+      const upstream = await fetch(`https://github.com/${encodeURIComponent(login)}.png?size=120`, {
+        signal: ctrl.signal,
+        redirect: 'follow',
+        headers: { 'User-Agent': 'niuniu-cosmos-avatar' },
+      });
+      if (!upstream.ok) {
+        res.writeHead(302, { Location: '/assets/logo.png', 'Cache-Control': 'no-store' });
+        res.end();
+        return;
+      }
+      const buf = Buffer.from(await upstream.arrayBuffer());
+      const info = detectImageType(buf);
+      if (!info || buf.length > 512 * 1024) {
+        res.writeHead(302, { Location: '/assets/logo.png', 'Cache-Control': 'no-store' });
+        res.end();
+        return;
+      }
+      try { fs.writeFileSync(cacheFile, buf); } catch {}
+      res.writeHead(200, {
+        'Content-Type': info.ct,
+        'Content-Length': buf.length,
+        'Cache-Control': 'public, max-age=86400',
+      });
+      res.end(req.method === 'HEAD' ? undefined : buf);
+    } catch {
+      res.writeHead(302, { Location: '/assets/logo.png', 'Cache-Control': 'no-store' });
+      res.end();
+    } finally {
+      clearTimeout(timer);
+    }
+  }
 
   function defaultModulesFor(row) {
     const cleanName = String(row.name || '').replace(/【牛牛】/g, '');
@@ -552,6 +735,7 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
       accent_color: (cardCfg && cardCfg.accent_color) || row.accent_color,
       card_accent_color: (cardCfg && cardCfg.accent_color) || '',
       cover_position: (cardCfg && cardCfg.cover_position) || '',
+      builder: (cardCfg && cardCfg.builder) || null,
       tagline: row.tagline,
       bio: row.bio,
       schedule_text: row.schedule_text,
@@ -749,6 +933,8 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
       };
     };
 
+    const contributors = await buildContributorsList(stars);
+
     return {
       generated_at: Date.now(),
       telemetry: {
@@ -771,6 +957,7 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
         gifts: (pulseSafe.gifts || []).map(enrichPulse),
       },
       stars,
+      contributors,
       highlights: {
         clips: latestClips,
         clips_total: totalClipsCount,
@@ -1293,6 +1480,16 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
         return true;
       }
       await serveBiliCover(req, res, url.searchParams.get('url') || '');
+      return true;
+    }
+
+    const mgha = pathname.match(/^\/api\/gh-avatar\/([a-zA-Z0-9-]{1,39})$/);
+    if (mgha) {
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        sendJson(res, 405, { error: 'method not allowed' });
+        return true;
+      }
+      await serveGithubAvatar(req, res, mgha[1]);
       return true;
     }
 

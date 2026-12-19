@@ -1,5 +1,10 @@
 {
   "cover": "assets/hero-summer.jpg",
   "cover_position": "50% 22%",
-  "accent_color": "#3B82B6"
+  "accent_color": "#3B82B6",
+  "builder": {
+    "name": "cloudy-ll",
+    "github": "cloudy-ll",
+    "note": "一日四景首页与四形态可拖拽桌宠"
+  }
 }

@@ -342,6 +342,10 @@
     var cleanName = s.name.replace(/【牛牛】/g, '');
     var cnt = s.counts || {};
     var cpills = [];
+    if (s.builder && s.builder.name) {
+      var bUrl = s.builder.github ? ('https://github.com/' + encodeURIComponent(s.builder.github)) : 'https://github.com/Soonkeira/niuniuweb';
+      cpills.push('<a class="tw-cpill is-builder" href="' + esc(bUrl) + '" target="_blank" rel="noopener noreferrer" title="' + esc(s.builder.note || '社区共建者') + '">由 @' + esc(s.builder.name) + ' 共建' + ICO_UR + '</a>');
+    }
     if (cnt.clips) cpills.push('<span class="tw-cpill">切片 ' + cnt.clips + '</span>');
     if (cnt.gallery) cpills.push('<span class="tw-cpill">写真 ' + cnt.gallery + '</span>');
     if (cnt.notes) cpills.push('<span class="tw-cpill">留言 ' + cnt.notes + '</span>');
@@ -988,6 +992,70 @@
   }
   requestAnimationFrame(loop);
 
+  function renderBuilders(contributors, stars) {
+    var listEl = document.getElementById('buildersList');
+    var hintEl = document.getElementById('buildersCountHint');
+    var badgeEl = document.getElementById('claimProgressBadge');
+    var fillEl = document.getElementById('claimBarFill');
+    var rosterEl = document.getElementById('claimRoster');
+
+    if (hintEl) {
+      hintEl.textContent = '共 ' + contributors.length + ' 位共建者 · GitHub 同步署名';
+    }
+    if (listEl) {
+      if (!contributors.length) {
+        listEl.innerHTML = '<div style="padding:18px;color:var(--ink-3);font-size:13px">贡献榜同步中…</div>';
+      } else {
+        listEl.innerHTML = contributors.map(function (c, idx) {
+          var starBtns = (c.stars || []).map(function (st) {
+            return '<a class="bdr-star-link" style="--bdr-col:' + esc(st.accent_color || '#FF6A1A') + '" href="/star/' + encodeURIComponent(st.slug) + '">逛' + esc(st.name) + '独立站' + ICO_UR + '</a>';
+          }).join('');
+          var rankNum = String(idx + 1).padStart(2, '0');
+          return '<article class="builder-card' + (c.is_founder ? ' is-founder' : '') + '">' +
+            '<div class="bdr-top">' +
+              '<a class="bdr-av-wrap" href="' + esc(c.html_url) + '" target="_blank" rel="noopener noreferrer">' +
+                '<img src="' + esc(c.avatar_proxy || '/assets/logo.png') + '" alt="' + esc(c.name) + '" loading="lazy" width="46" height="46">' +
+              '</a>' +
+              '<div class="bdr-meta">' +
+                '<div class="bdr-name-row">' +
+                  '<a class="bdr-name" href="' + esc(c.html_url) + '" target="_blank" rel="noopener noreferrer">@' + esc(c.name) + '</a>' +
+                  '<span class="bdr-rank mono">#' + rankNum + '</span>' +
+                '</div>' +
+                '<div class="bdr-role">' + esc(c.role || '社区共建者') + '</div>' +
+              '</div>' +
+            '</div>' +
+            (c.note ? '<p class="bdr-note">' + esc(c.note) + '</p>' : '') +
+            '<div class="bdr-foot">' +
+              '<span class="bdr-commits mono">' + (c.contributions > 0 ? (fmtInt(c.contributions) + ' 次提交') : '社区贡献') + '</span>' +
+              '<div class="bdr-acts">' +
+                starBtns +
+                '<a class="bdr-gh-link" href="' + esc(c.html_url) + '" target="_blank" rel="noopener noreferrer">GitHub' + ICO_UR + '</a>' +
+              '</div>' +
+            '</div>' +
+          '</article>';
+        }).join('');
+      }
+    }
+
+    var planets = (stars || []).filter(function (s) { return !s.is_core; });
+    var claimed = planets.filter(function (s) { return s.builder && s.builder.name; });
+    if (badgeEl) badgeEl.textContent = claimed.length + ' / ' + planets.length + ' 已共建';
+    if (fillEl) fillEl.style.width = Math.max(8, Math.round((claimed.length / Math.max(1, planets.length)) * 100)) + '%';
+    if (rosterEl) {
+      rosterEl.innerHTML = planets.map(function (s) {
+        var cn = s.name.replace(/【牛牛】/g, '');
+        var hasBuilder = !!(s.builder && s.builder.name);
+        var href = hasBuilder ? ('/star/' + encodeURIComponent(s.slug)) : 'https://github.com/Soonkeira/niuniuweb/blob/main/CONTRIBUTING.md';
+        var ext = hasBuilder ? '' : ' target="_blank" rel="noopener noreferrer"';
+        var col = s.card_accent_color || WORLD_ACCENT[s.slug] || s.accent_color || '#18181B';
+        return '<a class="claim-item' + (hasBuilder ? ' is-claimed' : '') + '" style="--cl-col:' + esc(col) + '" href="' + esc(href) + '"' + ext + '>' +
+          '<span class="cl-l"><i class="cl-dot" aria-hidden="true"></i><b>' + esc(cn) + '</b></span>' +
+          '<span class="cl-r">' + (hasBuilder ? ('@' + esc(s.builder.name)) : '待认领') + '</span>' +
+        '</a>';
+      }).join('');
+    }
+  }
+
   function loadHome(initial) {
     var reqP = (initial && window.__COSMOS_PREFETCH__) ? window.__COSMOS_PREFETCH__ : fetch('/api/cosmos/home', { cache: 'no-store' });
     if (initial) window.__COSMOS_PREFETCH__ = null;
@@ -1008,6 +1076,7 @@
         }
         renderHubAndFeed(starsData, highlightsData, d.telemetry, d.boss_duel);
         renderWorlds();
+        renderBuilders(d.contributors || [], starsData);
         updatePulseFeed(d.pulse);
       })
       .catch(function () {});

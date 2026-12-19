@@ -875,11 +875,130 @@ a:hover > .ni-ico-ur, button:hover > .ni-ico-ur, a:hover .ni-ico-ur { transform:
 a:hover > .ni-ico-d, button:hover > .ni-ico-d, a:hover .ni-ico-d { transform: translateY(2px); }
 
 /* 首屏渲染优化：折叠下方重卡片区启用 content-visibility，减少移动端首屏绘制与滚动卡顿 */
-#worlds, #cinema {
+#worlds, #cinema, #builders {
   content-visibility: auto;
   contain-intrinsic-size: auto 760px;
 }
+
+/* 主播专区卡片上的共建者署名小徽章 */
+.tw-cpill.is-builder {
+  background: color-mix(in srgb, var(--tw-col, #18181B) 10%, #FFFFFF);
+  border-color: color-mix(in srgb, var(--tw-col, #18181B) 32%, transparent);
+  color: var(--tw-col, #18181B);
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  transition: background .16s, transform .16s;
+}
+.tw-cpill.is-builder:hover {
+  background: color-mix(in srgb, var(--tw-col, #18181B) 17%, #FFFFFF);
+  transform: translateY(-1px);
+}
+
+/* [04] 开源共建与贡献榜 */
+.builders-grid { align-items: stretch; }
+.builders-bento, .claim-bento { display: flex; flex-direction: column; gap: 14px; }
+.builders-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+  gap: 12px;
+}
+.builder-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px;
+  border-radius: 14px;
+  background: #FFFFFF;
+  border: 1px solid var(--line);
+  transition: border-color .18s, box-shadow .18s, transform .18s;
+}
+.builder-card:hover {
+  border-color: rgba(24,24,27,0.22);
+  box-shadow: 0 10px 26px -18px rgba(15,23,42,0.28);
+  transform: translateY(-1px);
+}
+.builder-card.is-founder {
+  background: linear-gradient(135deg, #FFFFFF 0%, #FFF8F4 100%);
+  border-color: rgba(255,106,26,0.24);
+}
+.bdr-top { display: flex; align-items: center; gap: 12px; }
+.bdr-av-wrap {
+  width: 46px; height: 46px; border-radius: 50%; overflow: hidden; flex-shrink: 0;
+  border: 1.5px solid var(--line); background: var(--bg-soft);
+}
+.bdr-av-wrap img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.bdr-meta { flex: 1; min-width: 0; }
+.bdr-name-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.bdr-name { font-weight: 800; font-size: 15px; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bdr-name:hover { color: var(--accent); }
+.bdr-rank { font-size: 11px; color: var(--ink-3); font-weight: 700; }
+.bdr-role { font-size: 12px; color: var(--ink-2); margin-top: 2px; }
+.bdr-note { margin: 0; font-size: 12.5px; line-height: 1.55; color: var(--ink-2); }
+.bdr-foot {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  padding-top: 10px; border-top: 1px dashed var(--line);
+}
+.bdr-commits {
+  font-size: 11.5px; font-weight: 700; color: var(--ink-2);
+  padding: 2px 8px; border-radius: 999px; background: var(--bg-soft);
+}
+.bdr-acts { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.bdr-star-link {
+  display: inline-flex; align-items: center; gap: 3px;
+  font-size: 12px; font-weight: 700;
+  color: var(--bdr-col, var(--accent));
+  padding: 3px 9px; border-radius: 999px;
+  background: color-mix(in srgb, var(--bdr-col, #FF6A1A) 11%, #FFFFFF);
+}
+.bdr-star-link:hover { background: color-mix(in srgb, var(--bdr-col, #FF6A1A) 18%, #FFFFFF); }
+.bdr-gh-link {
+  display: inline-flex; align-items: center; gap: 2px;
+  font-size: 12px; color: var(--ink-2); font-weight: 600;
+}
+.bdr-gh-link:hover { color: var(--ink); }
+
+.claim-bar-wrap {
+  height: 7px; border-radius: 999px; background: var(--bg-soft); overflow: hidden;
+  border: 1px solid var(--line);
+}
+.claim-bar-fill {
+  height: 100%; border-radius: 999px;
+  background: linear-gradient(90deg, #FF6A1A, #3B82B6);
+  transition: width .4s ease;
+}
+.claim-roster {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.claim-item {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  padding: 8px 10px; border-radius: 10px;
+  border: 1px dashed var(--line); background: #FAFAFB;
+  font-size: 12px; color: var(--ink-2);
+  transition: border-color .16s, background .16s, transform .16s;
+}
+.claim-item:hover { border-color: rgba(24,24,27,0.28); background: #FFFFFF; transform: translateY(-1px); }
+.claim-item.is-claimed {
+  border-style: solid;
+  border-color: color-mix(in srgb, var(--cl-col, #3B82B6) 38%, transparent);
+  background: color-mix(in srgb, var(--cl-col, #3B82B6) 8%, #FFFFFF);
+  color: var(--ink);
+}
+.cl-l { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.cl-l b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; }
+.cl-dot { width: 7px; height: 7px; border-radius: 50%; background: #D4D4D8; flex-shrink: 0; }
+.claim-item.is-claimed .cl-dot { background: var(--cl-col, #3B82B6); box-shadow: 0 0 0 3px color-mix(in srgb, var(--cl-col, #3B82B6) 20%, transparent); }
+.cl-r { font-size: 11px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 82px; }
+.claim-item.is-claimed .cl-r { color: var(--cl-col, #3B82B6); font-weight: 700; }
+.claim-cta { width: 100%; justify-content: center; margin-top: auto; }
+
 @media (max-width: 760px) {
+  .builders-list { grid-template-columns: 1fr; }
+  .claim-roster { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .mob-subnav { -webkit-overflow-scrolling: touch; scroll-snap-type: x proximity; }
   .mob-subnav .ms-link { scroll-snap-align: start; min-height: 32px; display: inline-flex; align-items: center; }
   .cosmos-stage { min-height: calc(100svh - 92px); }

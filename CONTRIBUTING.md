@@ -24,12 +24,17 @@
 - `style.css`：专属视觉样式与响应式布局
 - `app.js`：前端渲染与交互逻辑
 - `cover.jpg`：默认首页卡片封面图（直接替换即可同步更新首页「主播专区」该主播的卡片封面；管理员在 `/admin` 后台上传实拍封面时会优先覆盖）
-- `card.json`（可选）：自定义首页「主播专区」卡片展示配置，无需修改首页代码即可生效：
+- `card.json`（可选）：自定义首页「主播专区」卡片展示配置与共建者署名，无需修改首页代码即可同步点亮首页卡片徽章与「开源共建贡献榜」：
   ```json
   {
     "cover": "assets/hero-summer.jpg",
     "cover_position": "50% 22%",
-    "accent_color": "#3B82B6"
+    "accent_color": "#3B82B6",
+    "builder": {
+      "name": "你的名字或GitHub ID",
+      "github": "你的GitHub用户名",
+      "note": "一句话介绍你的设计亮点"
+    }
   }
   ```
 
