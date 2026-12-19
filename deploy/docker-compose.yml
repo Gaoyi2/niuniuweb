@@ -14,13 +14,15 @@ services:
       - -c
       - shared_buffers=256MB
       - -c
-      - effective_cache_size=768MB
+      - effective_cache_size=1280MB
       - -c
-      - work_mem=8MB
+      - work_mem=6MB
       - -c
       - maintenance_work_mem=64MB
       - -c
       - max_connections=60
+      - -c
+      - max_parallel_workers_per_gather=0
       - -c
       - synchronous_commit=off
       - -c
@@ -35,7 +37,7 @@ services:
     volumes:
       - ${PG_DATA_DIR:-/opt/niuniu/pgdata}:/var/lib/postgresql/data
     restart: unless-stopped
-    mem_limit: 768m
+    mem_limit: 1536m
     logging: *default-logging
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U niuniu -d niuniu"]
