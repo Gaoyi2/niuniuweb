@@ -168,7 +168,7 @@ export async function rollupDay(db, dayStr) {
       from, to
     ),
     db.qAll(
-      `SELECT room_id, COUNT(DISTINCT uid) AS u FROM (
+      `SELECT room_id, COUNT(*) AS u FROM (
          SELECT room_id, uid FROM chats WHERE ts >= ? AND ts < ? AND uid IS NOT NULL AND uid <> '' AND is_verify = 0
          UNION
          SELECT room_id, uid FROM gifts WHERE ts >= ? AND ts < ? AND uid IS NOT NULL AND uid <> ''

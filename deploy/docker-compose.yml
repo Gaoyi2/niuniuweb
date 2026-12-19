@@ -122,5 +122,5 @@ services:
       - ../stars:/srv/stars:ro
       - ${DATA_DIR}/uploads:/srv/uploads:ro
     restart: unless-stopped
-    mem_limit: 128m
+    mem_limit: 384m
     logging: *default-logging

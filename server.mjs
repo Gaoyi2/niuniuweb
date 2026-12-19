@@ -539,7 +539,7 @@ async function collectOverviewMaps(from, to) {
       from, to
     ),
     qAll(
-      `SELECT room_id, COUNT(DISTINCT uid) AS u FROM (
+      `SELECT room_id, COUNT(*) AS u FROM (
          SELECT room_id, uid FROM chats WHERE ts >= ? AND ts < ? AND uid IS NOT NULL AND uid <> '' AND ${VERIFY_SQL_NOT}
          UNION
          SELECT room_id, uid FROM gifts WHERE ts >= ? AND ts < ? AND uid IS NOT NULL AND uid <> ''
@@ -792,7 +792,7 @@ async function computeRoomStats(roomId, from, to, prePaidRows = null) {
     ),
     Array.isArray(prePaidRows) ? Promise.resolve(prePaidRows) : queryPaidGifts('room_id = ? AND ts >= ? AND ts < ?', roomId, from, to),
     qGet(
-      `SELECT COUNT(DISTINCT uid) AS u FROM (
+      `SELECT COUNT(*) AS u FROM (
          SELECT uid FROM chats WHERE room_id = ? AND ts >= ? AND ts < ? AND uid IS NOT NULL AND uid <> '' AND ${VERIFY_SQL_NOT}
          UNION
          SELECT uid FROM gifts WHERE room_id = ? AND ts >= ? AND ts < ? AND uid IS NOT NULL AND uid <> ''
@@ -2286,7 +2286,7 @@ async function buildDigest(rawDate) {
 
     const [uniActive, uniGiftU, tcRows, dayPaidGifts, sampleMsgRows, hlRes] = await Promise.all([
       qGet(
-        `SELECT COUNT(DISTINCT uid) AS u FROM (
+        `SELECT COUNT(*) AS u FROM (
            SELECT uid FROM chats WHERE ts >= ? AND ts < ? AND uid IS NOT NULL AND uid <> '' AND ${VERIFY_SQL_NOT}
            UNION
            SELECT uid FROM gifts WHERE ts >= ? AND ts < ? AND uid IS NOT NULL AND uid <> ''
