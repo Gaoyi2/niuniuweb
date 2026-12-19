@@ -210,7 +210,7 @@
       '<div class="sm-bc-body">' +
         '<div class="sm-bc-desc">' + esc(desc) + '</div>' +
         '<div class="sm-bc-thumb">' +
-          '<img src="' + esc(c.cover_url || fallbackCover) + '" alt="' + esc(c.title) + '" loading="lazy">' +
+          '<img src="' + esc(c.cover_url || fallbackCover) + '" data-fallback="' + esc(fallbackCover) + '" alt="' + esc(c.title) + '" loading="lazy">' +
           (c.duration ? '<span class="sm-bc-dur">' + esc(c.duration) + '</span>' : '') +
         '</div>' +
       '</div>' +
@@ -408,6 +408,22 @@
     var root = ctx.root;
     if (!root || root._smBound) return;
     root._smBound = true;
+
+    root.addEventListener('error', function (e) {
+      var img = e.target;
+      if (!img || img.tagName !== 'IMG') return;
+      var src = img.getAttribute('src') || '';
+      if (!src || src.indexOf('/api/bili-cover') < 0) return;
+      var tries = Number(img.dataset.retry || 0);
+      if (tries < 2) {
+        img.dataset.retry = String(tries + 1);
+        var base = src.replace(/[&?]_r=\d+/, '');
+        var sep = base.indexOf('?') >= 0 ? '&' : '?';
+        setTimeout(function () { img.src = base + sep + '_r=' + (tries + 1); }, tries === 0 ? 800 : 2000);
+      } else if (img.dataset.fallback && img.src !== img.dataset.fallback) {
+        img.src = img.dataset.fallback;
+      }
+    }, true);
 
     root.addEventListener('input', function (e) {
       if (e.target && e.target.id === 'smMemeSearch') {

@@ -946,7 +946,8 @@ export function createCosmosService({ dataDir, log, getLiveOverviewToday, getLiv
   // ---------- B站切片全自动同步引擎 + SSRF 安全封面代理 ----------
   const BILI_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
   const BILI_ALLOWED_HOSTS = new Set(['i0.hdslb.com', 'i1.hdslb.com', 'i2.hdslb.com', 'archive.biliimg.com', 's1.hdslb.com', 's2.hdslb.com']);
-  const BILI_CONTEXT_RE = /牛牛|苏弟|苏哥|danking|蛋神|蛋总|蛋肯|虎牙|团播|解说杯|花生米|鲤鱼炫|乔乔乔大王|扎啤|邦邦|小唯|小爽|电饭煲|豆奶|米崽|护苏宝|冷库冻蛋|自游切片|瓦片君|橙留香|璀璨星光|鸭鸭蛋|牛人|egg|瓦解说/i;
+  const BILI_CONTEXT_RE = /牛牛|苏弟|苏哥|苏神|danking|蛋神|蛋总|蛋肯|蛋君王|蛋舰长|团播|解说杯|鲤鱼炫|乔乔乔大王|扎啤|电饭煲|豆奶|米崽|护苏宝|冷库冻蛋|自游切片|瓦片君|橙留香|璀璨星光|鸭鸭蛋|库巴亚西|城南一|怪人协会|瓦解说/i;
+  const BILI_BAD_TITLE_RE = /第五人格|金铲铲|云顶之弈|画皮|海克斯|永眠镇|破轮|爱哭鬼|伯千|四抓|三跑|年锦|ivl|ijl|mrc|axiz|狗头|虎牙明凯|集梦1995|下厨记|山歌集|伏特加|花生米别炸|领花生米|超自然|包桑|正恒|嘉映/i;
   const BILI_VOD_RE = /直播回放|全程录播|弹幕版\]|\[202\d-\d{2}-\d{2}/i;
 
   const BILI_STAR_RULES = {
@@ -1032,16 +1033,26 @@ export function createCosmosService({ dataDir, log, getLiveOverviewToday, getLiv
       }
     } catch {}
 
-    try {
+    async function fetchUpstreamCover(u) {
       const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 8000);
-      const upstream = await fetch(fetchUrl, {
-        signal: ctrl.signal,
-        headers: { 'User-Agent': BILI_UA, 'Referer': 'https://www.bilibili.com/' },
-      });
-      clearTimeout(timer);
+      const timer = setTimeout(() => ctrl.abort(), 10000);
+      try {
+        return await fetch(u, {
+          signal: ctrl.signal,
+          headers: { 'User-Agent': BILI_UA, 'Referer': 'https://www.bilibili.com/' },
+        });
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    try {
+      let upstream = await fetchUpstreamCover(fetchUrl);
+      if (!upstream.ok && fetchUrl !== target.toString()) {
+        upstream = await fetchUpstreamCover(target.toString());
+      }
       if (!upstream.ok) {
-        res.writeHead(502, { 'Cache-Control': 'public, max-age=60' });
+        res.writeHead(502, { 'Cache-Control': 'no-store' });
         res.end();
         return;
       }
@@ -1135,7 +1146,7 @@ export function createCosmosService({ dataDir, log, getLiveOverviewToday, getLiv
           const tag = stripBiliHtml(x.tag);
           const hay = `${title} ${rawDesc} ${author} ${tag}`;
           if (!rule.match.test(`${title} ${rawDesc}`)) continue;
-          if (!BILI_CONTEXT_RE.test(hay)) continue;
+          if (!BILI_CONTEXT_RE.test(hay) || BILI_BAD_TITLE_RE.test(`${title} ${author}`)) continue;
           const durSec = parseBiliDurSec(x.duration);
           if (durSec > 40 * 60 || BILI_VOD_RE.test(title)) continue;
           const cover = normalizeBiliCover(x.pic);

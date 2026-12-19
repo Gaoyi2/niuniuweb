@@ -993,6 +993,20 @@
       .catch(function () {});
   }
 
+  document.addEventListener('error', function (e) {
+    var img = e.target;
+    if (!img || img.tagName !== 'IMG') return;
+    var src = img.getAttribute('src') || '';
+    if (src.indexOf('/api/bili-cover') < 0) return;
+    var tries = Number(img.dataset.retry || 0);
+    if (tries < 2) {
+      img.dataset.retry = String(tries + 1);
+      var base = src.replace(/[&?]_r=\d+/, '');
+      var sep = base.indexOf('?') >= 0 ? '&' : '?';
+      setTimeout(function () { img.src = base + sep + '_r=' + (tries + 1); }, tries === 0 ? 800 : 2000);
+    }
+  }, true);
+
   loadHome(true);
   setInterval(function () { if (!document.hidden) loadHome(false); }, 15000);
 })();
