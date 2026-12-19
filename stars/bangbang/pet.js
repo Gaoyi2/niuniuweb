@@ -14,7 +14,7 @@
     C:['','抱抱！','哼，没竹子了','脸红了…','呼噜呼噜','熊猫起飞！'],
     D:['','哈哈哈哈哈','邦邦给你两拳！','才没有害羞','下把叫我','救命！我没买甲！']
   };
-  const url = key => 'url("/stars/bangbang/assets/pet-' + key + '.png")';
+  const url = key => 'url("/stars/bangbang/assets/pet-' + key + '.webp")';
   const key = 'bangbang.pet.v1';
   let mode = 'auto', mini = false, timer, drag, taps = 0, lastTap = 0;
   try {
@@ -48,12 +48,20 @@
     panel.querySelector(parent).append(btn);
     return btn;
   }
+  const panelSamples = [];
   for (const [id,name] of Object.entries(names)) {
     const b = addButton('.pet-list',name);
     b.dataset.mode = id;
     const sample = document.createElement('span');
-    sample.style.backgroundImage = url(id);
+    sample.dataset.petKey = id;
+    panelSamples.push(sample);
     b.prepend(sample);
+  }
+  let panelLoaded = false;
+  function loadPanelSamples() {
+    if (panelLoaded) return;
+    panelLoaded = true;
+    panelSamples.forEach(s => { s.style.backgroundImage = url(s.dataset.petKey); });
   }
   function updateChoices() {
     panel.querySelectorAll('[data-mode]').forEach(b => b.setAttribute('aria-pressed',b.dataset.mode === mode));
@@ -70,6 +78,7 @@
   });
   menu.onclick = () => {
     if (mini) { mini = false; save(); show(1); clampPosition(); return; }
+    loadPanelSamples();
     updateChoices();
     panel.showModal();
   };
