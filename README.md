@@ -13,11 +13,11 @@
 | 主播 | 独立站源码目录 | 线上路由 | 10 秒本地预览命令 |
 | :--- | :--- | :--- | :--- |
 | **了了** | [`stars/liaoliao/`](stars/liaoliao/) | `/star/liaoliao` | `node dev-preview.mjs` → `/star/liaoliao` |
-| **鲤鱼炫** | [`stars/liyuxuan/`](stars/liyuxuan/) | `/star/liyuxuan` | `node dev-preview.mjs` → `/star/liyuxuan` |
+| **鲤鱼炫** | [`stars/liyuxuan/`](stars/liyuxuan/) | `/star/liyuxuan` | `node dev-preview.mjs` → `/star/liyuxuan`（已由 [@LiLiangF](https://github.com/LiLiangF) 共建） |
 | **乔乔乔大王** | [`stars/qiaoqiao/`](stars/qiaoqiao/) | `/star/qiaoqiao` | `node dev-preview.mjs` → `/star/qiaoqiao` |
 | **花生米** | [`stars/huashengmi/`](stars/huashengmi/) | `/star/huashengmi` | `node dev-preview.mjs` → `/star/huashengmi` |
 | **小唯** | [`stars/xiaowei/`](stars/xiaowei/) | `/star/xiaowei` | `node dev-preview.mjs` → `/star/xiaowei` |
-| **邦邦** | [`stars/bangbang/`](stars/bangbang/) | `/star/bangbang` | `node dev-preview.mjs` → `/star/bangbang`（已由 [@cloudy-ll](https://github.com/cloudy-ll) 共建） |
+| **邦邦** | [`stars/bangbang/`](stars/bangbang/) | `/star/bangbang` | `node dev-preview.mjs` → `/star/bangbang`（已由 [@cloudy-ll](https://github.com/cloudy-ll)、[我生活费都在这了 (@cost-of-living21)](https://github.com/cost-of-living21) 共建） |
 | **凯文KING** | [`stars/kevin/`](stars/kevin/) | `/star/kevin` | `node dev-preview.mjs` → `/star/kevin` |
 | **小爽** | [`stars/xiaoshuang/`](stars/xiaoshuang/) | `/star/xiaoshuang` | `node dev-preview.mjs` → `/star/xiaoshuang` |
 

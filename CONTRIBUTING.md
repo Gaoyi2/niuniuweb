@@ -11,11 +11,11 @@
 | 主播 | 专属目录 | 线上访问路径 | 当前视觉基调 |
 | :--- | :--- | :--- | :--- |
 | **了了** | [`stars/liaoliao/`](stars/liaoliao/) | `/star/liaoliao` | 法式胶片画报站 |
-| **鲤鱼炫** | [`stars/liyuxuan/`](stars/liyuxuan/) | `/star/liyuxuan` | 暖调日杂生活志 |
+| **鲤鱼炫** | [`stars/liyuxuan/`](stars/liyuxuan/) | `/star/liyuxuan` | 暖调日杂生活志（已由 [@LiLiangF](https://github.com/LiLiangF) 共建首页） |
 | **乔乔乔大王** | [`stars/qiaoqiao/`](stars/qiaoqiao/) | `/star/qiaoqiao` | 奶油猫咖漫画站 |
 | **花生米** | [`stars/huashengmi/`](stars/huashengmi/) | `/star/huashengmi` | 日系毛绒手账站 |
 | **小唯** | [`stars/xiaowei/`](stars/xiaowei/) | `/star/xiaowei` | 樱粉豆奶云朵馆 |
-| **邦邦** | [`stars/bangbang/`](stars/bangbang/) | `/star/bangbang` | 一日四景（由 [@cloudy-ll](https://github.com/cloudy-ll) 共建） |
+| **邦邦** | [`stars/bangbang/`](stars/bangbang/) | `/star/bangbang` | 一日四景（已由 [@cloudy-ll](https://github.com/cloudy-ll)、[我生活费都在这了 (@cost-of-living21)](https://github.com/cost-of-living21) 共建） |
 | **凯文KING** | [`stars/kevin/`](stars/kevin/) | `/star/kevin` | 白蓝热血日漫站 |
 | **小爽** | [`stars/xiaoshuang/`](stars/xiaoshuang/) | `/star/xiaoshuang` | 晴空樱花日记 |
 
@@ -74,7 +74,21 @@ node dev-preview.mjs
 - `clips`：B站自动同步与水友投稿切片列表（`title`、`description`、`url`、`cover_url`、`duration`、`platform`、`author_nick`、`play_count`）
 - `gallery` / `wallpapers` / `stickers` / `fanart`：写真壁纸、表情包与二创作品列表
 - `memes`：直播间黑话词典列表（`term`、`meaning`、`category`、`example`）
-- `notes`：应援墙便签列表（`id`、`nick`、`content`、`pinned`、`likes`、`verified_chats`）
+- `notes`：应援墙便签列表（`id`、`nick`、`content`、`pinned`、`likes`、`member_verified`）
+
+> 提示：全站已切换为「水友登录 + 弹幕认证」机制，自定义留言表单**不要**再收集未认证的 `huya_uid` 输入框；已绑定虎牙的登录水友在提交后，后端会自动标记 `member_verified = 1`。
+
+### 首页直达子路由与保底模块约定
+
+宇宙首页（`/`）会直接跳转到主播独立站的以下 Hash 子路由：
+- `#/home`（或无 hash）：主播定制首页
+- `#/wall`：应援墙（首页底部应援留言卡会直接跳到这里）
+- `#/gallery`：写真画廊（首页画廊灯箱会直接跳到这里）
+- `#/clips`：名场面切片库
+- `#/archive`：档案与黑话百科
+- `#/submit`：水友投稿页
+
+如果首版 PR 只重做了首页，未定制的子页面会自动复用 `/assets/star-modules.css` & `/assets/star-modules.js` 作为保底模板，功能不受影响；如果希望从首页点进所有子页都保持视觉风格完全统一，可以在首版或后续接力 PR 中一并定制对应子页。
 
 ### 公共复用模块（可选）
 
@@ -88,7 +102,7 @@ node dev-preview.mjs
 
 为了方便站长快速审核并安全合并上线，请遵守以下约定：
 
-1. **只改目标目录**：如果你是为某位主播设计独立站，PR 中**只修改 `stars/<slug>/` 目录内的文件**，不要误改后端文件或其他主播目录。
+1. **只改目标目录**：如果你是为某位主播设计独立站，PR 中**只修改 `stars/<slug>/` 目录内的文件**，不要误改后端文件或其他主播目录。已有人共建过首页的主播站，同样欢迎后续共建者接力定制应援墙（`#/wall`）、画廊（`#/gallery`）、切片（`#/clips`）等子页，只需在 `card.json` 的 `builders` 数组末尾追加自己的署名即可。
 2. **安全与隐私**：
    - 不要引入来源不明的第三方外链 `<script>`；
    - 所有动态渲染的文本（昵称、留言、标题、弹幕）必须做 HTML 转义，防止 XSS；
