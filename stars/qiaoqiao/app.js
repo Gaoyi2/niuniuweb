@@ -1,116 +1,1313 @@
-/* 乔乔乔大王 · 奶油猫咖漫画站 — 独立分镜导航 + V2 融合精华模块 */
-(function () {
+/* 乔乔猫咖。作品使用公开静态封面并链接作者原帖。 */
+(() => {
   'use strict';
+  const $ = (id) => document.getElementById(id);
+  const view = $('view');
+  const shared = window.NiuniuStarModules;
+  const fallback = '/stars/qiaoqiao/cover.jpg';
+  const room = 'https://www.huya.com/31442620';
+  const external = 'target="_blank" rel="noopener noreferrer"';
+  const profiles = [
+    [
+      '乔乔乔大王',
+      '68982149034',
+      'MS4wLjABAAAAKy9g026pzDg8wcc07SKTKEFFx8Yir6J0CmxnU5tf9HImBs7FAKF-_k21Qo2OK-Y6',
+    ],
+    [
+      '乔乔乔小王',
+      '29427102132',
+      'MS4wLjABAAAAepfoKOQOMgf4tWUjPKI5VPi_9RTz11PeonDx_0bHuYo2BvCO2u-_hgqXTDFn6ewp',
+    ],
+  ];
+  // 视频取自大王，图文取自小王。只用对应原帖的公开静态封面。
+  const works = [
+    ['星神阿哈', '崩坏：星穹铁道', '7710214352695970149', '又在肘？'],
+    ['暮蝶', '无畏契约', '7627487146228196027', '你要啥烟'],
+    ['小猫', '造型手记', '7702728799179452901', '可是我本来就是小猫呀'],
+    ['祀', '明日方舟：终末地', '7704597722871641573', '劲爆尾杀'],
+    ['长沙站', '无畏契约', '7664104101193615098', '那颗黯淡的星星是我的故乡'],
+    ['星神阿哈', '崩坏：星穹铁道', '7707625830864462714', '武魂融合技你怕不怕'],
+    ['星神阿哈', '崩坏：星穹铁道', '7707208186051193467', '别怕，我更怕'],
+    ['星神阿哈', '崩坏：星穹铁道', '7706834484347556325', '这你能秒我？'],
+    ['星神阿哈', '崩坏：星穹铁道', '7708370171132055291', '哦咧咧哦啦啦'],
+    ['厦门', '小王的日常', '7717933619134148977', '厦门 · 旅行相册'],
+    ['成为自己', '小王的日常', '7714796472516166251', '可我还是想成为自己'],
+    ['大画家', '小王的日常', '7703779055313228218', '大画家！'],
+    ['背对背', '小王的日常', '7698685492615458171', '背对背'],
+    ['Watch me', '小王的日常', '7697242124006063845', 'Watch me'],
+    ['Oh nice', '小王的日常', '7696499411886688357', 'Ohnice'],
+    ['纳尼', '小王的日常', '7715742254886968058', '纳尼'],
+    ['破过西波哟', '小王的日常', '7716614759399226085', '破过西波哟～'],
+    ['水瓶女', '小王的日常', '7697053333156170417', '史上无敌水瓶女'],
+    ['Oh yeah', '小王的日常', '7696900203856966629', 'Ohyeah'],
+    // 已核实原作但未公开展示独立封面的条目，在作品索引中保留。
+    ['暮蝶', '无畏契约', '7620432588843221425', '好想像暮蝶这样活一次', false],
+    ['流萤', '崩坏：星穹铁道', '7605412694254559099', '祝我梦到你', false],
+    ['申鹤', '原神', '7511279489751092531', '申鹤花嫁', false],
+    ['陈千语', '明日方舟：终末地', '7601380495591743097', 'We are Falcons', false],
+    ['星', '崩坏：星穹铁道', '7541004425671216441', '谁敢和她对视三秒？', false],
+    ['知更鸟与星期日', '崩坏：星穹铁道', '7527177255639813435', '知更鸟的狂热粉丝', false],
+    ['暮蝶', '无畏契约', '7621023259882877093', '那又怎样', false],
+  ].map(([name, series, id, subtitle, cover = true]) => {
+    const daily = series === '小王的日常';
+    return {
+      name,
+      series,
+      id,
+      subtitle,
+      by: profiles[daily ? 1 : 0][0],
+      daily,
+      src: cover ? '/stars/qiaoqiao/covers/' + id + '.jpg' : '',
+      href: 'https://www.douyin.com/' + (daily ? 'note/' : 'video/') + id,
+    };
+  });
+  const dailyPhotos = works
+    .filter((w) => w.daily && w.src)
+    .map((w) => ({
+      id: -works.indexOf(w) - 1,
+      title: w.subtitle,
+      image_url: w.src,
+      kind: 'wallpaper',
+      aspect: 'mobile',
+      author_nick: w.by,
+      source_url: w.href,
+      fromShow: true,
+    }));
 
-  var SLUG = 'qiaoqiao';
-  var view = document.getElementById('ccView');
-  var liveEl = document.getElementById('ccLive');
-  var lightboxDialog = document.getElementById('lightboxDialog');
-  var lbTitle = document.getElementById('lbTitle');
-  var lbBody = document.getElementById('lbBody');
-  var toastEl = document.getElementById('ccToast');
-
-  var state = { data: null, route: 'home' };
-  var ui = { clipPlat: 'all', galFilter: 'all', memeQ: '', memeCat: 'all', openMemeId: 0, submitKind: 'clip' };
-  var toastTimer = null;
-
-  function esc(s) {
-    return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  const labels = {
+    home: '首页',
+    works: 'Cos 作品',
+    clips: '直播切片',
+    stickers: '表情包',
+    gallery: '写真相册',
+    archive: '认识乔乔',
+    wall: 'ihu 应援墙',
+    submit: '水友投稿',
+  };
+  const platforms = { bilibili: '哔哩哔哩', douyin: '抖音', huya: '虎牙', local: '站内播放' };
+  const categories = { clip: '视频切片', gallery: '写真与二创', sticker: '表情包', meme: '直播间新梗' };
+  const ui = {
+    submitKind: 'clip',
+    q: '',
+    sort: 'new',
+    plat: '',
+    limit: 12,
+    series: '全部',
+    album: '全部',
+    fav: false,
+  };
+  const favKey = 'qiaoqiao.favorites.v1';
+  let saved = new Set();
+  try {
+    const keys = JSON.parse(localStorage.getItem(favKey));
+    if (Array.isArray(keys)) saved = new Set(keys);
+  } catch {}
+  let data = { star: {}, clips: [], notes: [], wallpapers: [], stickers: [], fanart: [], memes: [] };
+  let ready = false,
+    route = 'home',
+    photoIndex = 0;
+  let slide = 0,
+    pictures = [],
+    toastTimer;
+  const esc = (v) =>
+    String(v ?? '').replace(
+      /[&<>"']/g,
+      (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
+    );
+  function url(value, backup = '') {
+    if (!value) return backup;
+    try {
+      const u = new URL(value, location.origin);
+      if (u.origin === location.origin || u.protocol === 'https:' || u.protocol === 'http:') return u.href;
+    } catch {}
+    return backup;
   }
-  function fmtDur(sec) { var s = Math.max(0, Math.round(Number(sec) || 0)); if (s <= 0) return '未开播'; if (s < 60) return '1 分钟'; var h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60); return h > 0 ? (m > 0 ? h + '小时' + m + '分' : h + '小时') : (m + ' 分钟'); }
-  function fmtInt(n) { return (Number(n) || 0).toLocaleString('zh-CN'); }
-  function toast(msg) {
-    toastEl.textContent = msg; toastEl.hidden = false;
-    if (toastTimer) clearTimeout(toastTimer);
-    toastTimer = setTimeout(function () { toastEl.hidden = true; }, 3200);
+  const num = (v) => (Number(v) || 0).toLocaleString('zh-CN');
+  const duration = (s) =>
+    s >= 3600
+      ? Math.floor(s / 3600) + ' 小时 ' + Math.floor((s % 3600) / 60) + ' 分'
+      : Math.floor((s || 0) / 60) + ' 分钟';
+  const img = (source, title = '', eager = false) =>
+    `<img src="${esc(url(source, fallback))}" alt="${esc(title)}" ${eager ? 'fetchpriority="high"' : 'loading="lazy"'}>`;
+  const empty = (text, href = '', label = '') =>
+    `<div class="empty">${esc(text)}${href ? `<a href="${href}">${label} →</a>` : ''}</div>`;
+  const heading = (title, action = '') => `<div class="row"><h2>${esc(title)}</h2>${action}</div>`;
+  const title = (label, desc = '', action = '') =>
+    `<div class="row page-title"><div><h1>${label}</h1>${desc ? `<p>${esc(desc)}</p>` : ''}</div>${action}</div>`;
+  const submit = (type) =>
+    `<a class="write" href="#/submit?type=${type}">＋ ${{ clip: '投稿切片', gallery: '投稿美图', sticker: '投表情包', meme: '补充新梗' }[type]}</a>`;
+  function toast(text) {
+    clearTimeout(toastTimer);
+    $('toast').textContent = text;
+    $('toast').hidden = false;
+    toastTimer = setTimeout(() => ($('toast').hidden = true), 3600);
   }
-  if (document.getElementById('lbClose')) document.getElementById('lbClose').onclick = function () { lightboxDialog.close(); };
-
-  function openLightbox(item) {
-    if (!lightboxDialog || !item) return;
-    lbTitle.textContent = item.title || '大图预览';
-    lbBody.innerHTML = '<img src="' + esc(item.image_url) + '" alt="' + esc(item.title) + '"><div style="margin-top:14px"><a class="cc-btn cc-btn-coral" href="' + esc(item.image_url) + '" download>下载原图<svg class="ni-ico ni-ico-d" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3.2v6.6"/><path d="M5 7.2l3 3 3-3"/><path d="M3.2 12.6h9.6"/></svg></a></div>';
-    lightboxDialog.showModal();
+  function social(detail = false) {
+    return profiles
+      .map(
+        ([
+          name,
+          no,
+          id,
+        ]) => `<a href="https://www.douyin.com/user/${id}" ${external} aria-label="抖音 ${name} ${no}">
+      <svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M13 2h4a5 5 0 0 0 5 5v4a9 9 0 0 1-5-1.5V16a7 7 0 1 1-7-7v4a3 3 0 1 0 3 3Z"/></svg>
+      <span>${name}${detail ? `<small>抖音号 ${no}</small>` : ''}</span> ↗</a>`,
+      )
+      .join('');
   }
-
-  function parseRoute() {
-    var h = (location.hash || '#/home').replace(/^#\/?/, '').split('?')[0].toLowerCase();
-    if (h === 'memes') return 'archive';
-    if (h === 'stickers') return 'clips';
-    return ['home', 'archive', 'clips', 'gallery', 'wall', 'submit'].indexOf(h) >= 0 ? h : 'home';
+  function liveStatus() {
+    const live = data.star.live;
+    const on = live?.live_status === 'ON';
+    const off = live?.live_status === 'OFF';
+    const name = on ? '直播中' : off ? '打盹中' : '状态待确认';
+    const roomBtn = `<a class="btn ${on ? 'primary' : ''}" href="${room}" ${external}>${on ? '进虎牙直播间' : '虎牙直播间'} ↗</a>`;
+    const cosBtn = `<a class="btn ${on ? '' : 'primary'}" href="#/works">看 Cos 作品 <span>→</span></a>`;
+    if ($('status')) {
+      $('status').classList.toggle('on', on);
+      $('status').textContent = name;
+      $('actions').innerHTML = on ? roomBtn + cosBtn : cosBtn + roomBtn;
+      $('roomInfo').textContent = on ? '已播 ' + duration(live.live_seconds) : '虎牙 31442620';
+    }
+    if ($('numbers'))
+      $('numbers').innerHTML =
+        `<b>${name}</b><span>今日开播 ${live ? duration(live.live_seconds) : '—'}</span><span>今日弹幕 ${live ? num(live.chats) : '—'}</span>`;
   }
-  function syncNav() {
-    document.querySelectorAll('[data-route]').forEach(function (a) {
-      a.classList.toggle('is-on', a.getAttribute('data-route') === state.route);
+  const cosPhotos = works
+    .filter((w) => !w.daily && w.src)
+    .map((w) => ({ image_url: w.src, title: w.name + ' · ' + w.subtitle }));
+  const photoDay = window.QiaoPet.photoDay;
+  let currentDay = '',
+    portraitTimer,
+    paused = matchMedia('(prefers-reduced-motion: reduce)').matches,
+    slideRequest = 0;
+  function dailyRoll() {
+    // 同日保持顺序。投稿、Cos 与写真分别抽取，再打散排列。
+    const today = photoDay();
+    let seed = Number(today.replaceAll('-', ''));
+    function shuffle(list) {
+      const a = [...list];
+      for (let i = a.length - 1; i > 0; i--) {
+        seed = (Math.imul(1664525, seed) + 1013904223) >>> 0;
+        const j = Math.floor((seed / 4294967296) * (i + 1));
+        [a[i], a[j]] = [a[j], a[i]];
+      }
+      return a;
+    }
+    const pool = shuffle([...data.wallpapers, ...data.fanart].filter((g) => url(g.image_url)));
+    const chosen = shuffle([
+      ...pool.slice(0, 2),
+      ...shuffle(cosPhotos).slice(0, 2),
+      ...shuffle(dailyPhotos).slice(0, 1),
+    ]);
+    const distinct = new Map();
+    for (const g of [...chosen, ...shuffle([...pool, ...cosPhotos, ...dailyPhotos])]) {
+      distinct.set(url(g.image_url), g);
+      if (distinct.size === 5) break;
+    }
+    if (currentDay !== today) slide = 0;
+    currentDay = today;
+    pictures = [...distinct.values()];
+    if (!pictures.length) pictures = [{ image_url: data.star.cover_url || fallback, title: '乔乔乔大王' }];
+    slide %= pictures.length;
+  }
+  function autoRoll() {
+    clearTimeout(portraitTimer);
+    if (route !== 'home' || paused || pictures.length < 2) return;
+    portraitTimer = setTimeout(() => {
+      if (route !== 'home') return;
+      if (document.hidden || document.querySelector('dialog[open]') || $('portrait')?.matches(':hover'))
+        return autoRoll();
+      showSlide((slide + 1) % pictures.length, 1);
+    }, 6200);
+  }
+  async function showSlide(i, direction = Math.sign(i - slide)) {
+    const holder = $('portrait'),
+      id = ++slideRequest;
+    const next = new Image();
+    next.alt = pictures[i].title || '惜乔';
+    next.src = url(pictures[i].image_url, fallback);
+    try {
+      await next.decode();
+    } catch {
+      if (id === slideRequest) {
+        const following = (i + 1) % pictures.length;
+        if (following !== slide) showSlide(following, 1);
+        else autoRoll();
+      }
+      return;
+    }
+    if (id !== slideRequest || holder !== $('portrait')) return;
+    slide = i;
+    updateReel();
+    const old = holder.lastElementChild;
+    holder.append(next);
+    turnPair(next, old, direction, 39);
+    view
+      .querySelectorAll('[data-slide]')
+      .forEach((btn) => btn.setAttribute('aria-pressed', String(Number(btn.dataset.slide) === slide)));
+    autoRoll();
+  }
+  function updateReel() {
+    const counter = $('frameCount');
+    if (!counter) return;
+    counter.textContent = number(slide + 1) + ' / ' + number(pictures.length);
+    view.querySelectorAll('[data-reel]').forEach((b) => {
+      const index = (slide + Number(b.dataset.reel) + pictures.length) % pictures.length;
+      const image = b.querySelector('img');
+      image.src = url(pictures[index].image_url, fallback);
+      if (!reduceMotion.matches) image.animate?.([{ opacity: 0.5 }, { opacity: 1 }], { duration: 400 });
     });
   }
+  function portrait() {
+    dailyRoll();
+    const neighbor = (offset) => pictures[(slide + offset + pictures.length) % pictures.length].image_url;
+    return `<div class="print">
+      <button class="wing wing-left film-only" data-reel="-1" aria-label="轮播上一张">${img(neighbor(-1))}</button>
+      <button class="wing wing-right film-only" data-reel="1" aria-label="轮播下一张">${img(neighbor(1))}</button>
+      <div class="reel">
+      <div class="film-only stock" aria-hidden="true"><span>▶　XI QIAO　35</span><span id="frameCount">${number(slide + 1)} / ${number(pictures.length)}</span></div>
+      <button id="portrait" aria-label="放大乔乔的照片">${img(pictures[slide].image_url, pictures[slide].title, true)}</button>
+      <button id="rollToggle" aria-label="${paused ? '播放轮播' : '暂停轮播'}">${paused ? '▶' : 'Ⅱ'}</button>
+      <span class="tape"></span>
+      <svg class="stars" aria-hidden="true" viewBox="0 0 72 92"><use href="#spark"/></svg>
+      ${pictures.length > 1 ? `<div class="dots">${pictures.map((_, i) => `<button data-slide="${i}" aria-label="第 ${i + 1} 张照片" aria-pressed="${i === slide}"></button>`).join('')}</div>` : ''}
 
-  function renderHome(d) {
-    var s = d.star;
-    var liveOn = s.live && s.live.live_status === 'ON';
-    return '<div class="cc-page">' +
-      '<div class="manga-board">' +
-        '<div class="manga-panel panel-cover">' +
-          '<img src="' + esc(s.cover_url || '/stars/qiaoqiao/cover.jpg') + '" alt="乔乔乔大王封面" fetchpriority="high">' +
-          '<span class="panel-ribbon">CAT CAFÉ · EP.01</span>' +
-          '<div class="panel-cap">' +
-            '<img src="' + esc(s.avatar_proxy) + '" alt="' + esc(s.name) + '">' +
-            '<div><strong>' + esc(s.name) + ' · 粉丝牌 ihu</strong><small>无畏契约分部核心 · 房间 ' + esc(s.room_id) + '</small></div>' +
-          '</div>' +
-        '</div>' +
-        '<div class="manga-right">' +
-          '<section class="manga-panel panel-speech">' +
-            '<span class="speech-tag">奶油猫咖 · 甜酷礼帽大王</span>' +
-            '<h1>欢迎光临乔乔的奶油猫咖分镜站！</h1>' +
-            '<p>' + esc(s.bio) + '</p>' +
-            '<div class="cc-acts">' +
-              '<a class="cc-btn cc-btn-coral" href="' + esc(s.huya_url) + '" target="_blank" rel="noopener noreferrer">前往虎牙直播间<svg class="ni-ico ni-ico-ur" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.8 11.2L11.2 4.8"/><path d="M5.8 4.8h5.4v5.4"/></svg></a>' +
-              '<a class="cc-btn cc-btn-butter" href="#/archive">新人入坑档案</a>' +
-              '<a class="cc-btn" href="#/wall">写猫咖应援便签</a>' +
-            '</div>' +
-          '</section>' +
-          '<div class="panel-stats">' +
-            '<div class="stat-cell"><div class="stat-k">今日直播时长</div><div class="stat-v">' + esc(fmtDur(s.live ? s.live.live_seconds : 0)) + '</div></div>' +
-            '<div class="stat-cell"><div class="stat-k">今日直播弹幕</div><div class="stat-v">' + fmtInt(s.live ? s.live.chats : 0) + '</div></div>' +
-            '<div class="stat-cell"><div class="stat-k">猫咖营业状态</div><div class="stat-v">' + (liveOn ? '直播中' : '打盹中') + '</div></div>' +
-          '</div>' +
-        '</div>' +
-      '</div>' +
-      window.NiuniuStarModules.renderHomeExtras(d) +
-    '</div>';
+      </div>
+      <svg class="glints film-only" aria-hidden="true" viewBox="0 0 100 110" fill="none">
+        <path fill="#ffe6ac" d="M56 2Q58 45 86 45Q58 48 56 91Q54 48 27 45Q54 44 56 2M25 55Q27 76 42 78Q27 79 25 99Q24 79 9 78Q24 76 25 55M85 59Q86 72 97 73Q86 74 85 87Q84 74 73 73Q84 72 85 59"/>
+      </svg>
+    </div>`;
   }
-
-  function render() {
-    if (!state.data || !window.NiuniuStarModules) return;
-    syncNav();
-    var d = state.data;
-    if (liveEl) {
-      var on = d.star.live && d.star.live.live_status === 'ON';
-      liveEl.classList.toggle('is-on', on);
-      liveEl.innerHTML = '<i></i>' + (on ? ('直播中 · ' + fmtDur(d.star.live.live_seconds)) : ('打盹中 · 今日弹幕 ' + fmtInt(d.star.live ? d.star.live.chats : 0)));
+  function dailyNote() {
+    const entries = data.notes.filter(
+      (n) => !n.pinned && String(n.content || '').trim() && Number.isSafeInteger(n.id),
+    );
+    const now = new Date();
+    const today = Math.floor(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) / 86400000);
+    let note;
+    try {
+      const last = JSON.parse(localStorage.getItem('qiaoqiao.dailyNote'));
+      if (last?.day === today) note = entries.find((n) => n.id === last.id);
+    } catch {}
+    // 同一天不因新增投稿跳动。撤下的留言直接从候选中移除。
+    if (!note && entries.length) {
+      note = entries[today % entries.length];
+      try {
+        localStorage.setItem('qiaoqiao.dailyNote', JSON.stringify({ day: today, id: note.id }));
+      } catch {}
     }
-    var M = window.NiuniuStarModules;
-    var html = '';
-    if (state.route === 'home') html = renderHome(d);
-    else if (state.route === 'archive') html = '<div class="cc-page">' + M.renderArchivePage(d, ui) + '</div>';
-    else if (state.route === 'clips') html = '<div class="cc-page">' + M.renderClipsPage(d, ui) + '</div>';
-    else if (state.route === 'gallery') html = '<div class="cc-page">' + M.renderGalleryPage(d, ui) + '</div>';
-    else if (state.route === 'wall') html = '<div class="cc-page">' + M.renderWallPage(d) + '</div>';
-    else if (state.route === 'submit') html = '<div class="cc-page">' + M.renderSubmitPage(d, ui) + '</div>';
-    view.innerHTML = html;
+    return note
+      ? `<a class="daily-line" href="#/wall?note=${note.id}" title="${esc(note.content)}">
+      <b>每日粉丝留言</b><span>${esc(note.content)}</span><em>@${esc(note.nick || 'ihu')}</em></a>`
+      : '<a class="daily-line" href="#/wall"><b>每日粉丝留言</b><span>写一张给惜乔的便签 →</span></a>';
+  }
+  function jumpToNote() {
+    const id = Number(new URLSearchParams(location.hash.split('?')[1]).get('note'));
+    if (!id || route !== 'wall') return;
+    const node = $('note-' + id);
+    if (node) {
+      node.classList.add('chosen');
+      node.scrollIntoView({ block: 'center', behavior: reduceMotion.matches ? 'instant' : 'smooth' });
+    }
+  }
+  function hero() {
+    return `<section class="hero">
+      <div class="copy">
+        <div class="status"><span class="flag" id="status"></span><span id="roomInfo"></span></div>
+        <h1>乔乔乔<span>大王</span>
+          <svg class="signature film-only" viewBox="0 0 240 78" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round">
+            <path d="M8 27Q30 5 37 28T75 58M69 7Q45 19 15 60M61 43Q43 65 77 41M70 32l2-2M100 37Q95 31 83 42C65 58 91 49 102 36C95 47 81 75 69 71S100 49 115 42C95 62 136 34 129 35M121 32l3-2M145 39C143 30 120 53 132 52Q139 51 148 39C136 60 165 41 166 37C154 41 149 56 162 51S166 35 165 38Q173 47 196 37M63 64Q126 54 207 58M136 65Q163 60 187 63"/>
+            <path d="M206 38C190 19 206 15 209 26C221 8 234 17 206 38Z" />
+          </svg>
+        </h1>
+        <p class="desc">ihu会一辈子陪着惜乔，猛虎王天天开心</p>
+        <div id="dailyNote">${dailyNote()}</div>
+        <div class="acts" id="actions"></div>
+        <div class="meta">${social()}</div>
+      </div>${portrait()}
+    </section>`;
   }
 
-  window.NiuniuStarModules.bindInteractions({
-    root: view,
-    slug: SLUG,
-    getData: function () { return state.data; },
-    ui: ui,
-    rerender: render,
-    toast: toast,
-    openLightbox: openLightbox,
+  function starButton(key) {
+    const marked = saved.has(key);
+    return `<button class="fav" data-save="${esc(key)}" aria-label="${marked ? '取消收藏' : '收藏'}" aria-pressed="${marked}">${marked ? '♥' : '♡'}</button>`;
+  }
+  let roleQuery = '',
+    focusId = works[0].id;
+  const exhibit = $('exhibit');
+  const number = (i) => String(i).padStart(2, '0');
+  const favoriteKey = (w) => 'cos:' + w.id;
+  const original = (w) => `<a href="${w.href}" ${external}>抖音原作 ↗</a>`;
+  function matchesWork(w) {
+    const inGroup =
+      ui.series === '全部' ||
+      ui.series === w.series ||
+      (ui.series === '我的收藏' && saved.has(favoriteKey(w)));
+    return (
+      inGroup &&
+      [w.name, w.series, w.subtitle, w.by].some((t) =>
+        t.toLowerCase().includes(roleQuery.trim().toLowerCase()),
+      )
+    );
+  }
+  function previews() {
+    return works.filter((w) => w.src && (route !== 'works' || matchesWork(w)));
+  }
+  function printCard(w) {
+    return `<article class="print-card">
+      <button data-open-work="${w.id}" aria-label="展开展品 ${esc(w.name + ' · ' + w.subtitle)}">
+        ${img(w.src, w.name + ' · ' + w.subtitle)}
+        <span><small>${esc(w.series)}</small><b>${esc(w.name)}</b></span>
+      </button>${starButton(favoriteKey(w))}
+    </article>`;
+  }
+  function stageMarkup(list) {
+    if (!list.length) return '';
+    const index = Math.max(
+      0,
+      list.findIndex((w) => w.id === focusId),
+    );
+    const w = list[index];
+    focusId = w.id;
+    const next = list[(index + 1) % list.length];
+    const third = list[(index + 2) % list.length];
+    return `<section class="showstage" aria-label="镜头里的惜乔">
+      <img class="wash" src="${w.src}" alt="">
+      <div class="showcopy">
+        <div class="edition"><i></i> XI QIAO　/　${w.daily ? 'DIARY' : 'COSPLAY'}</div>
+        <h1>镜头里的惜乔</h1>
+        <div class="workline"><strong>${esc(w.name)}</strong><span>${esc(w.series)}</span></div>
+        <p>${esc(w.subtitle)}　·　@${w.by}</p>
+        <div class="showlinks"><button data-open-work="${w.id}">⛶　沉浸观展</button>${original(w)}</div>
+      </div>
+      <div class="prints">
+        ${list.length > 2 ? `<button class="behind second" data-pick="${third.id}" aria-label="跳至 ${esc(third.subtitle)}">${img(third.src)}</button>` : ''}
+        ${list.length > 1 ? `<button class="behind" data-pick="${next.id}" aria-label="下一幅 ${esc(next.subtitle)}">${img(next.src)}</button>` : ''}
+        <button class="lead" data-open-work="${w.id}" aria-label="放大 ${esc(w.name)}">${img(w.src, w.name, true)}</button>
+      </div>
+      <div class="showcontrols">
+        <button data-step="-1" aria-label="上一幅" ${list.length === 1 ? 'disabled' : ''}>←</button>
+        <span aria-live="polite">${number(index + 1)} / ${number(list.length)}</span>
+        <button data-step="1" aria-label="下一幅" ${list.length === 1 ? 'disabled' : ''}>→</button>
+      </div>
+    </section>`;
+  }
+  function drawStage() {
+    if ($('stage')) $('stage').innerHTML = stageMarkup(previews());
+  }
+  function searchWorks() {
+    const list = works.filter(matchesWork);
+    const photoList = list.filter((w) => w.src);
+    const links = list.filter((w) => !w.src);
+    drawStage();
+    $('wallOfPrints').innerHTML =
+      (photoList.length
+        ? heading('光影相册 · ' + photoList.length) +
+          `<div class="contact-sheet">${photoList.map(printCard).join('')}</div>`
+        : '') +
+      (links.length
+        ? heading('更多往期原作') +
+          `<div class="grid">${links.map((w) => `<div class="index-work"><a href="${w.href}" ${external}><b>${esc(w.name)} ↗</b><small>${esc(w.subtitle)}</small></a>${starButton(favoriteKey(w))}</div>`).join('')}</div>`
+        : '') +
+      (list.length
+        ? ''
+        : empty(
+            ui.series === '我的收藏' && !roleQuery
+              ? '点一下封面上的爱心，把喜欢的作品留在这里。'
+              : '没有匹配的作品。试试其他角色或系列。',
+          ));
+  }
+  function worksPage() {
+    const tabs = ['全部', ...new Set(works.map((w) => w.series)), '我的收藏'];
+    return (
+      `<div id="stage"></div><div class="filters exhibit-filters">
+      <input type="search" id="roleSearch" placeholder="搜索角色、系列或作品" aria-label="搜索 Cos 作品" value="${esc(roleQuery)}">
+      ${filters(tabs, ui.series, 'series')}</div>
+      <div id="wallOfPrints"></div>` +
+      heading('在抖音找到乔乔') +
+      `<div class="social">${social(true)}</div>`
+    );
+  }
+  function theater() {
+    const list = previews();
+    if (!list.length) {
+      exhibit.close();
+      return;
+    }
+    const i = Math.max(
+      0,
+      list.findIndex((x) => x.id === focusId),
+    );
+    const w = list[i];
+    focusId = w.id;
+    $('showroom').innerHTML = `<img class="wash" src="${w.src}" alt="">
+      <div class="ex-top">镜头里的惜乔　 /　 ${number(i + 1)} · ${number(list.length)}</div>
+      <figure>${img(w.src, w.name + ' · ' + w.subtitle, true)}</figure>
+      <div class="ex-info"><div aria-live="polite"><strong>${esc(w.name)}</strong>　${esc(w.series)}
+      <p>${esc(w.subtitle)} · @${w.by}</p></div>
+      ${starButton(favoriteKey(w))}${original(w)}</div>
+      <div class="filmstrip">${list.map((x) => `<button data-pick="${x.id}" aria-label="切换到 ${esc(x.subtitle)}" aria-pressed="${x === w}">${img(x.src)}</button>`).join('')}</div>`;
+    if (!exhibit.open) exhibit.showModal();
+    const strip = exhibit.querySelector('.filmstrip'),
+      current = strip.querySelector('[aria-pressed=true]');
+    strip.scrollLeft = current.offsetLeft - (strip.clientWidth - current.offsetWidth) / 2;
+    exhibit.querySelectorAll('[data-step]').forEach((b) => (b.disabled = list.length === 1));
+  }
+  const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  function appear(el, distance = 12) {
+    if (!el || reduceMotion.matches || !el.animate) return;
+    el.animate(
+      [
+        { opacity: 0.3, transform: `translateX(${distance}px)` },
+        { opacity: 1, transform: 'translateX(0)' },
+      ],
+      { duration: 285, easing: 'cubic-bezier(.22, .72, .25, 1)' },
+    );
+  }
+
+  const easeOut = 'cubic-bezier(.22,.75,.18,1)';
+  // 旧画面保留到新图解码完毕，快速连翻时只显示最后一次选择。
+  const turns = new WeakMap();
+  async function turnPair(next, old, direction, distance = 70) {
+    const host = next.parentElement;
+    const last = turns.get(host);
+    last?.animation?.cancel();
+    last?.old?.remove();
+    if (!direction || !old || reduceMotion.matches || !next.animate) {
+      old?.remove();
+      return;
+    }
+    const turn = { old };
+    turns.set(host, turn);
+    old.inert = true;
+    old.setAttribute('aria-hidden', 'true');
+    old.classList.add('turn-out');
+    if (old.parentElement !== host) host.append(old);
+    const image = next.matches('img') ? next : next.querySelector('.lead img,img');
+    if (image && !image.complete) {
+      next.style.opacity = '0';
+      try {
+        await image.decode();
+      } catch {}
+      next.style.opacity = '';
+    }
+    if (turns.get(host) !== turn || !next.isConnected || reduceMotion.matches) {
+      old.remove();
+      return;
+    }
+    const offset = direction * Math.min(distance, host.clientWidth * 0.19);
+    const timing = { duration: 340, easing: easeOut, fill: 'both' };
+    const exit = old.animate(
+      [
+        { opacity: 1, translate: '0 0' },
+        { opacity: 0, translate: `${-offset * 0.8}px 0` },
+      ],
+      timing,
+    );
+    turn.animation = next.animate(
+      [
+        { opacity: 0, translate: `${offset}px 0` },
+        { opacity: 1, translate: '0 0' },
+      ],
+      timing,
+    );
+    try {
+      await turn.animation.finished;
+    } catch {
+    } finally {
+      old.remove();
+      exit.cancel();
+      turn.animation.cancel();
+      if (turns.get(host) === turn) turns.delete(host);
+    }
+  }
+
+  // 观察卡片进出视口，不拦截滚轮或触屏的原生惯性。
+  const cards = '.grid > *, .contact-sheet > *, .photo, .milestone';
+  function enableReveals() {
+    if (!window.IntersectionObserver) return;
+    const sides = new WeakMap();
+    const observer = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        const el = entry.target;
+        if (!entry.isIntersecting) {
+          sides.set(el, entry.boundingClientRect.bottom <= 0 ? -1 : 1);
+          continue;
+        }
+        const from = sides.get(el);
+        sides.delete(el);
+        if (!from || !el.isConnected || reduceMotion.matches || document.hidden || !el.animate) continue;
+        el.animate(
+          [
+            { opacity: 0.45, translate: `0 ${from * 16}px` },
+            { opacity: 1, translate: '0 0' },
+          ],
+          { duration: 325, easing: easeOut },
+        );
+      }
+    });
+    function track(node, added) {
+      if (node.nodeType !== 1) return;
+      const visit = (el) => {
+        if (added) observer.observe(el);
+        else {
+          observer.unobserve(el);
+          sides.delete(el);
+        }
+      };
+      if (node.matches(cards)) visit(node);
+      node.querySelectorAll(cards).forEach(visit);
+    }
+    new MutationObserver((records) => {
+      for (const r of records) {
+        r.removedNodes.forEach((n) => track(n, false));
+        r.addedNodes.forEach((n) => track(n, true));
+      }
+    }).observe(view, { childList: true, subtree: true });
+  }
+  enableReveals();
+  const pagesInOrder = Array.from(document.querySelectorAll('.nav a'), (a) => a.hash.slice(2));
+  const pageIndex = (page) => pagesInOrder.indexOf(page === 'stickers' ? 'clips' : page);
+  function cycle(n, pick) {
+    const list = previews();
+    if (list.length < 2) return;
+    const current = list.findIndex((w) => w.id === focusId);
+    const target = pick ? list.findIndex((w) => w.id === pick) : (current + n + list.length) % list.length;
+    if (target < 0 || target === current) return;
+    const direction = Math.sign(n || target - current);
+    const full = exhibit.open;
+    const area = full ? $('showroom') : $('stage');
+    const selector = full ? 'figure' : '.prints';
+    const previous = area.querySelector(selector);
+    const strip = area.querySelector('.filmstrip');
+    const activeStep = document.activeElement?.dataset.step;
+    focusId = list[target].id;
+    if (full) theater();
+    else drawStage();
+    const fresh = area.querySelector(selector);
+    if (strip) {
+      const nextStrip = area.querySelector('.filmstrip');
+      const left = nextStrip.scrollLeft;
+      nextStrip.scrollLeft = strip.scrollLeft;
+      nextStrip.scrollTo({ left, behavior: reduceMotion.matches ? 'instant' : 'smooth' });
+      if (pick) nextStrip.querySelector('[aria-pressed=true]').focus({ preventScroll: true });
+    } else if (activeStep)
+      area.querySelector('[data-step="' + activeStep + '"]')?.focus({ preventScroll: true });
+    turnPair(fresh, previous, direction, full ? 110 : 62);
+    appear(area.querySelector(full ? '.ex-info > div' : '.workline'), direction * 14);
+    const wash = area.querySelector('.wash');
+    if (wash?.animate && !reduceMotion.matches)
+      wash.animate([{ opacity: 0.35 }, { opacity: 1 }], { duration: 350 });
+  }
+
+  function showClick(e) {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.dataset.openWork) {
+      focusId = b.dataset.openWork;
+      theater();
+    } else if (b.dataset.pick) {
+      cycle(0, b.dataset.pick);
+    } else if (b.dataset.step) cycle(Number(b.dataset.step));
+    else if (exhibit.open && b.dataset.save) {
+      save(b);
+      if (exhibit.open) theater();
+    }
+  }
+  view.addEventListener('click', showClick);
+  exhibit.addEventListener('click', showClick);
+  exhibit.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      e.preventDefault();
+      cycle(e.key === 'ArrowLeft' ? -1 : 1);
+    }
   });
 
-  window.addEventListener('hashchange', function () { state.route = parseRoute(); render(); window.scrollTo({ top: 0, behavior: 'instant' }); });
-  state.route = parseRoute();
-  fetch('/api/cosmos/star/' + SLUG, { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (d) { state.data = d; render(); }).catch(function () {});
+  // 通过同一手势识别器处理相片、展台与顶层栏目。避开浏览器边缘返回、横向列表、视频和表单。
+  function swipeOn(root) {
+    let start = null,
+      suppressClickUntil = 0;
+    root.addEventListener(
+      'touchstart',
+      (e) => {
+        start = null;
+        if (e.touches.length !== 1) return;
+        const p = e.touches[0],
+          el = e.target;
+        if (p.clientX < 24 || p.clientX > innerWidth - 24) return;
+        let go;
+        if (el.closest('#portrait'))
+          go = (n) => showSlide((slide + n + pictures.length) % pictures.length, n);
+        else if (el.closest('.prints,#showroom figure')) go = (n) => cycle(n);
+        else if (el.closest('#full')) go = step;
+        else if (
+          root === view &&
+          !el.closest('a,button,video,input,select,textarea,summary,.filters,.filmstrip,[contenteditable]')
+        ) {
+          const i = pageIndex(route);
+          if (i >= 0)
+            go = (n) => {
+              if (pagesInOrder[i + n]) location.hash = '#/' + pagesInOrder[i + n];
+            };
+        }
+        if (go) start = { x: p.clientX, y: p.clientY, go };
+      },
+      { passive: true },
+    );
+    root.addEventListener(
+      'touchcancel',
+      () => {
+        start = null;
+      },
+      { passive: true },
+    );
+    root.addEventListener(
+      'touchend',
+      (e) => {
+        if (!start) return;
+        const { x, y, go } = start;
+        start = null;
+        const dx = e.changedTouches[0].clientX - x,
+          dy = e.changedTouches[0].clientY - y;
+        if (Math.abs(dx) < 48 || Math.abs(dx) < Math.abs(dy) * 1.65) return;
+        suppressClickUntil = performance.now() + 380;
+        go(dx > 0 ? -1 : 1);
+      },
+      { passive: true },
+    );
+    root.addEventListener(
+      'click',
+      (e) => {
+        if (e.detail && performance.now() < suppressClickUntil) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+        }
+      },
+      true,
+    );
+  }
+  [view, exhibit, $('light')].forEach(swipeOn);
+
+  $('leaveShow').onclick = () => exhibit.close();
+  exhibit.addEventListener('close', () => {
+    $('showroom').replaceChildren();
+    if (route === 'works') searchWorks();
+    else if (route === 'home')
+      view.querySelectorAll('.print-card .fav').forEach((b) => (b.outerHTML = starButton(b.dataset.save)));
+  });
+
+  function filters(options, current, type) {
+    return `<div class="filters">${options.map((v) => `<button data-${type}="${esc(v)}" aria-pressed="${v === current}">${esc(v)}</button>`).join('')}</div>`;
+  }
+
+  const videoKey = (c) => 'clip:' + c.id;
+  function clip(c, short = '') {
+    const href = esc(url(c.url, '#/clips'));
+    const isVideo = /\.(mp4|webm)(?:[?#]|$)/i.test(c.url);
+    const caption = esc(c.title);
+    const action = isVideo ? 'download' : external;
+    const cover = c.cover_url || data.star.cover_url;
+    const media = isVideo
+      ? `<video controls playsinline preload="none" poster="${esc(url(cover, fallback))}" src="${href}"></video>`
+      : `<a href="${href}" ${external} aria-label="播放 ${caption}">${img(cover)}${c.duration ? `<time>${esc(c.duration)}</time>` : ''}</a>`;
+    return `<article class="clip">
+      <div class="thumb">${media}${starButton(videoKey(c))}</div>
+      <div class="caption">
+        <a href="${href}" ${action} title="${caption}">${esc(short || c.title)}${isVideo ? ' ↓' : ''}</a>
+        <small>${esc(platforms[c.platform] || '视频')} · ${esc(c.author_nick || '水友')}${c.member_verified ? ' ✓' : ''}${c.play_count ? ' · ' + num(c.play_count) + ' 播放' : ''}</small>
+      </div>
+    </article>`;
+  }
+  function selectedClips() {
+    const selections = [
+      ['BV19ZU5zzERj', '乔乔带你看杭州的初雪'],
+      ['BV1X6UizhEDU', '乔乔乔大王 · Snowman'],
+      ['BV15rmRzSEzN', '看 DANKING 模仿视频，笑到停不下'],
+    ];
+    const picks = new Map(
+      data.clips
+        .filter((c) => c.featured)
+        .slice(0, 3)
+        .map((c) => [c, '']),
+    );
+    selections.forEach(([id, short]) => {
+      const c = data.clips.find((v) => v.bvid === id || v.url?.endsWith(id));
+      if (c) picks.set(c, short);
+    });
+    for (const item of data.clips) {
+      if (picks.size >= 3) break;
+      if (!picks.has(item)) picks.set(item, '');
+    }
+    return [...picks]
+      .slice(0, 3)
+      .map(([c, short]) => clip(c, short))
+      .join('');
+  }
+  function clipsPage(stickers = false) {
+    const sources = [...new Set(data.clips.map((c) => c.platform).filter(Boolean))];
+    const tabs = `<div class="row tabs"><div><a href="#/clips" ${!stickers ? 'aria-current="page"' : ''}>直播切片</a><a href="#/stickers" ${stickers ? 'aria-current="page"' : ''}>表情包</a></div>
+      ${submit(stickers ? 'sticker' : 'clip')}</div>`;
+    if (stickers) return tabs + galleryGrid(data.stickers, true);
+    return (
+      tabs +
+      `<div class="filters">
+      <input id="search" type="search" placeholder="搜标题或作者" aria-label="搜索切片" value="${esc(ui.q)}">
+      ${sources.length > 1 ? `<select id="platform" aria-label="选择平台"><option value="">全部平台</option>${sources.map((p) => `<option value="${esc(p)}" ${ui.plat === p ? 'selected' : ''}>${esc(platforms[p] || p)}</option>`).join('')}</select>` : ''}
+      <select id="sort" aria-label="切片排序"><option value="new">最新发布</option><option value="hot" ${ui.sort === 'hot' ? 'selected' : ''}>播放最多</option></select>
+      <button id="favorites" aria-pressed="${ui.fav}">♡ 我的收藏</button><button id="random">随机看一条</button>
+    </div><div id="results"></div>`
+    );
+  }
+  function matches() {
+    const q = ui.q.trim().toLowerCase();
+    return data.clips
+      .filter(
+        (c) =>
+          (!ui.plat || c.platform === ui.plat) &&
+          (!ui.fav || saved.has(videoKey(c))) &&
+          [c.title, c.author_nick].some((x) =>
+            String(x || '')
+              .toLowerCase()
+              .includes(q),
+          ),
+      )
+      .sort((a, b) =>
+        ui.sort === 'hot'
+          ? b.play_count - a.play_count
+          : (b.pub_ts || b.created_at) - (a.pub_ts || a.created_at),
+      );
+  }
+  function results() {
+    const list = matches();
+    $('random').disabled = !list.length;
+    $('results').innerHTML = list.length
+      ? `<div class="grid">${list
+          .slice(0, ui.limit)
+          .map((c) => clip(c))
+          .join(
+            '',
+          )}</div>${list.length > ui.limit ? `<button class="btn more" id="more">再看 ${Math.min(list.length - ui.limit, 12)} 条 ↓</button>` : ''}`
+      : empty(ui.fav ? '还没有符合条件的收藏。点一下视频封面上的爱心吧。' : '没找到切片，试试别的关键词。');
+  }
+  function galleryGrid(items, sticker = false) {
+    if (!items.length)
+      return empty('这里还没有作品。', '#/submit?type=' + (sticker ? 'sticker' : 'gallery'), '来投第一张');
+    return `<div class="${sticker ? 'stickers' : 'masonry'}">${items
+      .map(
+        (g) => `<article class="photo">
+      <button data-sm-lb="${Number(g.id)}" aria-label="查看大图 ${esc(g.title)}">${img(g.image_url, g.title)}</button>
+      <div><span><b>${esc(g.title)}</b><small>@${esc(g.author_nick || '水友')}${g.member_verified ? ' ✓' : ''}</small></span>
+        ${sticker ? `<button data-sm-copy="${esc(url(g.image_url))}">复制</button>` : ''}
+        <a href="${esc(url(g.image_url))}" download ${g.fromShow ? '' : `data-sm-dl="${Number(g.id)}"`}>保存 ↓</a>${g.fromShow ? `<a href="${esc(g.source_url)}" ${external}>原帖 ↗</a>` : ''}
+      </div></article>`,
+      )
+      .join('')}</div>`;
+  }
+  const orientations = new Map();
+  function orientation(image) {
+    const ratio = image.naturalWidth / image.naturalHeight;
+    return ratio === 1 ? 'square' : ratio < 1 ? 'mobile' : 'desktop';
+  }
+  view.addEventListener(
+    'load',
+    (e) => {
+      const el = e.target;
+      if (el.tagName !== 'IMG' || el.dataset.fallback || !el.closest('[data-sm-lb],#portrait,.profile'))
+        return;
+      const before = orientations.get(el.src);
+      const aspect = orientation(el);
+      orientations.set(el.src, aspect);
+      if (route === 'gallery' && before !== aspect && ['横屏壁纸', '竖屏写真'].includes(ui.album)) {
+        if (!photos().some((g) => url(g.image_url) === el.src)) render();
+      }
+    },
+    true,
+  );
+  function photos() {
+    if (route === 'stickers') return data.stickers;
+    if (route === 'home')
+      return [
+        ...pictures,
+        ...data.wallpapers.filter((g) => !pictures.some((p) => p.image_url === g.image_url)),
+      ];
+    const album = [...data.wallpapers, ...dailyPhotos, ...data.fanart];
+    if (ui.album === '小王的日常') return dailyPhotos;
+    return album.filter(
+      (g) =>
+        ui.album === '全部' ||
+        (ui.album === '粉丝二创'
+          ? g.kind === 'fanart'
+          : g.kind !== 'fanart' &&
+            ((orientations.get(url(g.image_url)) || g.aspect) === 'mobile') === (ui.album === '竖屏写真')),
+    );
+  }
+  function galleryPage() {
+    return (
+      title('乔乔的相册', '照片、壁纸，还有 ihu 的二创。', submit('gallery')) +
+      filters(['全部', '小王的日常', '横屏壁纸', '竖屏写真', '粉丝二创'], ui.album, 'album') +
+      galleryGrid(photos())
+    );
+  }
+  function lightbox(item, direction = 0) {
+    const list = photos();
+    photoIndex = list.findIndex((g) => g.image_url === item.image_url);
+    if (photoIndex < 0) return;
+    $('caption').textContent = item.title || '乔乔的相册';
+    const previous = direction ? $('full').cloneNode(false) : null;
+    if (previous) previous.removeAttribute('id');
+    $('full').alt = $('caption').textContent;
+    $('full').src = $('download').href = url(item.image_url, fallback);
+    if (item.id > 0) $('download').dataset.smDl = Number(item.id);
+    else delete $('download').dataset.smDl;
+    $('prev').disabled = $('next').disabled = list.length < 2;
+    if (!$('light').open) $('light').showModal();
+    turnPair($('full'), previous, direction, 98);
+    if (direction) appear($('caption'), direction * 10);
+  }
+  function step(offset) {
+    const list = photos();
+    if (list.length > 1) {
+      lightbox(list[(photoIndex + list.length + offset) % list.length], offset);
+    }
+  }
+  $('prev').onclick = () => step(-1);
+  $('next').onclick = () => step(1);
+  $('close').onclick = () => $('light').close();
+  $('light').addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowRight') step(1);
+    if (e.key === 'ArrowLeft') step(-1);
+  });
+  $('light').addEventListener('click', (e) => {
+    if (e.target === $('light')) $('light').close();
+    if (e.target.dataset.smDl)
+      fetch('/api/cosmos/gallery/' + Number(e.target.dataset.smDl) + '/download', { method: 'POST' }).catch(
+        () => {},
+      );
+  });
+  function announcementText(text) {
+    // 原仓库的固定欢迎语随主题切换，其他公告原文保留。
+    if (text !== '欢迎光临乔乔的奶油猫咖星球！快来投稿你珍藏的表情包和神回切片吧。') return esc(text);
+    return `<span class="cafe-only">${esc(text)}</span><span class="film-only">欢迎来到惜乔放映室，来投稿你珍藏的表情包和直播切片吧。</span>`;
+  }
+  function notices() {
+    const items = data.star.notices || [];
+    return (
+      items
+        .map((n) => {
+          const href = n.link?.startsWith('#/') ? n.link : url(n.link);
+          return `<div class="notice"><b>${esc(n.date)} · ${esc(n.kind)}</b><p>${announcementText(n.text)}</p>${href ? `<a href="${esc(href)}">${esc(n.link_text || '查看')} →</a>` : ''}</div>`;
+        })
+        .join('') || empty('暂时没有新公告。')
+    );
+  }
+  function archive() {
+    const s = data.star;
+    return (
+      title('认识乔乔') +
+      `<section class="profile">
+      ${img(s.cover_url, '乔乔乔大王', true)}
+      <div><h2>乔乔乔大王</h2>
+      <p>20 岁，Coser，也是无畏契约主播。镜头前的她可以是暮蝶，也可以是流萤。回到直播间，她会看着一段模仿视频笑个不停，也会认真聊起和 ihu 在一起的日子。</p>
+      <p>粉丝牌 <b>ihu</b>　·　${esc(s.schedule_text || '开播时间以虎牙为准')}</p>
+      <div id="numbers"></div>
+      <div class="acts"><a href="${room}" class="btn primary" ${external}>虎牙 31442620 ↗</a><a href="#/works" class="btn">翻翻作品集</a></div></div>
+    </section><div class="social">${social(true)}</div>` +
+      heading('小站公告') +
+      notices() +
+      heading('直播间梗百科', submit('meme')) +
+      (data.memes.length
+        ? `<input id="memeSearch" type="search" placeholder="搜索梗名、分类或释义" aria-label="搜索梗百科">
+      <div id="glossary">${data.memes.map((m) => `<details><summary>${esc(m.term)} <small>${esc(m.category)}</small></summary><p>${esc(m.meaning)}</p><p>${esc(m.example)}</p></details>`).join('')}</div><p hidden id="noMeme">没有匹配的词条。</p>`
+        : empty('还没有人写下第一个梗。', '#/submit?type=meme', '补充一条')) +
+      (s.milestones?.length
+        ? heading('一路走来') +
+          `<div class="grid">${s.milestones.map((x) => `<div class="milestone"><small>${esc(x.date)}</small><h3>${esc(x.title)}</h3><p>${esc(x.desc)}</p></div>`).join('')}</div>`
+        : '')
+    );
+  }
+  function notes(list) {
+    return list.length
+      ? `<div class="grid notes">${list
+          .map(
+            (n) => `<article class="note" id="note-${Number(n.id)}">
+      ${n.pinned ? '<b>站长置顶</b>' : ''}<p>${esc(n.content)}</p>
+      <div><small>@${esc(n.nick)}${n.member_verified ? ' ✓ 已认证虎牙' : ''}</small>
+      <button data-like="${Number(n.id)}" ${n.liked ? 'disabled' : ''}>♥ ${num(n.likes)}</button></div>
+    </article>`,
+          )
+          .join('')}</div>`
+      : empty('还没有便签，来写第一张吧。');
+  }
+  function wall() {
+    return (
+      title('ihu 应援墙', '今天想对乔乔说什么？') +
+      `<form id="smWallForm" class="paper">
+        <input name="nick" aria-label="昵称" maxlength="24" placeholder="你的昵称" required>
+        <textarea name="content" aria-label="给乔乔的便签" placeholder="写下想和乔乔分享的心情…" maxlength="240" rows="3" required></textarea>
+        <div class="row"><small>发布后，昵称和留言将公开展示。</small><button class="btn primary">贴上便签</button></div>
+      </form>` +
+      notes(data.notes)
+    );
+  }
+  function submission() {
+    // 复用全站字段和上传压缩逻辑，类型由 URL 决定，便于分享和返回。
+    const template = document.createElement('template');
+    template.innerHTML = shared.renderSubmitPage(data, ui);
+    const form = template.content.querySelector('form');
+    form.className = 'paper';
+    form.querySelectorAll('.sm-field').forEach((f, i) => {
+      const input = f.querySelector('input,select,textarea');
+      input.id = 'field' + i;
+      f.querySelector('label').htmlFor = input.id;
+    });
+    const file = form.querySelector('input[type=file]');
+    if (file) file.insertAdjacentHTML('afterend', '<img id="filePreview" hidden alt="所选图片预览">');
+    return `<div class="submission">${title('投给惜乔', '请分享自己的作品，或已获得授权的内容。')}
+      <div class="filters">${Object.entries(categories)
+        .map(
+          ([key, name]) =>
+            `<a href="#/submit?type=${key}" ${ui.submitKind === key ? 'aria-current="page"' : ''}>${name}</a>`,
+        )
+        .join('')}</div>
+      ${form.outerHTML}</div>`;
+  }
+  function bulletin() {
+    const list = data.star.notices || [];
+    const first = list.find((n) => n.kind === '请假') || list[0];
+    if (!first) return '';
+    return `<details class="bulletin"><summary><b><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="2" aria-hidden="true"><path d="M3 10v5h5l11 4V5L8 10ZM6 15l2 6h3l-2-6M22 10v4"/></svg><span class="film-only">放映公告</span><span class="cafe-only">猫咖公告</span></b><span>${first.kind === '请假' ? '请假 · ' : ''}${announcementText(first.text)}</span><em>全部 ${list.length}⌄</em></summary>${notices()}</details>`;
+  }
+  function home() {
+    return (
+      bulletin() +
+      hero() +
+      `<div class="row tabs"><div><h2>精选切片</h2><a href="#/stickers">表情包</a></div><a href="#/clips">全部切片 →</a></div>
+      <div class="grid">${selectedClips() || empty('暂时没有可用切片。')}</div>` +
+      heading('乔乔的 Cos 作品集', '<a href="#/works">更多角色 →</a>') +
+      `<div class="contact-sheet home-sheet">${works.slice(0, 3).map(printCard).join('')}</div>` +
+      (data.wallpapers.length
+        ? heading('相册里的乔乔', '<a href="#/gallery">全部照片 →</a>') +
+          `<div class="grid snaps">${data.wallpapers
+            .slice(0, 3)
+            .map((g) => `<button data-sm-lb="${Number(g.id)}">${img(g.image_url, g.title)}</button>`)
+            .join('')}</div>`
+        : '') +
+      heading('ihu 应援墙', '<a href="#/wall">写张便签 →</a>') +
+      notes(data.notes.filter((n) => !n.pinned).slice(0, 3))
+    );
+  }
+
+  let objectUrl;
+  function releaseImage() {
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
+    objectUrl = null;
+  }
+  function render() {
+    releaseImage();
+    const pages = {
+      home,
+      works: worksPage,
+      archive,
+      wall,
+      submit: submission,
+      clips: () => clipsPage(),
+      stickers: () => clipsPage(true),
+      gallery: galleryPage,
+    };
+    slideRequest++;
+    view.dataset.page = route;
+    view.innerHTML = pages[route]();
+    autoRoll();
+    if (route === 'clips') results();
+    if (route === 'works') searchWorks();
+    liveStatus();
+    if (route === 'submit' && $('smSubmitForm').elements.kind) {
+      const select = $('smSubmitForm').elements.kind;
+      select
+        .closest('.sm-field')
+        .insertAdjacentHTML(
+          'afterend',
+          '<div class="sm-field"><label for="aspect">图片方向</label><select id="aspect" name="aspect"><option value="desktop">横屏</option><option value="mobile">竖屏</option><option value="square">方形</option></select></div>',
+        );
+      $('aspect').value = select.value === 'sticker' ? 'square' : 'desktop';
+    }
+  }
+  function navigate() {
+    if (exhibit.open) exhibit.close();
+    if ($('light').open) $('light').close();
+    const [path, params] = location.hash.replace(/^#\/?/, '').split('?');
+    route = path === 'memes' ? 'archive' : Object.hasOwn(labels, path) ? path : 'home';
+    const kind = new URLSearchParams(params).get('type');
+    ui.submitKind = Object.hasOwn(categories, kind) ? kind : 'clip';
+    document.title =
+      labels[route] +
+      ' · 乔乔乔大王 | ' +
+      (document.documentElement.dataset.scene === 'cinema' ? '惜乔放映室' : '乔乔猫咖');
+    document.querySelectorAll('header a').forEach((a) => {
+      if (a.hash === '#/' + (route === 'stickers' ? 'clips' : route)) a.setAttribute('aria-current', 'page');
+      else a.removeAttribute('aria-current');
+    });
+    render();
+    window.scrollTo(0, 0);
+    jumpToNote();
+    if (path === 'memes') $('memeSearch')?.scrollIntoView();
+  }
+  function updateList() {
+    ui.limit = 12;
+    results();
+  }
+  view.addEventListener('input', (e) => {
+    const target = e.target;
+    if (target.id === 'search') {
+      ui.q = target.value;
+      updateList();
+    }
+    if (target.id === 'roleSearch') {
+      roleQuery = target.value;
+      searchWorks();
+    }
+    if (target.id === 'memeSearch') {
+      const items = [...view.querySelectorAll('details')];
+      items.forEach(
+        (d) => (d.hidden = !d.textContent.toLowerCase().includes(target.value.trim().toLowerCase())),
+      );
+      $('noMeme').hidden = items.some((d) => !d.hidden);
+    }
+  });
+  view.addEventListener('change', (e) => {
+    const el = e.target;
+    if (el.id === 'sort') {
+      ui.sort = el.value;
+      updateList();
+    }
+    if (el.id === 'platform') {
+      ui.plat = el.value;
+      updateList();
+    }
+    if (el.type === 'file') {
+      releaseImage();
+      const preview = $('filePreview');
+      const file = el.files[0];
+      preview.hidden = true;
+      el.setCustomValidity('');
+      if (!file) return;
+      if (
+        file.size > 8 * 1024 * 1024 ||
+        !['image/jpeg', 'image/webp', 'image/gif', 'image/png'].includes(file.type)
+      ) {
+        el.setCustomValidity('请选用 8 MB 以内的 JPG、PNG、WebP 或 GIF 图片。');
+        el.reportValidity();
+        return;
+      }
+      objectUrl = URL.createObjectURL(file);
+      preview.onload = () => {
+        preview.hidden = false;
+        if ($('aspect')) $('aspect').value = orientation(preview);
+      };
+      preview.onerror = () => {
+        el.setCustomValidity('无法打开这张图片。');
+        el.reportValidity();
+      };
+      preview.src = objectUrl;
+    }
+  });
+  function save(button) {
+    const key = button.dataset.save;
+    if (saved.has(key)) saved.delete(key);
+    else saved.add(key);
+    try {
+      localStorage.setItem(favKey, JSON.stringify([...saved]));
+      toast(saved.has(key) ? '已收藏到这台设备' : '已取消收藏');
+    } catch {
+      toast('浏览器未开启本地存储，收藏仅在本次打开期间有效。');
+    }
+    if (route === 'works' && ui.series === '我的收藏') render();
+    else if (route === 'clips' && ui.fav) results();
+    else {
+      const active = saved.has(key);
+      button.setAttribute('aria-pressed', String(active));
+      button.setAttribute('aria-label', active ? '取消收藏' : '收藏');
+      button.textContent = active ? '♥' : '♡';
+    }
+  }
+  async function like(button) {
+    button.disabled = true;
+    const id = Number(button.dataset.like);
+    try {
+      const res = await fetch('/api/cosmos/wall/' + id + '/like', { method: 'POST' });
+      const result = await res.json();
+      if (!res.ok || !result.ok) throw new Error(result.error || '点赞失败');
+      const note = data.notes.find((n) => Number(n.id) === id);
+      if (note) Object.assign(note, { liked: true, likes: result.likes });
+      button.textContent = '♥ ' + num(result.likes);
+    } catch (error) {
+      button.disabled = false;
+      toast(error.message);
+    }
+  }
+  view.addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    const d = b.dataset;
+    if (d.smLb && Number(d.smLb) < 0) {
+      const photo = dailyPhotos.find((g) => g.id === Number(d.smLb));
+      if (photo) lightbox(photo);
+    } else if (d.save) save(b);
+    else if (d.like) like(b);
+    else if (d.series) {
+      ui.series = d.series;
+      render();
+      appear($('wallOfPrints'));
+    } else if (d.album) {
+      ui.album = d.album;
+      render();
+      appear(view.querySelector('.masonry'));
+    } else if (d.reel) {
+      const n = Number(d.reel);
+      showSlide((slide + n + pictures.length) % pictures.length, n);
+    } else if (d.slide !== undefined) {
+      showSlide(Number(d.slide));
+    } else if (b.id === 'rollToggle') {
+      paused = !paused;
+      b.textContent = paused ? '▶' : 'Ⅱ';
+      b.setAttribute('aria-label', paused ? '播放轮播' : '暂停轮播');
+      autoRoll();
+    } else if (b.id === 'portrait') lightbox(photos()[slide]);
+    else if (b.id === 'favorites') {
+      ui.fav = !ui.fav;
+      b.setAttribute('aria-pressed', String(ui.fav));
+      updateList();
+    } else if (b.id === 'more') {
+      ui.limit += 12;
+      results();
+    } else if (b.id === 'random') {
+      const list = matches();
+      const item = list[Math.floor(Math.random() * list.length)];
+      if (item) {
+        $('results').innerHTML =
+          `<div class="random"><div class="row"><h2>乔乔猫选中了这条</h2><button id="backList">返回列表</button></div>${clip(item)}</div>`;
+      }
+    } else if (b.id === 'backList') results();
+  });
+  view.addEventListener(
+    'error',
+    (e) => {
+      const el = e.target;
+      if (el.tagName !== 'IMG' || el.id === 'filePreview' || el.dataset.fallback) return;
+      el.dataset.fallback = '1';
+      if (el.src.includes('/api/bili-cover')) {
+        el.dataset.fallback = location.origin + fallback;
+        return;
+      }
+      el.src = fallback;
+    },
+    true,
+  );
+  $('up').onclick = () => window.scrollTo({ top: 0, behavior: reduceMotion.matches ? 'instant' : 'smooth' });
+  shared.bindInteractions({
+    root: view,
+    slug: 'qiaoqiao',
+    getData: () => data,
+    ui,
+    rerender: render,
+    toast,
+    openLightbox: lightbox,
+  });
+  let loading = false;
+  async function refresh() {
+    if (loading) return;
+    loading = true;
+    try {
+      const res = await fetch('/api/cosmos/star/qiaoqiao', {
+        cache: 'no-store',
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!res.ok) throw new Error('load');
+      const fresh = await res.json();
+      if (fresh.star?.slug !== 'qiaoqiao') throw new Error('invalid');
+      $('network').hidden = true;
+      window.QiaoPet.setAlbum(
+        [...(fresh.wallpapers || []), ...dailyPhotos].map((g) => url(g.image_url)).filter(Boolean),
+      );
+      if (!ready) {
+        Object.assign(data, fresh);
+        ready = true;
+        // 首次响应到达前，用户可能已开始填写表单。
+        if (route === 'wall') {
+          const form = $('smWallForm');
+          render();
+          $('smWallForm').replaceWith(form);
+          jumpToNote();
+        } else if (route !== 'submit' && route !== 'works') render();
+      } else {
+        data.star.live = fresh.star.live;
+        const changed = JSON.stringify(data.star.notices) !== JSON.stringify(fresh.star.notices);
+        data.star.notices = fresh.star.notices;
+        if (route === 'home' && changed) {
+          const previous = view.querySelector('.bulletin');
+          if (!previous) view.insertAdjacentHTML('afterbegin', bulletin());
+          else if (!previous.open) previous.outerHTML = bulletin();
+        }
+        if (route === 'home' && !$('light').open && currentDay !== photoDay()) {
+          data.wallpapers = fresh.wallpapers || [];
+          data.fanart = fresh.fanart || [];
+          render();
+        }
+        if (Array.isArray(fresh.notes) && route === 'home') {
+          data.notes = fresh.notes;
+          if ($('dailyNote')) $('dailyNote').innerHTML = dailyNote();
+        }
+        liveStatus();
+      }
+    } catch {
+      $('network').hidden = false;
+      $('network').innerHTML = '暂时无法更新直播数据。 <button id="retry">重新连接</button>';
+      $('retry').onclick = refresh;
+      data.star.live = null;
+      liveStatus();
+    } finally {
+      loading = false;
+    }
+  }
+  let transition;
+  function changePage() {
+    transition?.skipTransition();
+    const to = location.hash.slice(2).split('?')[0];
+    const direction = Math.sign(pageIndex(to) - pageIndex(route)) || 1;
+    document.documentElement.style.setProperty('--page-shift', direction * 36 + 'px');
+    if (reduceMotion.matches || exhibit.open || $('light').open || document.hidden) {
+      navigate();
+      return;
+    }
+    if (!document.startViewTransition) {
+      navigate();
+      appear(view, direction * 28);
+      return;
+    }
+    const goal = location.hash;
+    const t = document.startViewTransition(() => {
+      if (location.hash === goal) navigate();
+    });
+    transition = t;
+    // 视口变化或连续切页时浏览器会跳过快照，路由更新仍然生效。
+    t.ready.catch((error) => {
+      if (!['AbortError', 'InvalidStateError'].includes(error.name)) console.error(error);
+    });
+    t.finished.finally(() => {
+      if (transition === t) transition = null;
+    });
+  }
+  window.addEventListener('hashchange', changePage);
+  window.QiaoPet.setAlbum(
+    dailyPhotos.map((g) => url(g.image_url)),
+    true,
+  );
+  navigate();
+  refresh();
+  setInterval(() => {
+    if (!document.hidden) refresh();
+  }, 90000);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) refresh();
+  });
 })();
