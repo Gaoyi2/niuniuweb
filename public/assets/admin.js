@@ -259,6 +259,24 @@
         : '<div class="a-empty">暂无隐私隐藏记录。收到水友不愿公开展示的申请时，在此填入其虎牙 UID 即可全站隐藏。</div>') +
     '</div>';
 
+    var bili = P.bili_sync || {};
+    var biliHist = Array.isArray(bili.history) ? bili.history : [];
+    var trigLabel = { auto: '定时 2h', boot: '重启补扫', manual: '手动触发' };
+    blocks += '<div class="a-card"><h2>B站切片自动同步记录（每 2 小时持久调度）<span>' +
+      (bili.last_sync_at ? ('上次：' + fmtTime(bili.last_sync_at)) : '尚未记录') +
+      ' · <button type="button" class="a-btn a-btn-soft a-btn-sm" data-bili-sync="" style="margin-left:6px">立即同步全员</button></span></h2>' +
+      (biliHist.length
+        ? '<div class="a-list">' + biliHist.slice(0, 8).map(function (h) {
+            return '<div class="a-item"><div class="a-item-main">' +
+              '<div class="a-item-head"><span class="a-chip ' + (h.ok ? 'is-hot' : '') + '">' + esc(trigLabel[h.trigger] || h.trigger || '自动') + '</span>' +
+              '<span class="a-chip">' + esc(h.target === 'all' ? '全员 8 位主播' : starNameOf(h.target)) + '</span>' +
+              '<span>' + fmtTime(h.at) + '</span></div>' +
+              '<div class="a-item-sub">' + (h.ok ? ('同步成功：新增 ' + (h.added || 0) + ' 条，更新 ' + (h.updated || 0) + ' 条') : ('同步异常：' + esc(h.error || '未知错误'))) + '</div>' +
+            '</div></div>';
+          }).join('') + '</div>'
+        : '<div class="a-empty">服务重启满 10 秒后若距上次同步已超 2 小时将自动补扫并记录在此。</div>') +
+    '</div>';
+
     var takedowns = Array.isArray(P.takedowns) ? P.takedowns : [];
     if (takedowns.length) {
       blocks += '<div class="a-card"><h2>已下架内容（可恢复上架或彻底删除） <span>' + takedowns.length + '</span></h2><div class="a-list">' +

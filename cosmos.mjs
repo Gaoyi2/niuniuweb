@@ -995,10 +995,46 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
     }
   }
 
+  const BILI_SYNC_INTERVAL_MS = 2 * 3600 * 1000;
   let biliSyncRunning = false;
   let lastBiliSyncAt = 0;
 
-  async function syncBiliClips(targetSlug = '') {
+  async function getBiliSyncMeta() {
+    try {
+      const [rAt, rHist] = await Promise.all([
+        db.qGet("SELECT value FROM meta WHERE key = 'bili_last_sync_at'"),
+        db.qGet("SELECT value FROM meta WHERE key = 'bili_sync_history'"),
+      ]);
+      const at = Number(rAt && rAt.value) || lastBiliSyncAt || 0;
+      const history = safeJsonParse(rHist && rHist.value, []);
+      return {
+        last_sync_at: at,
+        interval_ms: BILI_SYNC_INTERVAL_MS,
+        history: Array.isArray(history) ? history.slice(0, 20) : [],
+      };
+    } catch {
+      return { last_sync_at: lastBiliSyncAt || 0, interval_ms: BILI_SYNC_INTERVAL_MS, history: [] };
+    }
+  }
+
+  async function recordBiliSyncRun(entry) {
+    try {
+      const cur = await getBiliSyncMeta();
+      const nextHist = [entry, ...cur.history].slice(0, 20);
+      await db.qRun(
+        "INSERT INTO meta(key, value) VALUES ('bili_sync_history', ?) ON CONFLICT(key) DO UPDATE SET value = EXCLUDED.value",
+        JSON.stringify(nextHist)
+      );
+      if (entry.ok) {
+        await db.qRun(
+          "INSERT INTO meta(key, value) VALUES ('bili_last_sync_at', ?) ON CONFLICT(key) DO UPDATE SET value = EXCLUDED.value",
+          String(entry.at)
+        );
+      }
+    } catch {}
+  }
+
+  async function syncBiliClips(targetSlug = '', trigger = 'auto') {
     if (biliSyncRunning) return { ok: false, error: '同步正在进行中，请稍候' };
     biliSyncRunning = true;
     try {
@@ -1116,24 +1152,49 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
 
       lastBiliSyncAt = Date.now();
       invalidateHomeCache();
-      if (log) log('info', `bili sync done: added=${added} updated=${updated}`);
+      await recordBiliSyncRun({
+        at: lastBiliSyncAt,
+        trigger,
+        target: targetSlug || 'all',
+        ok: true,
+        added,
+        updated,
+      });
+      if (log) log(`[bili-sync] trigger=${trigger} target=${targetSlug || 'all'} added=${added} updated=${updated}`);
       return { ok: true, added, updated, per_star: perStar, synced_at: lastBiliSyncAt };
     } catch (e) {
-      if (log) log('warn', `bili sync error: ${e.message}`);
-      return { ok: false, error: String(e.message || e) };
+      const errMsg = String(e && e.message || e);
+      await recordBiliSyncRun({
+        at: Date.now(),
+        trigger,
+        target: targetSlug || 'all',
+        ok: false,
+        added: 0,
+        updated: 0,
+        error: errMsg.slice(0, 120),
+      });
+      if (log) log(`[bili-sync] error trigger=${trigger}: ${errMsg}`);
+      return { ok: false, error: errMsg };
     } finally {
       biliSyncRunning = false;
     }
   }
 
-  // 启动 6 秒后若站内暂无 B站切片则自动补齐，之后每 2 小时静默增量同步
+  // 启动 10 秒后检查数据库持久化记录：若空库或距上次同步已满 2 小时则自动补扫，不再因重启重置倒计时
   const biliBootTimer = setTimeout(async () => {
     try {
-      const cnt = Number(((await db.qGet("SELECT COUNT(*) AS c FROM clips WHERE source = 'bili_auto' AND status = 'approved'")) || {}).c) || 0;
-      if (cnt < 6) await syncBiliClips();
+      const [cntRow, meta] = await Promise.all([
+        db.qGet("SELECT COUNT(*) AS c FROM clips WHERE source = 'bili_auto' AND status = 'approved'"),
+        getBiliSyncMeta(),
+      ]);
+      const cnt = Number(cntRow && cntRow.c) || 0;
+      const elapsed = Date.now() - (Number(meta.last_sync_at) || 0);
+      if (cnt < 6 || !meta.last_sync_at || elapsed >= BILI_SYNC_INTERVAL_MS) {
+        await syncBiliClips('', 'boot');
+      }
     } catch {}
-  }, 6000);
-  const biliSyncTimer = setInterval(() => { syncBiliClips(); }, 2 * 3600 * 1000);
+  }, 10000);
+  const biliSyncTimer = setInterval(() => { syncBiliClips('', 'auto'); }, BILI_SYNC_INTERVAL_MS);
 
   // 定期清理孤儿上传文件（数据库不再引用且超过 1 小时的 /uploads/* 文件）
   async function cleanupOrphanUploads(minAgeMs = 3600 * 1000) {
@@ -1533,9 +1594,10 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
       ].sort((a, b) => (Number(b.created_at) || 0) - (Number(a.created_at) || 0)).slice(0, 30);
 
       const approvedCount = filt(aNotes).length + filt(aMemes).length + filt(aClips).length + filt(aGal).length;
-      const [activeBans, hiddenUids] = await Promise.all([
+      const [activeBans, hiddenUids, biliSync] = await Promise.all([
         db.qAll('SELECT ip_hash, reason, banned_by, expires_at, created_at FROM banned_ips WHERE expires_at > ? ORDER BY created_at DESC LIMIT 40', Date.now()),
         db.qAll('SELECT uid, nick, reason, added_by, created_at FROM hidden_uids ORDER BY created_at DESC LIMIT 100'),
+        getBiliSyncMeta(),
       ]);
       sendJson(res, 200, {
         total: notes.length + memes.length + clips.length + gallery.length,
@@ -1546,6 +1608,7 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
         takedowns,
         active_bans: activeBans,
         hidden_uids: hiddenUids,
+        bili_sync: biliSync,
       });
       return true;
     }
@@ -1983,7 +2046,7 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
         sendJson(res, 403, { error: '无权同步该主播切片' });
         return true;
       }
-      const result = await syncBiliClips(targetSlug);
+      const result = await syncBiliClips(targetSlug, 'manual');
       if (result.ok) {
         await addAudit(admin, 'sync_bili', 'clips', targetSlug || 'all', `added=${result.added} updated=${result.updated}`);
       }
