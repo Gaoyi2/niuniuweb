@@ -41,7 +41,11 @@
   }
   function syncNav() {
     document.querySelectorAll('[data-route]').forEach(function (a) {
-      a.classList.toggle('is-on', a.getAttribute('data-route') === state.route);
+      var on = a.getAttribute('data-route') === state.route;
+      a.classList.toggle('is-on', on);
+      if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+      // 手机底栏没有「投稿」，它的入口在应援墙里
+      a.classList.toggle('is-near', state.route === 'submit' && a.getAttribute('data-route') === 'wall');
     });
   }
 
@@ -60,6 +64,7 @@
   function render() {
     syncNav();
     home.hidden = state.route !== 'home';
+    if (!home.hidden) dayCycle.loadPhoto(document.documentElement.dataset.theme);
     document.body.classList.toggle('inside', home.hidden);
     if (state.data) {
       const html = pages[state.route](state.data, ui);
@@ -92,7 +97,7 @@
   const choices = document.querySelectorAll('[data-choice]');
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   function setTheme(key) {
-    dayCycle.loadPhoto(key);
+    if (parseRoute() === 'home') dayCycle.loadPhoto(key);
     dayCycle.apply(key);
     document.querySelector('.greeting').textContent = greetings[key];
     document.querySelectorAll('.portrait').forEach(img => img.setAttribute('aria-hidden', !img.classList.contains(key)));
@@ -143,6 +148,7 @@
       if (!data.star) throw new Error('缺少主播资料');
       data.star = BangbangPages.correct(data.star);
       BangbangHome.today(data.star.live ?? null);
+      if (data.star.live) BangbangPet.live(data.star.live.live_status === 'ON');
       if (!state.data || state.route === 'home') {
         state.data = data;
         render();
@@ -169,14 +175,19 @@
   });
   document.querySelector('.scroll-hint').onclick = () =>
     document.querySelector('.m-today').scrollIntoView({block: 'start', behavior: reduced.matches ? 'auto' : 'smooth'});
-  window.addEventListener('load', () => {
-    const rest = () => Object.keys(greetings).forEach(key => dayCycle.loadPhoto(key));
-    window.requestIdleCallback ? requestIdleCallback(rest, {timeout: 4000}) : setTimeout(rest, 1500);
-  });
+  // 另外三景等访客动了鼠标或手指再取，不和首屏抢网速；一直没动就过会儿再取
+  const rest = () => { if (!home.hidden) Object.keys(greetings).forEach(key => dayCycle.loadPhoto(key)); };
+  ['pointermove', 'pointerdown', 'keydown'].forEach(type => addEventListener(type, rest, {passive: true}));
+  window.addEventListener('load', () => setTimeout(rest, 8000));
   BangbangWorks.watch(render);
   state.route = parseRoute();
   load();
+  // 首页每分钟刷新；别的页面三分钟看一次开播了没，不重画
+  let ticks = 0;
   setInterval(() => {
-    if (!document.hidden && state.route === 'home') load();
+    if (!document.hidden && (state.route === 'home' || ++ticks % 3 === 0)) load();
   }, 60000);
+  const onScroll = () => document.body.classList.toggle('scrolled', scrollY > 24);
+  addEventListener('scroll', onScroll, {passive: true});
+  onScroll();
 })();

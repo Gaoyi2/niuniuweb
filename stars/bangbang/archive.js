@@ -131,7 +131,7 @@ window.BangbangArchive = (() => {
     const card = view.querySelector('[data-flip]');
     card.addEventListener('click', event => {
       const button = event.target.closest('[data-flip-btn]');
-      if (event.target.closest('a') || (!button && !matchMedia('(max-width:860px)').matches) || String(getSelection())) return;
+      if (event.target.closest('a') || (!button && !matchMedia('(max-width:980px)').matches) || String(getSelection())) return;
       const back = !card.classList.contains('is-back');
       flip(card, back);
       if (button) card.querySelector(back ? '.a-back .a-flip' : '.a-front .a-flip').focus({preventScroll: true});

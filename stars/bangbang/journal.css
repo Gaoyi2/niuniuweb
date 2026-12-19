@@ -69,7 +69,7 @@ body:not(.inside) #bbView{position:relative;z-index:3;margin-top:0}
 
 /* 动效：错落入场，悬停轻轻抬起 */
 @media(prefers-reduced-motion:no-preference){
- .rise{opacity:0;translate:0 26px;transition:opacity .9s ease calc(var(--i,0) * .13s),translate 1.1s var(--ease) calc(var(--i,0) * .13s)}
+ .rise{opacity:0;translate:0 12px;transition:opacity .4s ease calc(var(--i,0) * .13s),translate .4s var(--ease) calc(var(--i,0) * .13s)}
  .rise.is-in{opacity:1;translate:0 0}
  .m-frame,.m-today,.m-shot{transition-property:opacity,translate,transform,rotate,box-shadow}
  .m-shot .m-frame,.m-first .m-frame{transition:transform .6s var(--ease),box-shadow .6s}
@@ -112,6 +112,8 @@ body{background:radial-gradient(circle,color-mix(in srgb,var(--accent) 26%,trans
 .reel img{position:static;display:block;height:auto;aspect-ratio:1.2;border-radius:1px}
 .reel span{position:static;display:block;height:auto;padding:3px 0 5px;background:none;border-radius:0;text-align:center;color:var(--print-ink);font:400 15px var(--hand)}
 body #bbView{width:min(90%,1160px)}
+/* 两侧给桌宠留出站的地方，正文不会跑到它底下 */
+@media(min-width:861px){body #bbView{width:min(100% - 240px,1160px)}}
 
 .m-today{position:relative;width:fit-content;max-width:100%;margin:34px 4% 0 auto;padding:24px 34px 22px;background:var(--note-c);box-shadow:var(--lift);font:400 clamp(21px,1.9vw,27px)/1.5 var(--hand);rotate:-1.8deg;text-wrap:balance}
 .m-today::before{content:"";position:absolute;right:26px;top:-14px;width:104px;height:27px;background:var(--tape);clip-path:var(--torn);rotate:5deg}
@@ -123,7 +125,7 @@ body #bbView{width:min(90%,1160px)}
 .m-head p{margin:0 0 17px;color:var(--ink-dim);font:500 17px var(--serif)}
 .m-head .m-link{margin:0 0 11px auto}
 .m-row{display:flex;justify-content:center}
-.m-shot{position:relative;flex:0 1 356px;margin:0 -5px;padding:13px 13px 0;background:var(--print);box-shadow:var(--lift);border-radius:2px;rotate:var(--r);transition:opacity .9s ease calc(var(--i) * .13s),translate 1.1s var(--ease) calc(var(--i) * .13s),rotate .6s var(--ease),transform .6s var(--ease)}
+.m-shot{position:relative;flex:0 1 356px;margin:0 -5px;padding:13px 13px 0;background:var(--print);box-shadow:var(--lift);border-radius:2px;rotate:var(--r);transition:opacity .4s ease calc(var(--i) * .13s),translate .4s var(--ease) calc(var(--i) * .13s),rotate .6s var(--ease),transform .6s var(--ease)}
 .m-shot:nth-child(1){--r:-4deg}
 .m-shot:nth-child(2){--r:2.5deg;margin-top:34px}
 .m-shot:nth-child(3){--r:-1.6deg;margin-top:-6px}
@@ -140,7 +142,7 @@ body #bbView{width:min(90%,1160px)}
 @media(min-width:1001px){
  .m-words{max-width:none;display:grid;grid-template-columns:minmax(0,1fr) 262px;gap:0 62px;align-items:center;padding:0 34px 0 0}
  .m-words .m-h2{grid-column:1/-1}
- .m-sticky{display:block;position:relative;margin-top:26px;padding:34px 24px 18px;background:var(--note-c);box-shadow:var(--lift);rotate:3.5deg;transition:opacity .9s ease .26s,translate 1.1s var(--ease) .26s,transform .6s var(--ease)}
+ .m-sticky{display:block;position:relative;margin-top:26px;padding:34px 24px 18px;background:var(--note-c);box-shadow:var(--lift);rotate:3.5deg;transition:opacity .4s ease .26s,translate .4s var(--ease) .26s,transform .6s var(--ease)}
  .m-sticky::before{content:"";position:absolute;left:34%;top:-14px;width:88px;height:27px;background:var(--tape);clip-path:var(--torn);rotate:-4deg}
  .m-sticky:hover{transform:translateY(-8px) rotate(-2deg)}
  .m-sticky-t{display:block;color:var(--ink-dim);font:400 17px var(--hand)}
@@ -228,7 +230,46 @@ h1{position:relative;width:fit-content}
 @keyframes run{0%{stroke-dashoffset:.12;opacity:1}23%{opacity:1}24%,100%{stroke-dashoffset:-1.02;opacity:0}}
 @keyframes runen{0%,22%{stroke-dashoffset:.12;opacity:0}23%,46%{opacity:1}48%,100%{stroke-dashoffset:-1.02;opacity:0}}
 
-/* 内页页眉：不叠在照片上，跟着纸面走 */
-.inside header{position:relative}
+/* ---- 页眉：一直在顶上，滚动后变成毛玻璃 ---- */
+html{scroll-padding:84px 0 24px}
+body header{position:fixed;z-index:20;transition:height .3s}
+body header::before{transition:opacity .3s}
+body header::after{content:"";position:absolute;z-index:-1;inset:0;pointer-events:none;background:color-mix(in srgb,var(--bg) 74%,transparent);backdrop-filter:blur(16px) saturate(1.3);-webkit-backdrop-filter:blur(16px) saturate(1.3);box-shadow:0 1px 0 color-mix(in srgb,var(--line) 70%,transparent);opacity:0;transition:opacity .3s}
+.scrolled header{height:64px}
+.scrolled header::before{opacity:0}
+.scrolled header::after{opacity:1}
+.site-links{transition:opacity .25s,visibility .25s}
+.scrolled .site-links{opacity:0;visibility:hidden}
 .inside header::before{display:none}
-.inside #bbView{margin-top:56px}
+.inside main{padding-top:84px}
+.inside #bbView{margin-top:56px;min-height:calc(100svh - 150px)}
+nav i{font-style:normal}
+.tab-ico{display:none}
+
+/* ---- 页脚 ---- */
+body footer{display:block;margin:64px auto 44px;padding:0 20px;text-align:center;font-size:14px;line-height:1.9;color:var(--ink-dim)}
+footer p{margin:0}
+footer .foot-links{margin-top:8px;color:var(--ink)}
+footer a{display:inline-block;padding:5px 3px}
+footer .foot-admin{font-size:12px;color:var(--ink-dim)}
+
+/* ---- 手机和小平板：导航变成底栏，右边那格是桌宠待的地方 ---- */
+@media(max-width:860px){
+ :root{--bar:calc(64px + env(safe-area-inset-bottom,0px))}
+ html{scroll-padding:72px 0 calc(var(--bar) + 16px)}
+ body{padding-bottom:var(--bar)}
+ body header,.scrolled header{height:60px;padding-top:0;flex-wrap:nowrap}
+ .inside main{padding-top:60px}
+ body nav{position:fixed;z-index:1;inset:auto 0 0;width:auto;height:var(--bar);padding:0 84px env(safe-area-inset-bottom,0px) 4px;display:grid;grid-template-columns:repeat(5,1fr);gap:0;background:color-mix(in srgb,var(--bg) 90%,transparent);backdrop-filter:blur(16px) saturate(1.3);-webkit-backdrop-filter:blur(16px) saturate(1.3);box-shadow:0 -1px 0 var(--line)}
+ body nav a{display:flex;height:64px;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:12.5px;line-height:1.3;opacity:1;color:var(--ink-dim);white-space:nowrap}
+ body nav :is(.is-on,.is-near){color:var(--accent-strong);font-weight:700}
+ body nav .is-on::after{display:none}
+ nav i,nav .nav-submit{display:none!important}
+ .tab-ico{display:block;width:23px;height:23px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+ body nav :is(.is-on,.is-near) .tab-ico{fill:var(--accent-soft)}
+ #fullPhoto{top:72px}
+ #bbToast{bottom:calc(var(--bar) + 16px);width:max-content;max-width:88vw}
+ /* 打字时把底栏和桌宠让开，键盘上面只留表单 */
+ body:has(textarea:focus,input:not([type=radio],[type=file]):focus) :is(nav,#companion){display:none}
+}
+@media(max-width:350px){body nav{padding-right:78px}body nav a{font-size:11.5px}}

@@ -65,8 +65,11 @@ window.BangbangWorks = (() => {
     return filter === 'all' ? all : all.filter(g => filter === 'fanart' ? g.kind === 'fanart'
       : g.kind === 'wallpaper' && (g.aspect === 'mobile') === (filter === 'mobile'));
   }
+  // 打开写真集先看到的两张：不等数据，直接先下
+  const first = groups.dawn.slice(0, 2);
+  if (/^#\/?gallery/.test(location.hash)) first.forEach(id => { const img = new Image(); img.fetchPriority = 'high'; img.src = small(id); });
   const shot = (id, i) => ({ratio: photos[id].ratio || 1.333, html: `<button type="button" class="g-shot rise" style="--i:${i}" data-shot="${id}" aria-label="看大图：${photos[id].text}">
-    <img src="${small(id)}" width="640" height="${Math.round(640 * (photos[id].ratio || 1.333))}" alt="${photos[id].text}" loading="lazy" decoding="async"><span>${photos[id].text}</span></button>`});
+    <img src="${small(id)}" width="640" height="${Math.round(640 * (photos[id].ratio || 1.333))}" alt="${photos[id].text}" ${first.includes(id) ? 'fetchpriority="high"' : 'loading="lazy"'} decoding="async"><span>${photos[id].text}</span></button>`});
   const more = {ratio: .75, html: `<a class="g-more rise" style="--i:2" href="#/submit?kind=gallery"><b>深夜的照片<wbr>还不多</b><span>手里有好看的，贴一张上来</span><i aria-hidden="true"></i></a>`};
   const work = g => ({ratio: g.aspect === 'mobile' ? 1.5 : g.aspect === 'square' ? 1 : .62, html: `<article class="g-shot rise">
     <button type="button" class="c-look" data-sm-lb="${Number(g.id)}" aria-label="看大图：${esc(g.title)}"><img src="${esc(g.image_url)}" alt="${esc(g.title)}" loading="lazy" decoding="async"></button>

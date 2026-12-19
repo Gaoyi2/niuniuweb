@@ -53,7 +53,7 @@ window.BangbangWall = (() => {
   }
 
   // ---- 瀑布流：一列一串，新便签总是接在最短的那一串下面 ----
-  const columns = () => innerWidth >= 1180 ? 4 : innerWidth >= 900 ? 3 : innerWidth >= 600 ? 2 : 1;
+  const columns = () => innerWidth >= 1280 ? 4 : innerWidth >= 960 ? 3 : innerWidth >= 600 ? 2 : 1;
   let notes = [], cols = 0;
   const seen = new Set();
   function hang(box) {
@@ -110,7 +110,11 @@ window.BangbangWall = (() => {
       settle(form, true);
     });
     // 公共模块发布成功后会清空表单，借这个时机把便签收起来
-    form.addEventListener('reset', () => setTimeout(() => { check(); toggle(false); }));
+    form.addEventListener('reset', () => setTimeout(() => {
+      check();
+      toggle(false);
+      BangbangPet.cheer('贴上啦！邦邦会看到的');
+    }));
   }
   function settle(form = document.getElementById('smWallForm'), busy = false) {
     if (!form) return;

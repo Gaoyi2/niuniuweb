@@ -8,7 +8,7 @@
 /* 串起一列便签的细线 */
 .w-col::before{content:"";position:absolute;z-index:-1;left:50%;top:var(--sag);bottom:90px;width:2px;background:var(--ink-dim);opacity:.45}
 
-.w-note{position:relative;margin-bottom:58px;padding:36px 24px 16px;background:var(--note-a);box-shadow:var(--lift);transform-origin:50% -8px;rotate:var(--r,0deg);transition:opacity .9s ease calc(var(--i,0)*.1s),translate 1.1s var(--ease) calc(var(--i,0)*.1s),transform .6s var(--ease),rotate .6s var(--ease)}
+.w-note{position:relative;margin-bottom:58px;padding:36px 24px 16px;background:var(--note-a);box-shadow:var(--lift);transform-origin:50% -8px;rotate:var(--r,0deg);transition:opacity .4s ease calc(var(--i,0)*.1s),translate .4s var(--ease) calc(var(--i,0)*.1s),transform .6s var(--ease),rotate .6s var(--ease)}
 .w-note[data-tone="1"]{background:var(--note-b)}
 .w-note[data-tone="2"]{background:var(--note-c)}
 .w-note[data-tone="3"]{background:var(--accent-soft)}
@@ -40,7 +40,7 @@
 .w-open{display:flex;flex-direction:column;align-items:center;justify-content:center;width:100%;min-height:196px;padding:38px 20px 20px;text-align:center;color:var(--ink)}
 .w-open[hidden]{display:none}
 .w-open b{font:800 25px/1.4 var(--serif)}
-.w-open span{font:400 17px/1.5 var(--hand);color:var(--ink-dim)}
+.w-open span{text-wrap:balance;font:400 17px/1.5 var(--hand);color:var(--ink-dim)}
 .w-open i{position:relative;width:34px;height:34px;margin-bottom:8px;color:var(--accent-strong);transition:rotate .5s var(--ease)}
 .w-open i::before,.w-open i::after{content:"";position:absolute;left:50%;top:3px;bottom:3px;width:3px;margin-left:-1.5px;border-radius:3px;background:currentColor;rotate:4deg}
 .w-open i::after{rotate:93deg}
