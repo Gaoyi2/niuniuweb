@@ -114,45 +114,34 @@
 
   <template id="clipTemplate">
     <li>
-      <button type="button" class="clip" aria-haspopup="dialog">
+      <a class="clip">
         <span class="clip-art">
           <img alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">
           <span class="clip-length"></span>
         </span>
         <span class="video-title"></span>
         <span class="video-meta"></span>
-      </button>
+      </a>
     </li>
   </template>
 
   <template id="replayTemplate">
     <li>
-      <button type="button" class="replay" aria-haspopup="dialog">
+      <a class="replay">
         <time></time>
         <span class="replay-info">
           <span class="video-title"></span>
           <span class="video-meta"></span>
         </span>
         <span class="replay-length"></span>
-        <svg width="36" height="36" viewBox="0 0 36 36" aria-hidden="true">
-          <circle cx="18" cy="18" r="17" fill="none" stroke="currentColor" stroke-opacity=".45"/>
-          <path d="m15 12 9 6-9 6z" fill="currentColor"/>
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+          <path d="M5 19 19 5M6 5h13v13"/>
         </svg>
-      </button>
+      </a>
+      <button type="button" class="text-action part-toggle" aria-expanded="false" hidden>选集</button>
+      <div class="replay-parts" hidden></div>
     </li>
   </template>
-
-  <dialog class="player-dialog" id="player" aria-labelledby="videoTitle" closedby="any">
-    <div class="player-heading">
-      <h2 id="videoTitle"></h2>
-      <form method="dialog"><button type="submit" aria-label="关闭视频" autofocus>×</button></form>
-    </div>
-    <div id="videoFrame"></div>
-    <div class="player-footer">
-      <select id="videoPart" aria-label="选择回放分集" hidden></select>
-      <a id="videoSource" target="_blank" rel="noopener noreferrer">在 B 站打开原片 ↗</a>
-    </div>
-  </dialog>
 
   <dialog class="photo-dialog" id="lightboxDialog" closedby="any" aria-labelledby="lbTitle">
     <div class="photo-dialog-header">

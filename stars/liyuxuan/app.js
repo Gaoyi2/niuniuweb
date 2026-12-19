@@ -197,40 +197,16 @@
     renderMetric('liveChats', live?.chats, value => value.toLocaleString('zh-CN'));
   }
 
-  const player = document.getElementById('player');
-  const frame = document.getElementById('videoFrame');
-  const partSelect = document.getElementById('videoPart');
-  const source = document.getElementById('videoSource');
+  const bvidPattern = /^BV[\da-zA-Z]{10}$/;
 
-  function playVideo(video) {
-    const { bvid, title, parts = [] } = video;
-    document.getElementById('videoTitle').textContent = video.date ? video.date + ' · ' + title : title;
-    partSelect.hidden = parts.length < 2;
-    partSelect.replaceChildren(...parts.map((_, i) => new Option('第 ' + (i + 1) + ' / ' + parts.length + ' 集', i)));
-    const iframe = document.createElement('iframe');
-    iframe.title = title;
-    iframe.allow = 'autoplay; fullscreen; picture-in-picture';
-    iframe.referrerPolicy = 'strict-origin-when-cross-origin';
-
-    function selectPart() {
-      const index = Number(partSelect.value);
-      const params = new URLSearchParams({ bvid, page: index + 1, autoplay: 1, danmaku: 0 });
-      if (parts[index]) params.set('cid', parts[index]);
-      iframe.src = 'https://player.bilibili.com/player.html?' + params;
-      source.href = 'https://www.bilibili.com/video/' + bvid + '/?p=' + (index + 1);
-    }
-
-    partSelect.onchange = selectPart;
-    selectPart();
-    frame.replaceChildren(iframe);
-    player.showModal();
+  function setVideoLink(link, bvid, part) {
+    const url = new URL('https://www.bilibili.com/video/' + bvid + '/');
+    if (part) url.searchParams.set('p', part);
+    link.href = url.href;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.title = '在新标签页打开 B 站视频';
   }
-
-  player.addEventListener('close', () => {
-    frame.replaceChildren();
-    source.removeAttribute('href');
-    partSelect.onchange = null;
-  });
 
   const clipList = document.getElementById('clipList');
   const clipSort = document.querySelector('.clip-sort');
@@ -254,7 +230,7 @@
     item.querySelector('.clip-length').textContent = video.duration || '';
     item.querySelector('.video-title').textContent = video.title;
     item.querySelector('.video-meta').textContent = [video.author_nick, count && count + ' 播放'].filter(Boolean).join('  ·  ');
-    item.querySelector('button').onclick = () => playVideo(video);
+    setVideoLink(item.querySelector('.clip'), video.bvid, video.part);
     return item;
   }
 
@@ -264,9 +240,10 @@
     for (const video of Array.isArray(data?.clips) ? data.clips : []) {
       if (video?.platform !== 'bilibili') continue;
       const bvid = video.bvid || video.url?.match(/\/video\/(BV[\da-zA-Z]{10})/)?.[1];
-      if (!/^BV[\da-zA-Z]{10}$/.test(bvid) || seen.has(bvid)) continue;
+      if (!bvidPattern.test(bvid) || seen.has(bvid)) continue;
       seen.add(bvid);
-      clips.push({ ...video, bvid });
+      const part = video.url?.match(/[?&]p=([1-9]\d*)(?:[&#]|$)/)?.[1];
+      clips.push({ ...video, bvid, part });
     }
 
     const message = document.querySelector('.clip-message');
@@ -283,10 +260,9 @@
       : (b.pub_ts || b.created_at) - (a.pub_ts || a.created_at));
 
     // Preserve existing thumbnails when expanding the list or refreshing live data.
-    if (player.open) return;
     const visible = clips.slice(0, clipLimit);
-    const keys = visible.map(({ bvid, title, cover_url, duration, author_nick, play_count }) =>
-      JSON.stringify([bvid, title, cover_url, duration, author_nick, play_count]));
+    const keys = visible.map(({ bvid, part, title, cover_url, duration, author_nick, play_count }) =>
+      JSON.stringify([bvid, part, title, cover_url, duration, author_nick, play_count]));
     let keep = 0;
     while (keep < keys.length && keys[keep] === renderedClips[keep]) keep++;
     while (clipList.childElementCount > keep) clipList.lastElementChild.remove();
@@ -307,7 +283,7 @@
     const next = clipList.childElementCount;
     clipLimit += pageSize;
     renderClips();
-    clipList.children[next]?.querySelector('button').focus({ preventScroll: true });
+    clipList.children[next]?.querySelector('.clip').focus({ preventScroll: true });
   };
   lessClips.onclick = () => {
     clipLimit = pageSize;
@@ -331,8 +307,8 @@
 
   function renderReplays(videos) {
     const signature = JSON.stringify(videos);
-    if (signature === replaySignature || player.open) return;
-    const items = videos.map(video => {
+    if (signature === replaySignature) return;
+    const items = videos.filter(video => bvidPattern.test(video?.bvid)).map((video, index) => {
       const item = document.getElementById('replayTemplate').content.firstElementChild.cloneNode(true);
       const time = item.querySelector('time');
       time.dateTime = video.date;
@@ -340,7 +316,25 @@
       item.querySelector('.video-title').textContent = video.title;
       item.querySelector('.video-meta').textContent = video.author + '  ·  ' + video.parts.length + ' 集';
       item.querySelector('.replay-length').textContent = video.duration;
-      item.querySelector('button').onclick = () => playVideo(video);
+      setVideoLink(item.querySelector('.replay'), video.bvid, 1);
+      if (video.parts.length > 1) {
+        const toggle = item.querySelector('.part-toggle');
+        const parts = item.querySelector('.replay-parts');
+        parts.id = 'replay-parts-' + index;
+        toggle.hidden = false;
+        toggle.setAttribute('aria-controls', parts.id);
+        toggle.setAttribute('aria-label', video.date + ' 回放选集');
+        toggle.onclick = () => {
+          parts.hidden = !parts.hidden;
+          toggle.setAttribute('aria-expanded', !parts.hidden);
+        };
+        video.parts.forEach((_, i) => {
+          const link = document.createElement('a');
+          link.textContent = '第 ' + (i + 1) + ' 集';
+          setVideoLink(link, video.bvid, i + 1);
+          parts.append(link);
+        });
+      }
       return item;
     });
     replayList.replaceChildren(...items);
@@ -352,13 +346,13 @@
     moreReplays.onclick = () => {
       const open = moreReplays.getAttribute('aria-expanded') !== 'true';
       expandReplays(open);
-      if (open) items[replayPreviewCount].querySelector('button').focus({ preventScroll: true });
+      if (open) items[replayPreviewCount].querySelector('.replay').focus({ preventScroll: true });
       else moreReplays.scrollIntoView({ block: 'nearest' });
     };
   }
 
   async function loadReplays() {
-    if (replayLoading || route !== 'home' || player.open) return;
+    if (replayLoading || route !== 'home') return;
     replayLoading = true;
     try {
       const response = await fetch('/api/cosmos/star/' + slug + '/replays', {
@@ -395,7 +389,6 @@
       renderClips();
       return;
     }
-    if (player.open) player.close();
 
     navLinks.forEach((link) => {
       if (link.dataset.route === route) link.setAttribute('aria-current', 'page');

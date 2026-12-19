@@ -557,8 +557,7 @@ body:has(#home:not([hidden])) .site-header { display: none; }
 
 .video-library section + section { margin-top: clamp(60px, 7vw, 108px); }
 .video-library ul { margin: 0; padding: 0; list-style: none; }
-.video-library button,
-.player-dialog button {
+.video-library button {
   border: 0;
   padding: 0;
   background: none;
@@ -568,9 +567,7 @@ body:has(#home:not([hidden])) .site-header { display: none; }
 
 .section-heading,
 .clip-sort,
-.list-actions,
-.player-heading,
-.player-footer {
+.list-actions {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -634,8 +631,8 @@ body:has(#home:not([hidden])) .site-header { display: none; }
   overflow-wrap: anywhere;
 }
 .clip .video-meta { -webkit-line-clamp: 1; }
-.video-library button:is(:hover, :focus-visible) .video-title,
-.replay:hover svg { color: var(--highlight); }
+.video-library a:is(:hover, :focus-visible) .video-title,
+.replay:is(:hover, :focus-visible) svg { color: var(--highlight); }
 
 @media (prefers-reduced-motion: no-preference) {
   .clip img { transition: transform .4s ease; }
@@ -666,42 +663,49 @@ body:has(#home:not([hidden])) .site-header { display: none; }
 .video-library .text-action:hover { color: var(--highlight); }
 
 .replay-list { border-top: 1px solid var(--rule); }
+.replay-list > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  border-bottom: 1px solid var(--rule);
+}
+
 .replay-list .replay {
   display: grid;
-  grid-template-columns: 16% 1fr auto auto;
+  grid-template-columns: 16% minmax(0, 1fr) auto auto;
   align-items: center;
   gap: clamp(18px, 3vw, 48px);
   width: 100%;
   padding: 23px 0;
-  border-bottom: 1px solid var(--rule);
   font-variant-numeric: tabular-nums;
 }
 
 .replay time { font: clamp(17px, 1.7vw, 24px) Georgia, serif; color: #e3c7ab; }
-.replay-info { display: grid; gap: 4px; }
+.replay-info { display: grid; gap: 4px; overflow-wrap: anywhere; }
 .replay-length { font-size: 14px; color: var(--subtle); }
 
-html:has(.player-dialog[open]) { overflow: hidden; }
-.player-dialog {
-  width: min(960px, 94vw, (100dvh - 130px) * 16 / 9);
-  max-width: 100%;
-  max-height: 100dvh;
-  background: #151311;
-  color: #fff5e6;
-  color-scheme: dark;
-  border: 1px solid #ffffff1f;
-  padding: 0;
-  border-radius: 6px;
+.replay-list .part-toggle {
+  margin: 0 2px 0 clamp(18px, 3vw, 48px);
+  gap: 9px;
 }
 
-.player-dialog::backdrop { background: #000d; }
-.player-heading, .player-footer { min-height: 57px; padding: 0 18px; gap: 12px; }
-.player-heading h2 { margin: 0; font-size: 16px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.player-heading button { font-size: 26px; width: 44px; height: 44px; text-align: center; margin-right: -10px; }
-.player-dialog iframe { display: block; width: 100%; border: 0; aspect-ratio: 16 / 9; background: #000; }
-.player-footer { font-size: 13px; }
-.player-footer select { background: #292420; color: inherit; border: 1px solid #ffffff30; border-radius: 4px; padding: 7px; }
-.player-footer a { margin-left: auto; color: #e3c7ab; padding-block: 12px; }
+.replay-parts {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(74px, 1fr));
+  gap: 8px;
+  padding-bottom: 20px;
+}
+
+.replay-parts a {
+  text-align: center;
+  font-size: 14px;
+  line-height: 42px;
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+}
+
+.replay-parts a:is(:hover, :focus-visible) { color: var(--highlight); border-color: currentColor; }
 
 @media (max-width: 900px) {
   .clip-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -718,7 +722,7 @@ html:has(.player-dialog[open]) { overflow: hidden; }
   .clip .video-title { font-size: 14px; }
   .video-meta { font-size: 12px; }
   .replay-list .replay {
-    grid-template-columns: 1fr auto;
+    grid-template-columns: minmax(0, 1fr) auto;
     gap: 5px 10px;
     padding-block: 16px;
   }
@@ -726,12 +730,8 @@ html:has(.player-dialog[open]) { overflow: hidden; }
   .replay time { font-size: 15px; }
   .replay-length { grid-column: 2; grid-row: 1; text-align: right; }
   .replay svg { justify-self: end; }
-  .player-heading, .player-footer { padding-inline: 12px; }
-  .player-heading h2 { font-size: 14px; }
 }
 
 @media (max-height: 540px) {
   .scroll-cue { display: none; }
-  .player-dialog { width: min(94vw, (100dvh - 96px) * 16 / 9); }
-  .player-heading, .player-footer { min-height: 44px; }
 }
