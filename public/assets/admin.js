@@ -109,60 +109,107 @@
     return hit ? hit.name.replace(/【牛牛】/g, '') : slug;
   }
 
+  function renderModRow(it, mode) {
+    var t = it._type;
+    var typeLabel = { wall: '应援留言', gallery: (it.kind === 'sticker' ? '表情包' : (it.kind === 'fanart' ? '粉丝二创' : '写真/壁纸')), meme: '梗百科', clip: '名场面切片' }[t] || t;
+    var thumb = '';
+    if (t === 'gallery' && it.image_url) {
+      thumb = '<a href="' + esc(it.image_url) + '" target="_blank" rel="noopener noreferrer"><img class="a-thumb" src="' + esc(it.image_url) + '" alt=""></a>';
+    } else if (t === 'clip' && it.cover_url) {
+      thumb = '<img class="a-thumb" src="' + esc(it.cover_url) + '" alt="">';
+    }
+    var author = t === 'wall' ? ('@' + esc(it.nick) + (it.huya_uid ? (' · UID ' + esc(it.huya_uid)) : '')) : ('@' + esc(it.author_nick || '水友'));
+    var bodyHtml = '';
+    if (t === 'wall') bodyHtml = '<div class="a-item-txt">' + esc(it.content) + '</div>';
+    else if (t === 'meme') bodyHtml = '<div class="a-item-txt"><b>' + esc(it.term) + '</b>：' + esc(it.meaning) + '</div>';
+    else if (t === 'gallery') bodyHtml = '<div class="a-item-txt"><b>' + esc(it.title) + '</b></div>';
+    else if (t === 'clip') bodyHtml = '<div class="a-item-txt"><b>' + esc(it.title) + '</b></div><div class="a-item-sub"><a href="' + esc(it.url) + '" target="_blank" rel="noopener noreferrer" style="color:var(--accent)">' + esc(it.url) + '</a></div>';
+
+    var hashMap = { wall: '#/wall', meme: '#/archive', clip: '#/clips', gallery: (it.kind === 'sticker' ? '#/clips' : '#/gallery') };
+    var acts = '';
+    if (mode === 'recent') {
+      acts =
+        '<a class="a-btn a-btn-soft a-btn-sm" href="/star/' + encodeURIComponent(it.star_slug) + (hashMap[t] || '') + '" target="_blank">去前台看</a>' +
+        '<button type="button" class="a-btn a-btn-danger a-btn-sm" data-mod="' + t + '|' + it.id + '|takedown">下架</button>' +
+        '<button type="button" class="a-btn a-btn-soft a-btn-sm" data-mod="' + t + '|' + it.id + '|delete">删除</button>';
+    } else {
+      acts =
+        '<button type="button" class="a-btn a-btn-ok a-btn-sm" data-mod="' + t + '|' + it.id + '|approve">恢复上架</button>' +
+        '<button type="button" class="a-btn a-btn-danger a-btn-sm" data-mod="' + t + '|' + it.id + '|delete">彻底删除</button>';
+    }
+    return '<div class="a-item">' + thumb + '<div class="a-item-main">' +
+      '<div class="a-item-head"><span class="a-chip is-hot">' + esc(starNameOf(it.star_slug)) + '</span><span class="a-chip">' + esc(typeLabel) + '</span><span>' + author + ' · ' + fmtTime(it.created_at) + '</span></div>' +
+      bodyHtml +
+    '</div><div class="a-item-acts">' + acts + '</div></div>';
+  }
+
   function renderPendingTab() {
     var P = state.pending;
-    if (!P.total) {
-      return '<div class="a-card"><h2>待审核收件箱</h2><div class="a-empty">当前没有待审核的水友留言或投稿，全部处理完毕啦！</div></div>';
-    }
     var blocks = '';
-    if (P.notes.length) {
-      blocks += '<div class="a-card"><h2>待审核应援留言 <span>' + P.notes.length + '</span></h2><div class="a-list">' + P.notes.map(function (n) {
-        return '<div class="a-item"><div class="a-item-main">' +
-          '<div class="a-item-head"><span class="a-chip is-hot">' + esc(starNameOf(n.star_slug)) + '</span><span class="a-chip">应援留言</span><span>@' + esc(n.nick) + (n.huya_uid ? (' · UID ' + esc(n.huya_uid)) : '') + ' · ' + fmtTime(n.created_at) + '</span></div>' +
-          '<div class="a-item-txt">' + esc(n.content) + '</div>' +
-        '</div><div class="a-item-acts">' +
-          '<button type="button" class="a-btn a-btn-ok a-btn-sm" data-mod="wall|' + n.id + '|approve">通过上架</button>' +
-          '<button type="button" class="a-btn a-btn-danger a-btn-sm" data-mod="wall|' + n.id + '|reject">驳回</button>' +
-        '</div></div>';
-      }).join('') + '</div></div>';
-    }
-    if (P.clips.length) {
-      blocks += '<div class="a-card"><h2>待审核名场面切片 <span>' + P.clips.length + '</span></h2><div class="a-list">' + P.clips.map(function (c) {
-        return '<div class="a-item">' +
-          (c.cover_url ? '<img class="a-thumb" src="' + esc(c.cover_url) + '" alt="">' : '') +
-          '<div class="a-item-main">' +
-            '<div class="a-item-head"><span class="a-chip is-hot">' + esc(starNameOf(c.star_slug)) + '</span><span class="a-chip">' + esc(c.platform) + '</span><span>@' + esc(c.author_nick) + '</span></div>' +
-            '<div class="a-item-txt"><b>' + esc(c.title) + '</b></div>' +
-            '<div class="a-item-sub"><a href="' + esc(c.url) + '" target="_blank" rel="noopener noreferrer" style="color:var(--accent)">' + esc(c.url) + '<svg class="ni-ico ni-ico-ur" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.8 11.2L11.2 4.8"/><path d="M5.8 4.8h5.4v5.4"/></svg></a></div>' +
+    if (P.total) {
+      if (P.notes.length) {
+        blocks += '<div class="a-card"><h2>历史待审应援留言 <span>' + P.notes.length + '</span></h2><div class="a-list">' + P.notes.map(function (n) {
+          return '<div class="a-item"><div class="a-item-main">' +
+            '<div class="a-item-head"><span class="a-chip is-hot">' + esc(starNameOf(n.star_slug)) + '</span><span class="a-chip">应援留言</span><span>@' + esc(n.nick) + (n.huya_uid ? (' · UID ' + esc(n.huya_uid)) : '') + ' · ' + fmtTime(n.created_at) + '</span></div>' +
+            '<div class="a-item-txt">' + esc(n.content) + '</div>' +
           '</div><div class="a-item-acts">' +
-            '<button type="button" class="a-btn a-btn-ok a-btn-sm" data-mod="clip|' + c.id + '|approve">通过上架</button>' +
-            '<button type="button" class="a-btn a-btn-danger a-btn-sm" data-mod="clip|' + c.id + '|reject">驳回</button>' +
+            '<button type="button" class="a-btn a-btn-ok a-btn-sm" data-mod="wall|' + n.id + '|approve">通过上架</button>' +
+            '<button type="button" class="a-btn a-btn-danger a-btn-sm" data-mod="wall|' + n.id + '|reject">驳回</button>' +
           '</div></div>';
-      }).join('') + '</div></div>';
-    }
-    if (P.gallery.length) {
-      blocks += '<div class="a-card"><h2>待审核壁纸 / 表情包 / 二创 <span>' + P.gallery.length + '</span></h2><div class="a-list">' + P.gallery.map(function (g) {
-        return '<div class="a-item">' +
-          '<a href="' + esc(g.image_url) + '" target="_blank" rel="noopener noreferrer"><img class="a-thumb" src="' + esc(g.image_url) + '" alt=""></a>' +
-          '<div class="a-item-main">' +
-            '<div class="a-item-head"><span class="a-chip is-hot">' + esc(starNameOf(g.star_slug)) + '</span><span class="a-chip">' + esc(g.kind) + '</span><span>@' + esc(g.author_nick) + '</span></div>' +
-            '<div class="a-item-txt"><b>' + esc(g.title) + '</b></div>' +
+        }).join('') + '</div></div>';
+      }
+      if (P.clips.length) {
+        blocks += '<div class="a-card"><h2>历史待审名场面切片 <span>' + P.clips.length + '</span></h2><div class="a-list">' + P.clips.map(function (c) {
+          return '<div class="a-item">' +
+            (c.cover_url ? '<img class="a-thumb" src="' + esc(c.cover_url) + '" alt="">' : '') +
+            '<div class="a-item-main">' +
+              '<div class="a-item-head"><span class="a-chip is-hot">' + esc(starNameOf(c.star_slug)) + '</span><span class="a-chip">' + esc(c.platform) + '</span><span>@' + esc(c.author_nick) + '</span></div>' +
+              '<div class="a-item-txt"><b>' + esc(c.title) + '</b></div>' +
+              '<div class="a-item-sub"><a href="' + esc(c.url) + '" target="_blank" rel="noopener noreferrer" style="color:var(--accent)">' + esc(c.url) + '<svg class="ni-ico ni-ico-ur" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.8 11.2L11.2 4.8"/><path d="M5.8 4.8h5.4v5.4"/></svg></a></div>' +
+            '</div><div class="a-item-acts">' +
+              '<button type="button" class="a-btn a-btn-ok a-btn-sm" data-mod="clip|' + c.id + '|approve">通过上架</button>' +
+              '<button type="button" class="a-btn a-btn-danger a-btn-sm" data-mod="clip|' + c.id + '|reject">驳回</button>' +
+            '</div></div>';
+        }).join('') + '</div></div>';
+      }
+      if (P.gallery.length) {
+        blocks += '<div class="a-card"><h2>历史待审壁纸 / 表情包 / 二创 <span>' + P.gallery.length + '</span></h2><div class="a-list">' + P.gallery.map(function (g) {
+          return '<div class="a-item">' +
+            '<a href="' + esc(g.image_url) + '" target="_blank" rel="noopener noreferrer"><img class="a-thumb" src="' + esc(g.image_url) + '" alt=""></a>' +
+            '<div class="a-item-main">' +
+              '<div class="a-item-head"><span class="a-chip is-hot">' + esc(starNameOf(g.star_slug)) + '</span><span class="a-chip">' + esc(g.kind) + '</span><span>@' + esc(g.author_nick) + '</span></div>' +
+              '<div class="a-item-txt"><b>' + esc(g.title) + '</b></div>' +
+            '</div><div class="a-item-acts">' +
+              '<button type="button" class="a-btn a-btn-ok a-btn-sm" data-mod="gallery|' + g.id + '|approve">通过上架</button>' +
+              '<button type="button" class="a-btn a-btn-danger a-btn-sm" data-mod="gallery|' + g.id + '|reject">驳回</button>' +
+            '</div></div>';
+        }).join('') + '</div></div>';
+      }
+      if (P.memes.length) {
+        blocks += '<div class="a-card"><h2>历史待审梗百科 <span>' + P.memes.length + '</span></h2><div class="a-list">' + P.memes.map(function (m) {
+          return '<div class="a-item"><div class="a-item-main">' +
+            '<div class="a-item-head"><span class="a-chip is-hot">' + esc(starNameOf(m.star_slug)) + '</span><span class="a-chip">' + esc(m.category) + '</span><span>@' + esc(m.author_nick) + '</span></div>' +
+            '<div class="a-item-txt"><b>' + esc(m.term) + '</b>：' + esc(m.meaning) + '</div>' +
           '</div><div class="a-item-acts">' +
-            '<button type="button" class="a-btn a-btn-ok a-btn-sm" data-mod="gallery|' + g.id + '|approve">通过上架</button>' +
-            '<button type="button" class="a-btn a-btn-danger a-btn-sm" data-mod="gallery|' + g.id + '|reject">驳回</button>' +
+            '<button type="button" class="a-btn a-btn-ok a-btn-sm" data-mod="meme|' + m.id + '|approve">通过上架</button>' +
+            '<button type="button" class="a-btn a-btn-danger a-btn-sm" data-mod="meme|' + m.id + '|reject">驳回</button>' +
           '</div></div>';
-      }).join('') + '</div></div>';
+        }).join('') + '</div></div>';
+      }
     }
-    if (P.memes.length) {
-      blocks += '<div class="a-card"><h2>待审核梗百科 <span>' + P.memes.length + '</span></h2><div class="a-list">' + P.memes.map(function (m) {
-        return '<div class="a-item"><div class="a-item-main">' +
-          '<div class="a-item-head"><span class="a-chip is-hot">' + esc(starNameOf(m.star_slug)) + '</span><span class="a-chip">' + esc(m.category) + '</span><span>@' + esc(m.author_nick) + '</span></div>' +
-          '<div class="a-item-txt"><b>' + esc(m.term) + '</b>：' + esc(m.meaning) + '</div>' +
-        '</div><div class="a-item-acts">' +
-          '<button type="button" class="a-btn a-btn-ok a-btn-sm" data-mod="meme|' + m.id + '|approve">通过上架</button>' +
-          '<button type="button" class="a-btn a-btn-danger a-btn-sm" data-mod="meme|' + m.id + '|reject">驳回</button>' +
-        '</div></div>';
-      }).join('') + '</div></div>';
+
+    var recent = Array.isArray(P.recent) ? P.recent : [];
+    blocks += '<div class="a-card"><h2>最新自动上架的水友内容（先发后审 · 可随时一键下架） <span>' + recent.length + '</span></h2>' +
+      (recent.length
+        ? '<div class="a-list">' + recent.map(function (it) { return renderModRow(it, 'recent'); }).join('') + '</div>'
+        : '<div class="a-empty">暂时还没有水友投稿内容，水友提交后会自动公开展示在这里供巡检管理。</div>') +
+    '</div>';
+
+    var takedowns = Array.isArray(P.takedowns) ? P.takedowns : [];
+    if (takedowns.length) {
+      blocks += '<div class="a-card"><h2>已下架内容（可恢复上架或彻底删除） <span>' + takedowns.length + '</span></h2><div class="a-list">' +
+        takedowns.map(function (it) { return renderModRow(it, 'takedown'); }).join('') +
+      '</div></div>';
     }
     return blocks;
   }
@@ -265,24 +312,26 @@
               '<div class="a-item-acts">' +
                 '<a class="a-btn a-btn-soft a-btn-sm" href="/star/' + encodeURIComponent(pr.slug) + '#/clips" target="_blank">去前台看<svg class="ni-ico ni-ico-ur" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.8 11.2L11.2 4.8"/><path d="M5.8 4.8h5.4v5.4"/></svg></a>' +
                 '<button type="button" class="a-btn a-btn-soft a-btn-sm" data-mod="clip|' + c.id + '|' + (c.featured ? 'unfeature' : 'feature') + '">' + (c.featured ? '取消精选' : '设精选') + '</button>' +
-                '<button type="button" class="a-btn a-btn-danger a-btn-sm" data-mod="clip|' + c.id + '|delete">删除</button>' +
+                '<button type="button" class="a-btn a-btn-danger a-btn-sm" data-mod="clip|' + c.id + '|takedown">下架</button>' +
+                '<button type="button" class="a-btn a-btn-soft a-btn-sm" data-mod="clip|' + c.id + '|delete">删除</button>' +
               '</div></div>';
           }).join('') +
           sd.gallery.map(function (g) {
             var gHash = g.kind === 'sticker' ? '#/clips' : '#/gallery';
             return '<div class="a-item"><img class="a-thumb" src="' + esc(g.image_url) + '" alt=""><div class="a-item-main"><div class="a-item-head"><span class="a-chip">' + esc(g.kind) + '</span><span class="a-chip">' + esc(g.status) + '</span></div><div class="a-item-txt"><b>' + esc(g.title) + '</b> · @' + esc(g.author_nick) + '</div></div>' +
-              '<div class="a-item-acts"><a class="a-btn a-btn-soft a-btn-sm" href="/star/' + encodeURIComponent(pr.slug) + gHash + '" target="_blank">去前台看<svg class="ni-ico ni-ico-ur" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.8 11.2L11.2 4.8"/><path d="M5.8 4.8h5.4v5.4"/></svg></a><button type="button" class="a-btn a-btn-danger a-btn-sm" data-mod="gallery|' + g.id + '|delete">删除</button></div></div>';
+              '<div class="a-item-acts"><a class="a-btn a-btn-soft a-btn-sm" href="/star/' + encodeURIComponent(pr.slug) + gHash + '" target="_blank">去前台看<svg class="ni-ico ni-ico-ur" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.8 11.2L11.2 4.8"/><path d="M5.8 4.8h5.4v5.4"/></svg></a><button type="button" class="a-btn a-btn-danger a-btn-sm" data-mod="gallery|' + g.id + '|takedown">下架</button><button type="button" class="a-btn a-btn-soft a-btn-sm" data-mod="gallery|' + g.id + '|delete">删除</button></div></div>';
           }).join('') +
           sd.memes.map(function (m) {
             return '<div class="a-item"><div class="a-item-main"><div class="a-item-head"><span class="a-chip">梗 · ' + esc(m.category) + '</span><span class="a-chip">' + esc(m.status) + '</span></div><div class="a-item-txt"><b>' + esc(m.term) + '</b>：' + esc(m.meaning) + '</div></div>' +
-              '<div class="a-item-acts"><a class="a-btn a-btn-soft a-btn-sm" href="/star/' + encodeURIComponent(pr.slug) + '#/archive" target="_blank">去前台看<svg class="ni-ico ni-ico-ur" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.8 11.2L11.2 4.8"/><path d="M5.8 4.8h5.4v5.4"/></svg></a><button type="button" class="a-btn a-btn-danger a-btn-sm" data-mod="meme|' + m.id + '|delete">删除</button></div></div>';
+              '<div class="a-item-acts"><a class="a-btn a-btn-soft a-btn-sm" href="/star/' + encodeURIComponent(pr.slug) + '#/archive" target="_blank">去前台看<svg class="ni-ico ni-ico-ur" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.8 11.2L11.2 4.8"/><path d="M5.8 4.8h5.4v5.4"/></svg></a><button type="button" class="a-btn a-btn-danger a-btn-sm" data-mod="meme|' + m.id + '|takedown">下架</button><button type="button" class="a-btn a-btn-soft a-btn-sm" data-mod="meme|' + m.id + '|delete">删除</button></div></div>';
           }).join('') +
           sd.notes.map(function (n) {
             return '<div class="a-item"><div class="a-item-main"><div class="a-item-head"><span class="a-chip">留言</span><span class="a-chip">' + esc(n.status) + '</span><span>@' + esc(n.nick) + '</span></div><div class="a-item-txt">' + (n.pinned ? '📌 ' : '') + esc(n.content) + '</div></div>' +
               '<div class="a-item-acts">' +
                 '<a class="a-btn a-btn-soft a-btn-sm" href="/star/' + encodeURIComponent(pr.slug) + '#/wall" target="_blank">去前台看<svg class="ni-ico ni-ico-ur" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.8 11.2L11.2 4.8"/><path d="M5.8 4.8h5.4v5.4"/></svg></a>' +
                 '<button type="button" class="a-btn a-btn-soft a-btn-sm" data-mod="wall|' + n.id + '|' + (n.pinned ? 'unpin' : 'pin') + '">' + (n.pinned ? '取消置顶' : '置顶') + '</button>' +
-                '<button type="button" class="a-btn a-btn-danger a-btn-sm" data-mod="wall|' + n.id + '|delete">删除</button>' +
+                '<button type="button" class="a-btn a-btn-danger a-btn-sm" data-mod="wall|' + n.id + '|takedown">下架</button>' +
+                '<button type="button" class="a-btn a-btn-soft a-btn-sm" data-mod="wall|' + n.id + '|delete">删除</button>' +
               '</div></div>';
           }).join('') +
           (!sd.clips.length && !sd.gallery.length && !sd.memes.length && !sd.notes.length ? '<div class="a-empty">这个主页目前还是空白的，用上方表单发布第一条内容吧！</div>' : '') +
@@ -390,12 +439,12 @@
       '</div></header>' +
       '<main class="a-wrap">' +
         '<div class="a-kpi-row">' +
-          '<div class="a-kpi' + (state.pending.notes.length ? ' is-hot' : '') + '"><div><small>待审核留言</small></div><strong>' + String(state.pending.notes.length).padStart(2, '0') + '</strong></div>' +
-          '<div class="a-kpi' + ((state.pending.total - state.pending.notes.length) > 0 ? ' is-hot' : '') + '"><div><small>待审核投稿（切片/图/梗）</small></div><strong>' + String(Math.max(0, state.pending.total - state.pending.notes.length)).padStart(2, '0') + '</strong></div>' +
+          '<div class="a-kpi' + (state.pending.total ? ' is-hot' : '') + '"><div><small>投稿策略 · 自动上架</small></div><strong>' + (state.pending.total ? ('待处理 ' + state.pending.total) : '先发后审') + '</strong></div>' +
+          '<div class="a-kpi"><div><small>已下架内容</small></div><strong>' + String(state.pending.takedown_total || 0).padStart(2, '0') + '</strong></div>' +
           '<div class="a-kpi"><div><small>已上架总内容</small></div><strong>' + String(state.pending.approved_total || 0).padStart(2, '0') + '</strong></div>' +
         '</div>' +
         '<div class="a-tabs">' +
-          '<button type="button" class="a-tab' + (state.tab === 'pending' ? ' is-on' : '') + '" data-tab="pending">待审核收件箱' + (state.pending.total ? '<span class="a-badge">' + state.pending.total + '</span>' : '') + '</button>' +
+          '<button type="button" class="a-tab' + (state.tab === 'pending' ? ' is-on' : '') + '" data-tab="pending">投稿巡检与下架' + (state.pending.total ? '<span class="a-badge">' + state.pending.total + '</span>' : '') + '</button>' +
           '<button type="button" class="a-tab' + (state.tab === 'content' ? ' is-on' : '') + '" data-tab="content">主播内容管理</button>' +
           (isSuper ? '<button type="button" class="a-tab' + (state.tab === 'users' ? ' is-on' : '') + '" data-tab="users">水友管理员账号</button>' : '') +
         '</div>' +
@@ -736,7 +785,7 @@
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ type: parts[0], id: Number(parts[1]), action: parts[2] }),
           });
-          var actionMsg = { approve: '已通过上架', reject: '已驳回', delete: '已删除', pin: '已置顶', unpin: '已取消置顶', feature: '已设为精选', unfeature: '已取消精选' };
+          var actionMsg = { approve: '已上架展示', takedown: '已下架隐藏', reject: '已驳回下架', delete: '已彻底删除', pin: '已置顶', unpin: '已取消置顶', feature: '已设为精选', unfeature: '已取消精选' };
           toast(actionMsg[parts[2]] || '操作已完成');
           await refreshAll();
         } catch (err) {

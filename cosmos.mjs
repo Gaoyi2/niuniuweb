@@ -1242,7 +1242,7 @@ export function createCosmosService({ dataDir, log, getLiveOverviewToday, getLiv
       return true;
     }
 
-    // 轻量免注册水友投稿（全量先审后发 + 限流）
+    // 轻量免注册水友投稿（先发后审：自动通过上架 + 限流，管理员后台可随时下架）
     if (pathname === '/api/cosmos/submit/wall' && req.method === 'POST') {
       if (!checkRateLimit(ip, 'cosmos_submit', 8, 10 * 60 * 1000)) {
         sendJson(res, 429, { error: '提交太频繁啦，请过几分钟再试' });
@@ -1259,9 +1259,9 @@ export function createCosmosService({ dataDir, log, getLiveOverviewToday, getLiv
       const ipHash = crypto.createHash('sha1').update(String(ip)).digest('hex').slice(0, 12);
       const info = cdb.prepare(`
         INSERT INTO wall_notes (star_slug, nick, huya_uid, content, pinned, likes, status, ip_hash, created_at)
-        VALUES (?, ?, ?, ?, 0, 0, 'pending', ?, ?)
+        VALUES (?, ?, ?, ?, 0, 0, 'approved', ?, ?)
       `).run(slug, nick, huyaUid, content, ipHash, Date.now());
-      sendJson(res, 201, { ok: true, id: Number(info.lastInsertRowid), status: 'pending', message: '留言已收到！管理员审核通过后就会挂上应援墙。' });
+      sendJson(res, 201, { ok: true, id: Number(info.lastInsertRowid), status: 'approved', message: '留言已发布，已立刻挂上应援墙！' });
       return true;
     }
 
@@ -1281,9 +1281,9 @@ export function createCosmosService({ dataDir, log, getLiveOverviewToday, getLiv
       if (!term || !meaning) { sendJson(res, 400, { error: '请填写梗名和解释' }); return true; }
       const info = cdb.prepare(`
         INSERT INTO memes (star_slug, term, meaning, category, example, author_nick, status, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, 'pending', ?)
+        VALUES (?, ?, ?, ?, ?, ?, 'approved', ?)
       `).run(slug, term, meaning, category, example, authorNick, Date.now());
-      sendJson(res, 201, { ok: true, id: Number(info.lastInsertRowid), status: 'pending', message: '新梗已投稿，审核通过后将收录到梗百科！' });
+      sendJson(res, 201, { ok: true, id: Number(info.lastInsertRowid), status: 'approved', message: '新梗已发布，已立刻收录到梗百科！' });
       return true;
     }
 
@@ -1310,9 +1310,9 @@ export function createCosmosService({ dataDir, log, getLiveOverviewToday, getLiv
       const platform = safeStr(body.platform, 20) || detectPlatform(clipUrl);
       const info = cdb.prepare(`
         INSERT INTO clips (star_slug, title, platform, url, cover_url, duration, tags, featured, author_nick, status, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, 'pending', ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, 'approved', ?)
       `).run(slug, title, platform, clipUrl, coverUrl, duration, tags, authorNick, Date.now());
-      sendJson(res, 201, { ok: true, id: Number(info.lastInsertRowid), status: 'pending', message: '名场面切片已投稿，审核通过后就会上架！' });
+      sendJson(res, 201, { ok: true, id: Number(info.lastInsertRowid), status: 'approved', message: '名场面切片已发布，已立刻上架！' });
       return true;
     }
 
@@ -1344,9 +1344,9 @@ export function createCosmosService({ dataDir, log, getLiveOverviewToday, getLiv
       if (!imageUrl) { sendJson(res, 400, { error: '请上传图片文件' }); return true; }
       const info = cdb.prepare(`
         INSERT INTO gallery_items (star_slug, kind, title, image_url, aspect, tags, author_nick, source_url, status, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'approved', ?)
       `).run(slug, kind, title, imageUrl, aspect, tags, authorNick, sourceUrl, Date.now());
-      sendJson(res, 201, { ok: true, id: Number(info.lastInsertRowid), status: 'pending', message: '图片投稿成功，管理员审核通过后就会公开展示！' });
+      sendJson(res, 201, { ok: true, id: Number(info.lastInsertRowid), status: 'approved', message: '图片投稿成功，已立刻公开展示！' });
       return true;
     }
 
@@ -1456,13 +1456,29 @@ export function createCosmosService({ dataDir, log, getLiveOverviewToday, getLiv
       return true;
     }
 
-    // 待审核收件箱（按管理员权限过滤）
+    // 投稿巡检与收件箱（支持待审核历史稿件 + 最新自动上架巡检流 + 已下架恢复）
     if (pathname === '/api/admin/pending' && req.method === 'GET') {
       const filt = (rows) => rows.filter((r) => canManageStar(admin, r.star_slug));
       const notes = filt(cdb.prepare("SELECT * FROM wall_notes WHERE status = 'pending' ORDER BY created_at DESC LIMIT 100").all());
       const memes = filt(cdb.prepare("SELECT * FROM memes WHERE status = 'pending' ORDER BY created_at DESC LIMIT 100").all());
       const clips = filt(cdb.prepare("SELECT * FROM clips WHERE status = 'pending' ORDER BY created_at DESC LIMIT 100").all());
       const gallery = filt(cdb.prepare("SELECT * FROM gallery_items WHERE status = 'pending' ORDER BY created_at DESC LIMIT 100").all());
+
+      const tagType = (rows, t) => rows.map((r) => ({ ...r, _type: t }));
+      const recent = [
+        ...tagType(filt(cdb.prepare("SELECT * FROM wall_notes WHERE status = 'approved' ORDER BY created_at DESC LIMIT 40").all()), 'wall'),
+        ...tagType(filt(cdb.prepare("SELECT * FROM gallery_items WHERE status = 'approved' ORDER BY created_at DESC LIMIT 40").all()), 'gallery'),
+        ...tagType(filt(cdb.prepare("SELECT * FROM memes WHERE status = 'approved' ORDER BY created_at DESC LIMIT 30").all()), 'meme'),
+        ...tagType(filt(cdb.prepare("SELECT * FROM clips WHERE status = 'approved' AND COALESCE(source, '') != 'bilibili_auto' ORDER BY created_at DESC LIMIT 30").all()), 'clip'),
+      ].sort((a, b) => (Number(b.created_at) || 0) - (Number(a.created_at) || 0)).slice(0, 60);
+
+      const takedowns = [
+        ...tagType(filt(cdb.prepare("SELECT * FROM wall_notes WHERE status = 'rejected' ORDER BY created_at DESC LIMIT 20").all()), 'wall'),
+        ...tagType(filt(cdb.prepare("SELECT * FROM gallery_items WHERE status = 'rejected' ORDER BY created_at DESC LIMIT 20").all()), 'gallery'),
+        ...tagType(filt(cdb.prepare("SELECT * FROM memes WHERE status = 'rejected' ORDER BY created_at DESC LIMIT 20").all()), 'meme'),
+        ...tagType(filt(cdb.prepare("SELECT * FROM clips WHERE status = 'rejected' ORDER BY created_at DESC LIMIT 20").all()), 'clip'),
+      ].sort((a, b) => (Number(b.created_at) || 0) - (Number(a.created_at) || 0)).slice(0, 30);
+
       const approvedCount =
         filt(cdb.prepare("SELECT star_slug FROM wall_notes WHERE status = 'approved'").all()).length +
         filt(cdb.prepare("SELECT star_slug FROM memes WHERE status = 'approved'").all()).length +
@@ -1471,12 +1487,15 @@ export function createCosmosService({ dataDir, log, getLiveOverviewToday, getLiv
       sendJson(res, 200, {
         total: notes.length + memes.length + clips.length + gallery.length,
         approved_total: approvedCount,
+        takedown_total: takedowns.length,
         notes, memes, clips, gallery,
+        recent,
+        takedowns,
       });
       return true;
     }
 
-    // 审核动作（通过 / 驳回 / 置顶 / 取消置顶 / 删除）
+    // 审核动作（通过/恢复上架 / 下架 / 驳回 / 置顶 / 取消置顶 / 删除）
     if (pathname === '/api/admin/moderate' && req.method === 'POST') {
       const body = await readJsonBody(req, 32 * 1024);
       const type = String(body.type || '');
@@ -1491,7 +1510,10 @@ export function createCosmosService({ dataDir, log, getLiveOverviewToday, getLiv
 
       if (action === 'approve') {
         cdb.prepare(`UPDATE ${tbl} SET status = 'approved' WHERE id = ?`).run(id);
-      } else if (action === 'reject') {
+        if (tbl === 'clips' && item.bvid) {
+          cdb.prepare('DELETE FROM bili_blocked WHERE star_slug = ? AND bvid = ?').run(item.star_slug, item.bvid);
+        }
+      } else if (action === 'reject' || action === 'takedown') {
         cdb.prepare(`UPDATE ${tbl} SET status = 'rejected' WHERE id = ?`).run(id);
         if (tbl === 'clips' && item.bvid) {
           cdb.prepare('INSERT OR IGNORE INTO bili_blocked (star_slug, bvid, created_at) VALUES (?, ?, ?)').run(item.star_slug, item.bvid, Date.now());

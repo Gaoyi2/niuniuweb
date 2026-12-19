@@ -236,7 +236,7 @@
           '</div>' +
           '<textarea class="s-ta" name="content" placeholder="给 ' + esc(star.name) + ' 写一句应援留言吧…" maxlength="240" required></textarea>' +
           '<div class="wf-foot">' +
-            '<span>留言提交后进入水友管理员审核队列，通过即刻上墙</span>' +
+            '<span>留言发布后即刻上墙（管理员可随时巡检下架）</span>' +
             '<button type="submit" class="s-btn s-btn-primary">贴上应援墙</button>' +
           '</div>' +
         '</form>' +
@@ -265,7 +265,7 @@
         '<div class="sd-field"><label>出处 / 解释 *</label><textarea class="s-ta" name="meaning" required maxlength="260" placeholder="说说这个梗是怎么来的…"></textarea></div>' +
         '<div class="sd-field"><label>弹幕例句（选填）</label><input class="s-inp" name="example" maxlength="160"></div>' +
         '<div class="sd-field"><label>你的昵称</label><input class="s-inp" name="author_nick" maxlength="24" placeholder="匿名水友"></div>' +
-        '<div class="sd-foot"><button type="submit" class="s-btn s-btn-primary">提交审核</button></div>';
+        '<div class="sd-foot"><button type="submit" class="s-btn s-btn-primary">立即发布</button></div>';
     } else if (type === 'clip') {
       submitDialogTitle.textContent = '投稿名场面切片（B站 / 抖音 / 虎牙）';
       submitForm.innerHTML =
@@ -274,7 +274,7 @@
         '<div class="sd-field"><label>时长（选填）</label><input class="s-inp" name="duration" maxlength="16" placeholder="例如 02:15"></div>' +
         '<div class="sd-field"><label>封面截图（选填，≤ 8MB）</label><input class="s-inp" name="cover_file" type="file" accept="image/png,image/jpeg,image/webp,image/gif"></div>' +
         '<div class="sd-field"><label>你的昵称</label><input class="s-inp" name="author_nick" maxlength="24" placeholder="匿名水友"></div>' +
-        '<div class="sd-foot"><button type="submit" class="s-btn s-btn-primary">提交审核</button></div>';
+        '<div class="sd-foot"><button type="submit" class="s-btn s-btn-primary">立即发布</button></div>';
     } else {
       submitDialogTitle.textContent = '投稿壁纸 / 表情包 / 粉丝二创';
       submitForm.innerHTML =
@@ -283,7 +283,7 @@
         '<div class="sd-field"><label>作品标题 *</label><input class="s-inp" name="title" required maxlength="60" placeholder="给这张图起个好听的名字" autofocus></div>' +
         '<div class="sd-field"><label>选择图片文件 *（PNG / JPG / WebP / GIF，≤ 8MB）</label><input class="s-inp" name="image_file" type="file" required accept="image/png,image/jpeg,image/webp,image/gif"></div>' +
         '<div class="sd-field"><label>你的昵称 / 画师署名</label><input class="s-inp" name="author_nick" maxlength="24" placeholder="水友投稿"></div>' +
-        '<div class="sd-foot"><button type="submit" class="s-btn s-btn-primary">上传并提交审核</button></div>';
+        '<div class="sd-foot"><button type="submit" class="s-btn s-btn-primary">上传并立即发布</button></div>';
     }
     submitForm.dataset.submitType = type;
     submitDialog.showModal();
@@ -316,11 +316,12 @@
         var j = await r.json();
         if (!r.ok) throw new Error(j.error || '提交失败');
         submitDialog.close();
-        showToast(j.message || '提交成功，审核通过后即刻上架！');
+        showToast(j.message || '发布成功，已即刻上架！');
+        if (typeof load === 'function') load();
       } catch (err) {
         showToast(err.message || '提交失败，请重试');
       } finally {
-        if (btn) { btn.disabled = false; btn.textContent = '提交审核'; }
+        if (btn) { btn.disabled = false; btn.textContent = '立即发布'; }
       }
     });
   }
@@ -347,7 +348,8 @@
           var j = await r.json();
           if (!r.ok) throw new Error(j.error || '提交失败');
           wf.reset();
-          showToast(j.message || '留言已提交审核！');
+          showToast(j.message || '留言已发布上墙！');
+          if (typeof load === 'function') load();
         } catch (err) {
           showToast(err.message || '提交失败');
         } finally {

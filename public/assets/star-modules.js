@@ -264,7 +264,7 @@
           '<div class="sm-st-name">' + esc(g.title) + '</div>' +
           '<div class="sm-st-acts"><button type="button" data-sm-copy="' + esc(g.image_url) + '">复制</button><a href="' + esc(g.image_url) + '" download data-sm-dl="' + g.id + '">保存</a></div>' +
         '</article>';
-      }).join('') + '</div></div>' : '<div class="sm-empty"><h3>表情包仓库虚位以待</h3><p>把群里最好玩的表情包发到投稿中心，审核后立即可一键复制保存！</p><a class="sm-btn sm-btn-solid" href="#/submit">投递第一张表情包</a></div>') +
+      }).join('') + '</div></div>' : '<div class="sm-empty"><h3>表情包仓库虚位以待</h3><p>把群里最好玩的表情包发到投稿中心，发布即刻上架支持一键复制保存！</p><a class="sm-btn sm-btn-solid" href="#/submit">投递第一张表情包</a></div>') +
     '</div>';
   }
 
@@ -332,7 +332,7 @@
           '<input class="sm-inp" name="nick" required maxlength="24" placeholder="你的昵称（必填，免注册直接贴便签）">' +
           '<input class="sm-inp" name="huya_uid" maxlength="32" placeholder="虎牙 UID（选填，点亮本房真实弹幕老粉认证）">' +
         '</div>' +
-        '<textarea class="sm-ta" name="content" required maxlength="240" placeholder="写下一张给 ' + esc(cleanName) + ' 的应援便签…（审核通过后立刻钉上墙）"></textarea>' +
+        '<textarea class="sm-ta" name="content" required maxlength="240" placeholder="写下一张给 ' + esc(cleanName) + ' 的应援便签…（发布即刻钉上墙）"></textarea>' +
         '<div style="display:flex;justify-content:flex-end"><button type="submit" class="sm-btn sm-btn-solid">钉上应援便签 📌</button></div>' +
       '</form>' +
       (notes.length ? '<div class="sm-notes-grid">' + notes.map(function (n) {
@@ -387,7 +387,7 @@
     return '<div class="sm-sec" style="margin-top:0">' +
       '<div class="sm-sec-head">' +
         '<div class="sm-sec-title"><span class="sm-pill-tag">SUBMIT</span><h2 class="sm-sec-h2">水友投稿中心</h2></div>' +
-        '<span class="sm-sec-meta">免注册投递 · 审核后上架</span>' +
+        '<span class="sm-sec-meta">免注册投递 · 发布即刻上架</span>' +
       '</div>' +
       '<div class="sm-sub-tabs">' +
         tabs.map(function (t) {
@@ -395,9 +395,9 @@
         }).join('') +
       '</div>' +
       '<form class="sm-card sm-sub-box" id="smSubmitForm" data-sm-kind="' + esc(kind) + '">' +
-        '<div style="font-size:13px;color:var(--sm-muted)">投递至 <b>' + esc(cleanName) + '</b> 专属主页，水友管理员审核通过后立即公开展示。</div>' +
+        '<div style="font-size:13px;color:var(--sm-muted)">投递至 <b>' + esc(cleanName) + '</b> 专属主页，提交后立即公开展示（管理员可随时巡检下架违规内容）。</div>' +
         fields +
-        '<div><button type="submit" class="sm-btn sm-btn-solid" id="smSubmitBtn">提交给站长审核</button></div>' +
+        '<div><button type="submit" class="sm-btn sm-btn-solid" id="smSubmitBtn">立即发布上架</button></div>' +
       '</form>' +
     '</div>';
   }
@@ -471,6 +471,18 @@
       }
     });
 
+    function refreshStarData() {
+      fetch('/api/cosmos/star/' + encodeURIComponent(ctx.slug), { cache: 'no-store' })
+        .then(function (r) { return r.json(); })
+        .then(function (fresh) {
+          var cur = ctx.getData && ctx.getData();
+          if (cur && fresh && fresh.star) {
+            Object.assign(cur, fresh);
+            if (ctx.rerender) ctx.rerender();
+          }
+        }).catch(function () {});
+    }
+
     root.addEventListener('submit', async function (e) {
       if (e.target && e.target.id === 'smWallForm') {
         e.preventDefault();
@@ -484,7 +496,8 @@
           var j = await r.json();
           if (!r.ok) throw new Error(j.error || '提交失败');
           wf.reset();
-          ctx.toast(j.message || '便签已提交，审核通过后立刻钉上墙！');
+          ctx.toast(j.message || '便签已发布，已立刻钉上应援墙！');
+          refreshStarData();
         } catch (err) { ctx.toast(err.message); }
         return;
       }
@@ -494,7 +507,7 @@
         var kind = sf.getAttribute('data-sm-kind') || 'clip';
         var apiType = kind === 'sticker' ? 'gallery' : kind;
         var btn = document.getElementById('smSubmitBtn');
-        if (btn) { btn.disabled = true; btn.textContent = '提交中…'; }
+        if (btn) { btn.disabled = true; btn.textContent = '发布中…'; }
         try {
           var fd = new FormData(sf);
           var payload = { star_slug: ctx.slug };
@@ -512,11 +525,12 @@
           var j = await r.json();
           if (!r.ok) throw new Error(j.error || '提交失败');
           sf.reset();
-          ctx.toast(j.message || '投稿成功，水友管理员审核通过后立即上架！');
+          ctx.toast(j.message || '投稿成功，已立即公开上架！');
+          refreshStarData();
         } catch (err) {
           ctx.toast(err.message);
         } finally {
-          if (btn) { btn.disabled = false; btn.textContent = '提交给站长审核'; }
+          if (btn) { btn.disabled = false; btn.textContent = '立即发布上架'; }
         }
       }
     });

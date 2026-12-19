@@ -827,9 +827,10 @@
             .then(function (res) {
               if (btn) btn.disabled = false;
               if (res.ok) {
-                if (fb) { fb.className = 'wqf-msg'; fb.textContent = res.j.message || '应援已提交！审核通过后立即上墙。'; }
+                if (fb) { fb.className = 'wqf-msg'; fb.textContent = res.j.message || '应援已发布，已立刻挂上应援墙！'; }
                 var cInp = document.getElementById('wqfContent');
                 if (cInp) cInp.value = '';
+                loadHome(false);
               } else {
                 if (fb) { fb.className = 'wqf-msg is-err'; fb.textContent = (res.j && res.j.error) || '提交失败，请稍后重试'; }
               }
