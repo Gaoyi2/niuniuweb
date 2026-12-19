@@ -309,8 +309,8 @@
     var qEl = document.getElementById('nnmCaptchaQ');
     if (qEl) qEl.textContent = '加载中…';
     return apiGet('/api/member/captcha').then(function (res) {
-      if (res.ok && res.data) {
-        _captcha = res.data;
+      if (res.ok && res.data && (res.data.captcha_id || res.data.token)) {
+        _captcha = Object.assign({ _loadedAt: Date.now() }, res.data);
         if (qEl) qEl.textContent = res.data.question || '请重试';
       } else {
         _captcha = null;
@@ -438,13 +438,16 @@
             '<button type="submit" class="nnm-submit" id="nnmSubmitBtn">获取改密弹幕口令</button>' +
           '</form>';
       } else {
-        var rooms = Array.isArray(_resetSession.recommended_rooms) ? _resetSession.recommended_rooms : [];
+        var rooms = Array.isArray(_resetSession.rooms)
+          ? _resetSession.rooms
+          : (Array.isArray(_resetSession.recommended_rooms) ? _resetSession.recommended_rooms : []);
         var roomsHtml = rooms.length
           ? '<div class="nnm-rooms">' + rooms.map(function (rm) {
               var rid = typeof rm === 'string' ? rm : (rm.room_id || rm.id || '');
-              var rname = typeof rm === 'string' ? ('房间 ' + rm) : (rm.name || ('房间 ' + rid));
+              var rname = typeof rm === 'string' ? ('房间 ' + rm) : (rm.nick || rm.name || ('房间 ' + rid));
               if (!rid) return '';
-              return '<a class="nnm-room-link" href="https://www.huya.com/' + esc(rid) + '" target="_blank" rel="noopener noreferrer">前往 ' + esc(rname) + ' ↗</a>';
+              var liveTag = (rm && rm.live_status === 'ON') ? ' · 直播中' : '';
+              return '<a class="nnm-room-link" href="https://www.huya.com/' + esc(rid) + '" target="_blank" rel="noopener noreferrer">前往 ' + esc(rname) + liveTag + ' ↗</a>';
             }).join('') + '</div>'
           : '';
         bodyHtml =
@@ -512,7 +515,7 @@
     bindDialogEvents(dlg);
     dlg.hidden = false;
 
-    if (_activeTab === 'register' && !_captcha) {
+    if (_activeTab === 'register' && (!_captcha || (Date.now() - (_captcha._loadedAt || 0) > 180000))) {
       loadCaptcha();
     }
   }
@@ -602,7 +605,8 @@
           setMsg('err', '密码长度需在 6–72 位之间');
           return;
         }
-        if (!_captcha || !_captcha.token || !captcha_answer) {
+        var captchaId = _captcha && (_captcha.captcha_id || _captcha.token);
+        if (!captchaId || !captcha_answer) {
           setMsg('err', '请先完成人机验证');
           return;
         }
@@ -614,7 +618,7 @@
           username: username,
           password: password,
           display_name: display_name,
-          captcha_token: _captcha.token,
+          captcha_id: captchaId,
           captcha_answer: captcha_answer,
           website: website,
         }).then(function (res) {
@@ -656,11 +660,11 @@
           .then(function (res) {
             _busy = false;
             if (btn) btn.disabled = false;
-            if (!res.ok) {
+            if (!res.ok || !res.data || !res.data.ok || !res.data.code_text) {
               setMsg('err', (res.data && res.data.error) || '发起找回失败，请确认账号是否已绑定虎牙');
               return;
             }
-            _resetSession = res.data || null;
+            _resetSession = Object.assign({ identifier: identifier }, res.data);
             renderDialog();
           })
           .catch(function () {
@@ -701,8 +705,7 @@
         if (btn) btn.disabled = true;
         setMsg('', '');
         apiPost('/api/member/password/reset/confirm', {
-          token: _resetSession && (_resetSession.token || _resetSession.reset_token || _resetSession.session_token),
-          code: _resetSession && _resetSession.code,
+          identifier: _resetSession && _resetSession.identifier,
           new_password: new_password,
         }).then(function (res) {
           _busy = false;
