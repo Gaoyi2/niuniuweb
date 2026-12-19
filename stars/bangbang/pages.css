@@ -6,15 +6,6 @@
 :is(.sm-clip-t,.sm-bc-title,.sm-gal-t){font-family:var(--sans)}
 
 
-.sm-note{background:var(--note-a);border-color:var(--line);box-shadow:var(--shadow)}
-.sm-note:nth-child(3n+2){background:var(--note-b)}
-.sm-note:nth-child(3n+3){background:var(--note-c)}
-.sm-note:nth-child(4n+4){background:var(--accent-soft)}
-.sm-note::before{background:var(--accent);box-shadow:0 2px 4px color-mix(in srgb,var(--shade) 35%,transparent)}
-.sm-note-txt{color:var(--ink)}
-.sm-note-foot{color:var(--ink-dim);border-color:var(--line)}
-.sm-like-btn{background:var(--surface);border-color:var(--line)}
-
 .sm-bili-card:hover{box-shadow:var(--shadow)}
 .sm-bc-plat.is-bili{color:var(--accent-strong)}
 .sm-bc-dur{background:color-mix(in srgb,var(--veil) 78%,transparent);color:var(--on-photo)}

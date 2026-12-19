@@ -25,7 +25,7 @@ window.BangbangArchive = (() => {
     const [plan, note] = String(s.schedule_text || '睡醒就播').split(/\s*[·|]\s*/);
     return `<div class="a-card rise" data-flip><div class="a-turner">
       <section class="a-face a-front" aria-label="选手卡正面">
-        <div class="a-photo"><img src="/stars/bangbang/assets/passport-cover.webp" srcset="/stars/bangbang/assets/passport-cover-480.webp 480w, /stars/bangbang/assets/passport-cover.webp 800w" sizes="(max-width:680px) 86vw, 400px" width="800" height="1000" alt="${esc(name)}写真" decoding="async"></div>
+        <div class="a-photo"><img src="/stars/bangbang/assets/player-card.webp" srcset="/stars/bangbang/assets/player-card-480.webp 480w, /stars/bangbang/assets/player-card.webp 800w" sizes="(max-width:680px) 86vw, 400px" width="800" height="815" alt="${esc(name)}写真" decoding="async"></div>
         <div class="a-info">
           <div class="a-name"><h3>${esc(name)}</h3>${s.badge_name ? `<span>${esc(s.badge_name)}</span>` : ''}</div>
           <dl>
@@ -88,13 +88,15 @@ window.BangbangArchive = (() => {
 
   function milestones(list) {
     if (!list.length) return '';
-    const now = list.findIndex(m => /^live now$/i.test(m.stamp || ''));
+    // 后台保存里程碑时会把印章统一写成 HIGHLIGHT，所以也认阶段名「现在」
+    const now = list.findIndex(m => /^live now$/i.test(m.stamp || '') || /^(now|现在|此刻)$/i.test(m.year || ''));
+    const stamp = (m, i) => i === now ? '此刻' : stamps[m.stamp] || m.stamp || '高光';
     return `<section class="a-sec">${heading('一路走来')}
       <ol class="a-road">${list.map((m, i) => `
         <li class="rise${i === now ? ' is-now' : ''}" style="--i:${i}"${i === now ? ' aria-current="step"' : ''}>
           <span class="a-when">${esc([chapter(m.year), m.date].filter(Boolean).join(' · '))}</span>
           <h3>${esc(m.title)}</h3><p>${esc(m.desc)}</p>
-          <span class="a-stamp">${esc(stamps[m.stamp] || m.stamp || '高光')}</span></li>`).join('')}</ol></section>`;
+          <span class="a-stamp">${esc(stamp(m, i))}</span></li>`).join('')}</ol></section>`;
   }
 
   const arr = x => Array.isArray(x) ? x : [];

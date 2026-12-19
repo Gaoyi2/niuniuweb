@@ -58,8 +58,8 @@
     archive: BangbangArchive.archive,
     clips: modules.renderClipsPage,
     gallery: modules.renderGalleryPage,
-    wall: modules.renderWallPage,
-    submit: modules.renderSubmitPage
+    wall: BangbangWall.wall,
+    submit: (data, ui) => BangbangPages.tidy(modules.renderSubmitPage(data, ui))
   };
 
   function render() {
@@ -72,6 +72,7 @@
       if (state.route === 'home') {
         if (view.shown !== html) BangbangHome.paint(view, html, openLightbox);
       } else if (state.route === 'archive') BangbangArchive.paint(view, html);
+      else if (state.route === 'wall') BangbangWall.paint(view, html, state.data, toast);
       else view.innerHTML = html;
       view.shown = html;
       return;
@@ -160,7 +161,8 @@
   }
 
   modules.bindInteractions({
-    root: view, slug: SLUG, getData: () => state.data, ui, rerender: render, toast, openLightbox
+    root: view, slug: SLUG, getData: () => state.data, ui, rerender: render, openLightbox,
+    toast: message => { toast(message); BangbangWall.settle(); }
   });
   window.addEventListener('hashchange', () => {
     state.route = parseRoute();

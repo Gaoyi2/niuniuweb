@@ -1,7 +1,7 @@
 /* 一日四景 · 主题变量。全站颜色只在这个文件里定义，其它样式一律引用变量。
    data-scene 由 day.js 写到 <html> 上：dawn 清晨 / noon 正午 / dusk 黄昏 / night 深夜 */
-@font-face{font-family:"Bang Hand";src:url("/stars/bangbang/fonts/bang-hand.woff2") format("woff2");font-display:swap}
-@font-face{font-family:"Bang Serif";src:url("/stars/bangbang/fonts/bang-serif.woff2") format("woff2");font-weight:500 800;font-display:swap}
+@font-face{font-family:"Bang Hand";src:url("/stars/bangbang/fonts/bang-hand.woff2?v=2") format("woff2");font-display:swap}
+@font-face{font-family:"Bang Serif";src:url("/stars/bangbang/fonts/bang-serif.woff2?v=2") format("woff2");font-weight:500 800;font-display:swap}
 
 /* 注册成颜色类型后，变量本身才能做渐变过渡 */
 @property --bg{syntax:"<color>";inherits:true;initial-value:#F4F9FD}

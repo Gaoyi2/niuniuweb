@@ -61,7 +61,7 @@ window.BangbangHome = (() => {
       </section>
       ${ornament}
       <section class="m-words">
-        <h2 class="m-h2 rise">给 i邦 的话${scribble}</h2>
+        <h2 class="m-h2 rise">给 i邦的话${scribble}</h2>
         <div class="m-letter rise" style="--i:1">
           ${pinned.map(n => `<div class="m-pin"><p>${esc(n.text)}</p>${noticeLink(n, 'm-link')}</div>`).join('')}
           ${rest.length ? `<ul>${rest.map(n => `
@@ -72,7 +72,7 @@ window.BangbangHome = (() => {
       </section>
       ${ornament}
       <a class="m-first" href="#/archive">
-        <span class="m-first-pic rise"><span class="m-frame"><img data-drift src="${dir}passport-cover.webp" width="800" height="1000" alt="" loading="lazy" decoding="async"></span></span>
+        <span class="m-first-pic rise"><span class="m-frame"><img data-drift src="${dir}passport-cover.webp" srcset="${dir}passport-cover-480.webp 480w, ${dir}passport-cover.webp 800w" sizes="300px" width="800" height="1000" alt="" loading="lazy" decoding="async"></span></span>
         <span class="m-first-txt rise" style="--i:1"><b>第一次来？${scribble}</b><span>先认识一下邦邦吧。主玩什么、几点开播、直播间里大家都在笑什么梗，三分钟就能看明白。</span><span class="m-link">带我认识邦邦${arrow}</span></span>
       </a>`;
   }
