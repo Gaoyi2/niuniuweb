@@ -2,6 +2,8 @@
 const dayCycle = (() => {
   const storageKey = 'bangbang.dayMode';
   const modes = ['auto', 'summer', 'sea', 'sunset', 'night'];
+  // data-theme 供环境音、桌宠和天气使用；data-scene 驱动 scenes.css 里的颜色变量。
+  const scenes = {summer: 'dawn', sea: 'noon', sunset: 'dusk', night: 'night'};
   let mode = 'auto';
   try {
     const saved = localStorage.getItem(storageKey);
@@ -17,9 +19,26 @@ const dayCycle = (() => {
     return 'sunset';
   }
 
-  document.documentElement.dataset.theme = resolve(new Date());
+  function apply(key) {
+    const root = document.documentElement;
+    root.dataset.scene = scenes[key];
+    root.dataset.theme = key;
+  }
+
+  // 四张大图只先下载当前景，其余等切换到或页面空闲时再取。
+  function loadPhoto(key, urgent) {
+    const img = document.querySelector('.portrait.' + key);
+    if (!img || img.srcset) return;
+    if (urgent) img.fetchPriority = 'high';
+    img.srcset = img.dataset.srcset;
+    img.src = img.dataset.full;
+  }
+
+  apply(resolve(new Date()));
   return {
     resolve,
+    apply,
+    loadPhoto,
     get mode() { return mode; },
     select(value) {
       if (!modes.includes(value)) return;
