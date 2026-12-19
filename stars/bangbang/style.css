@@ -53,14 +53,19 @@ time{font:15px Consolas,monospace;letter-spacing:1px}
 .chapter i:after{content:"";display:block;width:13px;height:13px;background:white;border-radius:50%;transition:.3s}
 .chapter [aria-pressed=true] i{background:var(--light)}
 .chapter [aria-pressed=true] i:after{transform:translateX(14px);background:var(--shade)}
-#home{position:relative;min-height:680px;height:100svh;max-height:1050px;overflow:hidden;background:var(--shade);transition:background .4s}
+#home{position:relative;min-height:680px;height:100svh;max-height:1050px;overflow:hidden;background:var(--shade);transition:background .4s;--scene-w:clamp(500px, min(58vw, 76svh), 780px);--scene-r:max(0px, calc((100vw - 1680px) * 0.35))}
 figure,.scene,.portrait,figure:after{position:absolute;inset:0;margin:0}
-.scene{left:max(32%, calc(100% - 1060px));container-type:inline-size}
+.scene{left:auto;right:var(--scene-r);width:var(--scene-w);container-type:inline-size}
+.scene:after{content:"";position:absolute;inset:0;z-index:1;pointer-events:none;background:linear-gradient(90deg,var(--shade) 0%,color-mix(in srgb,var(--shade) 48%,transparent) 10%,transparent 26%)}
+@media(min-width:1681px){
+  body{--pad:calc(6vw + (100vw - 1680px) * 0.18)}
+  .scene:after{background:linear-gradient(90deg,var(--shade) 0%,color-mix(in srgb,var(--shade) 48%,transparent) 10%,transparent 26%),linear-gradient(270deg,var(--shade) 0%,transparent 16%)}
+}
 .portrait{width:100%;height:100%;object-fit:cover;object-position:50% 32%;opacity:0;transform:scale(1.04);transition:opacity .4s,transform .8s}
 .portrait.sea{object-position:50% 47%}
 .portrait.night{object-position:50% 54%}
-.portrait[aria-hidden=false]{opacity:1;transform:none}
-figure:after{content:"";background:linear-gradient(180deg,#0006,transparent 24%,transparent 63%,#020910b5),linear-gradient(90deg,var(--shade) max(32%, calc(100% - 1060px)),transparent calc(max(32%, calc(100% - 1060px)) + 26%))}
+.portrait[aria-hidden=false]{opacity:1;transform:none;filter:none}
+figure:after{content:"";background:linear-gradient(180deg,#0006,transparent 22%,transparent 66%,#020910b5)}
 .intro{left:var(--pad);top:45%;transform:translateY(-50%);text-shadow:0 2px 22px #0002}
 .eyebrow{gap:12px;color:var(--light);letter-spacing:.16em;font:600 12px Arial,sans-serif}
 .eyebrow i{height:1px;width:38px;background:currentColor}
@@ -144,8 +149,9 @@ dialog::backdrop{background:#2c221e80}
  header{height:100px;flex-wrap:wrap;padding-top:8px}
  nav{order:3;width:100%;justify-content:space-between;gap:4px}
  nav .is-on:after{bottom:-5px}
- .scene{left:20%}
- figure:after{background:linear-gradient(#0009,transparent 30%,#0008),linear-gradient(90deg,var(--shade) 20%,transparent 72%)}
+ .scene{left:20%;right:0;width:auto}
+ .scene:after{background:linear-gradient(90deg,var(--shade) 0%,transparent 38%)}
+ figure:after{background:linear-gradient(#0009,transparent 30%,#0008)}
  .reel{gap:12px}
  .bio{font-size:13px}
 }
@@ -155,7 +161,8 @@ dialog::backdrop{background:#2c221e80}
  .brand svg{width:28px}
  .brand{font-size:19px;gap:5px}
  .chapter,time,nav{font-size:12px}
- .scene{left:0;bottom:22%}
+ .scene{left:0;right:0;width:auto;bottom:22%}
+ .scene:after{background:none}
  figure:after{background:linear-gradient(#000a,transparent 26%,transparent 36%,var(--shade) 78%)}
  .intro{top:auto;bottom:calc(16% + 12px);transform:none}
  .eyebrow{font-size:9px;gap:6px;letter-spacing:.09em}
