@@ -101,3 +101,29 @@ curl -fsS http://127.0.0.1:3210/api/health
 - 禁止 root 直接登录（`PermitRootLogin no` 或限制来源）。
 - 可修改默认端口并配合防火墙/安全组只放行必要来源。
 - 开启 `fail2ban` 防暴力破解。
+
+## 数据库性能调优记录
+
+### 1. 已上线：`chats.is_verify` 与部分覆盖索引（2026-12-19，提交 `124bd0a`）
+- **问题**：`server.mjs` 与 `rollup.mjs` 共 27 处统计 SQL 原先对 `chats.content` 逐行执行认证指令正则 `content !~ ...`，导致无法走 `Index Only Scan`，今日 37.5 万条弹幕回表+正则扫描耗时 `464 ms`、读取 `11,614` 页，高并发时把 2C 机器上的 PostgreSQL CPU 打满到 `~193%`。
+- **方案**：`chats` 表新增 `is_verify SMALLINT NOT NULL DEFAULT 0` 列（由 `collector.mjs` 入库时调用 `isVerificationChat()` 计算），一次性回填历史数据后建立 3 个部分索引（`idx_chats_ts_room_uid_nv`、`idx_chats_room_ts_uid_nv`、`idx_chats_uid_ts_nv`，均带 `WHERE is_verify = 0`）并执行 `VACUUM (ANALYZE) chats`，统计 SQL 统一改为 `is_verify = 0`。
+- **效果**：同一查询扫描耗时降至 `55–70 ms`（提速 ~6.6 倍），`shared hit` 降至 `~2,300` 页（-80%），`api` 冷启动预热从 `86.4s`（伴随连接池超时）降至 `17.9s`（0 超时），空载/正常负载下 PostgreSQL CPU 降至个位数。
+
+### 2. 已评估并保留：`work_mem=8MB` 与后续优化方向
+- **实测结论**（`64` 万条 `chats`、单日约 `37.6` 万条、`COUNT(DISTINCT uid)` 排序）：
+  - `work_mem=8MB`：`external merge Disk: 13MB`，总耗时 `580.28 ms`（扫描 `67.56 ms`）
+  - `work_mem=24MB`：`external merge Disk: 13MB`，总耗时 `617.16 ms`（扫描 `57.01 ms`）
+  - `work_mem=48MB`：`quicksort Memory: 31MB`，总耗时 `579.09 ms`（扫描 `54.54 ms`）
+- **保留 `8MB` 的原因**：临时排序文件已在 Linux 页缓存中，耗时主要在 37.6 万条 `text` UID 的 CPU 排序本身；调大全局 `work_mem` 几乎无提速，反而在 `768 MiB` 容器限额下增加并发 OOM 风险。
+- **以后并发再上来时的正确改法**（不要盲目调大全局 `work_mem`）：
+  1. 用 `GROUP BY` / 哈希去重替代单查询内的 `COUNT(DISTINCT CASE WHEN ...)` 全量排序；
+  2. 将高频跨日/全天指标改成按分钟或按房间的增量汇总表（`rollup`），前端直接读预聚合结果；
+  3. 注意 `docker-compose.yml` 中 `postgres` 的 `command: -c work_mem=8MB` 优先级高于 `ALTER SYSTEM`，如需调整参数需改 compose 文件并重建 `postgres` 容器。
+
+### 3. 排查参考命令
+```bash
+# 查看活跃慢查询与连接状态
+docker exec niuniu-postgres-1 psql -U niuniu -d niuniu -c "SELECT pid, state, round(extract(epoch from (now()-query_start))::numeric, 1) AS sec, left(query, 120) AS query FROM pg_stat_activity WHERE state != 'idle' AND pid <> pg_backend_pid();"
+# 查看各容器实时 CPU / 内存
+docker stats --no-stream
+```
