@@ -415,6 +415,55 @@ export async function initPgSchema(db, opts = {}) {
       created_at BIGINT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS member_wallets (
+      member_id BIGINT PRIMARY KEY REFERENCES member_users(id) ON DELETE CASCADE,
+      balance BIGINT NOT NULL DEFAULT 0 CHECK (balance >= 0),
+      total_earned BIGINT NOT NULL DEFAULT 0 CHECK (total_earned >= 0),
+      total_spent BIGINT NOT NULL DEFAULT 0 CHECK (total_spent >= 0),
+      updated_at BIGINT NOT NULL DEFAULT 0
+    );
+
+    CREATE TABLE IF NOT EXISTS member_wallet_transactions (
+      id BIGSERIAL PRIMARY KEY,
+      member_id BIGINT NOT NULL REFERENCES member_users(id) ON DELETE CASCADE,
+      delta BIGINT NOT NULL,
+      balance_after BIGINT NOT NULL CHECK (balance_after >= 0),
+      kind TEXT NOT NULL,
+      title TEXT NOT NULL,
+      reference_key TEXT NOT NULL,
+      created_at BIGINT NOT NULL,
+      UNIQUE (member_id, reference_key)
+    );
+
+    CREATE TABLE IF NOT EXISTS member_cosmetics (
+      id BIGSERIAL PRIMARY KEY,
+      member_id BIGINT NOT NULL REFERENCES member_users(id) ON DELETE CASCADE,
+      item_id TEXT NOT NULL,
+      category TEXT NOT NULL,
+      equipped INTEGER NOT NULL DEFAULT 0,
+      created_at BIGINT NOT NULL,
+      UNIQUE (member_id, item_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_member_cosmetics_member_category ON member_cosmetics(member_id, category, equipped);
+
+    CREATE TABLE IF NOT EXISTS member_exam_attempts (
+      id TEXT PRIMARY KEY,
+      member_id BIGINT NOT NULL REFERENCES member_users(id) ON DELETE CASCADE,
+      level TEXT NOT NULL,
+      questions_json TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending',
+      score INTEGER NOT NULL DEFAULT 0,
+      correct_count INTEGER NOT NULL DEFAULT 0,
+      total_count INTEGER NOT NULL,
+      reward BIGINT NOT NULL DEFAULT 0,
+      result_json TEXT NOT NULL DEFAULT '',
+      started_at BIGINT NOT NULL,
+      expires_at BIGINT NOT NULL,
+      completed_at BIGINT NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS idx_member_exam_history ON member_exam_attempts(member_id, started_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_member_exam_pending ON member_exam_attempts(member_id, status, started_at DESC);
+
     ALTER TABLE memes ADD COLUMN IF NOT EXISTS ip_hash TEXT NOT NULL DEFAULT '';
     ALTER TABLE clips ADD COLUMN IF NOT EXISTS ip_hash TEXT NOT NULL DEFAULT '';
     ALTER TABLE gallery_items ADD COLUMN IF NOT EXISTS ip_hash TEXT NOT NULL DEFAULT '';
