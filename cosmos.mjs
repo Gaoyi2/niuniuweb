@@ -2300,15 +2300,19 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
     if (maprof && req.method === 'POST') {
       const slug = maprof[1].toLowerCase();
       if (!canManageStar(admin, slug)) { sendJson(res, 403, { error: '无权编辑该主播档案' }); return true; }
-      const existing = await db.qGet('SELECT cover_url FROM star_profiles WHERE slug = ?', slug);
+      const existing = await db.qGet('SELECT tagline, bio, schedule_text, announcement, tags_json, cover_url FROM star_profiles WHERE slug = ?', slug);
       const body = await readJsonBody(req, MAX_JSON_BODY);
-      const tagline = safeStr(body.tagline, 120);
-      const bio = safeStr(body.bio, 500);
-      const scheduleText = safeStr(body.schedule_text, 120);
-      const announcement = safeStr(body.announcement, 240);
-      const tagsArr = Array.isArray(body.tags)
-        ? body.tags.map((x) => safeStr(x, 20)).filter(Boolean).slice(0, 6)
-        : String(body.tags || '').split(/[,，\s]+/).map((x) => safeStr(x, 20)).filter(Boolean).slice(0, 6);
+      const tagline = body.tagline !== undefined ? safeStr(body.tagline, 120) : (existing ? (existing.tagline || '') : '');
+      const bio = body.bio !== undefined ? safeStr(body.bio, 500) : (existing ? (existing.bio || '') : '');
+      const scheduleText = body.schedule_text !== undefined ? safeStr(body.schedule_text, 120) : (existing ? (existing.schedule_text || '') : '');
+      const announcement = body.announcement !== undefined ? safeStr(body.announcement, 240) : (existing ? (existing.announcement || '') : '');
+      let tagsJson = existing ? (existing.tags_json || '[]') : '[]';
+      if (body.tags !== undefined) {
+        const tagsArr = Array.isArray(body.tags)
+          ? body.tags.map((x) => safeStr(x, 20)).filter(Boolean).slice(0, 6)
+          : String(body.tags || '').split(/[,，\s]+/).map((x) => safeStr(x, 20)).filter(Boolean).slice(0, 6);
+        tagsJson = JSON.stringify(tagsArr);
+      }
       let coverUrl = existing ? (existing.cover_url || '') : '';
       if (body.reset_cover === true) {
         coverUrl = '';
@@ -2323,8 +2327,8 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
         UPDATE star_profiles
         SET tagline = ?, bio = ?, schedule_text = ?, announcement = ?, tags_json = ?, cover_url = ?, updated_at = ?
         WHERE slug = ?
-      `, tagline, bio, scheduleText, announcement, JSON.stringify(tagsArr), coverUrl, Date.now(), slug);
-      await addAudit(admin, 'update_profile', 'star', slug, tagline);
+      `, tagline, bio, scheduleText, announcement, tagsJson, coverUrl, Date.now(), slug);
+      await addAudit(admin, 'update_profile', 'star', slug, bio.slice(0, 60));
       sendJson(res, 200, { ok: true });
       return true;
     }

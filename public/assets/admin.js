@@ -338,7 +338,7 @@
             '<div class="a-cover-chip"><img src="' + esc(pr.avatar_proxy || ('/api/room-avatar/' + pr.room_id)) + '" alt=""><span>' + esc(pr.name.replace(/【牛牛】/g, '')) + (pr.badge_name ? ' · ' + esc(pr.badge_name) : '') + '</span></div>' +
           '</div>' +
           '<div class="a-cover-meta">' +
-            '<div class="a-cover-desc">上传主播自己的照片后，将<b>自动覆盖</b>首页「八星世界」右侧照片框以及该主播独立网站的主视觉图（默认以生成封面兜底；推荐竖图或 4:4.4 比例，支持 JPG / PNG / WebP，≤ 8MB）。</div>' +
+            '<div class="a-cover-desc">上传主播自己的照片后，将<b>自动覆盖</b>首页「主播专区」右侧照片框以及该主播独立网站的主视觉图（默认以生成封面兜底；推荐竖图或 4:4.4 比例，支持 JPG / PNG / WebP，≤ 8MB）。</div>' +
             '<div class="a-field" style="margin:0"><label>选择新的主播照片</label><input class="a-inp" id="coverFileInput" name="cover_file" type="file" accept="image/png,image/jpeg,image/webp,image/gif"></div>' +
             '<div class="a-cover-acts">' +
               '<button type="submit" class="a-btn a-btn-primary" id="btnUploadCover">上传并覆盖封面</button>' +
@@ -353,13 +353,11 @@
       coverSectionHtml +
       '<div class="a-grid-2">' +
         '<form class="a-card" id="profileForm">' +
-          '<h2>编辑星球档案与公告 <a href="/star/' + encodeURIComponent(pr.slug) + '" target="_blank" style="font-size:12px;color:var(--accent)">预览分站<svg class="ni-ico ni-ico-ur" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.8 11.2L11.2 4.8"/><path d="M5.8 4.8h5.4v5.4"/></svg></a></h2>' +
-          '<div class="a-field"><label>一句话标语</label><input class="a-inp" name="tagline" value="' + esc(pr.tagline) + '" maxlength="120"></div>' +
-          '<div class="a-field"><label>主播简介</label><textarea class="a-ta" name="bio" maxlength="500">' + esc(pr.bio) + '</textarea></div>' +
-          '<div class="a-field"><label>星球公告（展示在分站头部右侧）</label><input class="a-inp" name="announcement" value="' + esc(pr.announcement) + '" maxlength="240"></div>' +
-          '<div class="a-field"><label>开播规律</label><input class="a-inp" name="schedule_text" value="' + esc(pr.schedule_text) + '" maxlength="120"></div>' +
-          '<div class="a-field"><label>标签（逗号分隔，最多 6 个）</label><input class="a-inp" name="tags" value="' + esc((pr.tags || []).join(', ')) + '"></div>' +
-          '<button type="submit" class="a-btn a-btn-ink">保存档案修改</button>' +
+          '<h2>编辑主播基础信息 <a href="/star/' + encodeURIComponent(pr.slug) + '" target="_blank" style="font-size:12px;color:var(--accent)">预览分站<svg class="ni-ico ni-ico-ur" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.8 11.2L11.2 4.8"/><path d="M5.8 4.8h5.4v5.4"/></svg></a></h2>' +
+          '<div class="a-field"><label>主播简介（展示在首页主播卡片、分站首屏与档案页）</label><textarea class="a-ta" name="bio" rows="5" maxlength="500">' + esc(pr.bio) + '</textarea></div>' +
+          '<div class="a-field"><label>开播规律（展示在分站档案页通行证）</label><input class="a-inp" name="schedule_text" value="' + esc(pr.schedule_text) + '" maxlength="120"></div>' +
+          '<div style="font-size:12px;color:var(--muted);margin:-4px 0 14px">提示：分站首页的公告与请假条请直接在下方「公告 &amp; 请假时间线」卡片里编辑。</div>' +
+          '<button type="submit" class="a-btn a-btn-ink">保存信息修改</button>' +
         '</form>' +
         '<form class="a-card" id="createContentForm">' +
           '<h2>直接发布新内容（免审立刻上架）</h2>' +
@@ -646,14 +644,11 @@
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-              tagline: fd.get('tagline'),
               bio: fd.get('bio'),
-              announcement: fd.get('announcement'),
               schedule_text: fd.get('schedule_text'),
-              tags: fd.get('tags'),
             }),
           });
-          toast('星球档案与公告已更新上线！');
+          toast('主播基础信息已更新上线！');
           await refreshAll();
         } catch (err) { toast(err.message); }
       };
