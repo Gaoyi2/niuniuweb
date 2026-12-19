@@ -414,6 +414,9 @@
   var bubbleIdx = 0;
   var pulseTimer = null;
   var bubbleTimer = null;
+  var activeBubbles = [];
+  var MAX_CONCURRENT_BUBBLES = 4;
+  var BUBBLE_LIFE_MS = 4250;
 
   function updatePulseFeed(pulse) {
     pulseChats = (pulse && Array.isArray(pulse.chats)) ? pulse.chats : [];
@@ -430,8 +433,9 @@
       pulseTimer = setInterval(function () { if (!document.hidden) renderNextPulseItem(); }, 4200);
     }
     if (!bubbleTimer) {
-      setTimeout(spawnLiveBubble, 1200);
-      bubbleTimer = setInterval(function () { if (!document.hidden) spawnLiveBubble(); }, 3400);
+      setTimeout(spawnLiveBubble, 650);
+      setTimeout(spawnLiveBubble, 1550);
+      bubbleTimer = setInterval(function () { if (!document.hidden) spawnLiveBubble(); }, 1350);
     }
   }
 
@@ -461,20 +465,66 @@
 
   function spawnLiveBubble() {
     var layer = document.getElementById('liveBubbleLayer');
-    if (!layer || motionPaused || !nodeEls.length || !pulseChats.length) return;
+    if (!layer || motionPaused || isMobView() || !nodeEls.length || !pulseChats.length) return;
     if (starPopover && !starPopover.hidden) return;
 
-    var ch = pulseChats[bubbleIdx % pulseChats.length];
-    bubbleIdx++;
+    var now = Date.now();
+    activeBubbles = activeBubbles.filter(function (ab) {
+      return ab.el && ab.el.parentNode && (now - ab.createdAt) < BUBBLE_LIFE_MS;
+    });
+    if (activeBubbles.length >= MAX_CONCURRENT_BUBBLES) return;
+
+    var busyRooms = {};
+    activeBubbles.forEach(function (ab) {
+      busyRooms[ab.roomId] = Math.max(busyRooms[ab.roomId] || 0, ab.createdAt);
+    });
+
+    // Prefer a chat from a room that does not currently have an active bubble
+    var chosen = null;
+    var fallback = null;
+    var n = pulseChats.length;
+    for (var step = 0; step < n; step++) {
+      var idx = (bubbleIdx + step) % n;
+      var cand = pulseChats[idx];
+      var rid = String(cand.room_id);
+      if (!busyRooms[rid]) {
+        chosen = { chat: cand, nextIdx: idx + 1 };
+        break;
+      }
+      if (!fallback && (now - busyRooms[rid]) >= 1650) {
+        fallback = { chat: cand, nextIdx: idx + 1 };
+      }
+    }
+    var pick = chosen || fallback;
+    if (!pick) return;
+
+    var ch = pick.chat;
+    bubbleIdx = pick.nextIdx;
+    var ridStr = String(ch.room_id);
     var targetNode = null;
     for (var i = 0; i < nodeEls.length; i++) {
-      if (String(nodeEls[i].star.room_id) === String(ch.room_id)) { targetNode = nodeEls[i]; break; }
+      if (String(nodeEls[i].star.room_id) === ridStr) { targetNode = nodeEls[i]; break; }
     }
     if (!targetNode || !targetNode.px) return;
 
-    var bw = isMobView() ? 196 : 236;
-    var bx = Math.min(Math.max(10, targetNode.px + (isMobView() ? 12 : 28)), Math.max(10, ow - bw));
-    var by = Math.min(Math.max(54, targetNode.py - 12), Math.max(54, oh - 46));
+    var bw = 236;
+    var candidates = [
+      { x: targetNode.px + 28, y: targetNode.py - 12 },
+      { x: targetNode.px - bw - 22, y: targetNode.py - 16 },
+      { x: targetNode.px + 28, y: targetNode.py - 68 },
+      { x: targetNode.px - bw - 22, y: targetNode.py + 30 },
+    ];
+    var bx = Math.min(Math.max(12, candidates[0].x), Math.max(12, ow - bw - 12));
+    var by = Math.min(Math.max(58, candidates[0].y), Math.max(58, oh - 62));
+    for (var c = 0; c < candidates.length; c++) {
+      var cx = Math.min(Math.max(12, candidates[c].x), Math.max(12, ow - bw - 12));
+      var cy = Math.min(Math.max(58, candidates[c].y), Math.max(58, oh - 62));
+      var overlaps = activeBubbles.some(function (ab) {
+        return Math.abs(cx - ab.x) < (bw - 12) && Math.abs(cy - ab.y) < 58;
+      });
+      if (!overlaps) { bx = cx; by = cy; break; }
+    }
+
     var b = document.createElement('div');
     b.className = 'live-bubble';
     b.style.left = bx.toFixed(1) + 'px';
@@ -482,9 +532,15 @@
     b.innerHTML =
       '<div class="live-bubble-head"><span class="live-bubble-dot" style="background:' + esc(ch.accent_color || '#FF6A1A') + '"></span><span>' + esc(ch.star_name || '') + ' · ' + esc(ch.nick) + '</span></div>' +
       '<div class="live-bubble-txt">' + esc(ch.content) + '</div>';
-    layer.innerHTML = '';
     layer.appendChild(b);
-    setTimeout(function () { if (b.parentNode) b.parentNode.removeChild(b); }, 3650);
+
+    var rec = { el: b, roomId: ridStr, x: bx, y: by, createdAt: now };
+    activeBubbles.push(rec);
+    setTimeout(function () {
+      if (b.parentNode) b.parentNode.removeChild(b);
+      var pos = activeBubbles.indexOf(rec);
+      if (pos >= 0) activeBubbles.splice(pos, 1);
+    }, BUBBLE_LIFE_MS);
   }
 
   /* ---------- 老板 vs 全员 KPI 拉锯战 + B站微信分享卡 + 实时应援墙 ---------- */

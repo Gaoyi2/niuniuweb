@@ -2789,22 +2789,42 @@ const cosmos = createCosmosService({
             ? `SELECT c.room_id, c.ts, COALESCE(NULLIF(u.nick, ''), NULLIF(c.nick, ''), '水友') AS nick, c.content
                FROM chats c LEFT JOIN users u ON u.uid = c.uid
                WHERE c.ts >= ? AND length(c.content) BETWEEN 2 AND 36
-               ORDER BY c.id DESC LIMIT 36`
+               ORDER BY c.id DESC LIMIT 160`
             : `SELECT room_id, ts, COALESCE(NULLIF(nick, ''), '水友') AS nick, content
                FROM chats WHERE ts >= ? AND length(content) BETWEEN 2 AND 36
-               ORDER BY id DESC LIMIT 36`,
+               ORDER BY id DESC LIMIT 160`,
           range.from
         );
         const seenChat = new Set();
-        const chats = [];
+        const byRoom = new Map();
         for (const r of chatRows) {
           const txt = String(r.content || '').trim();
           if (!txt || /^[\s\p{P}\p{S}]+$/u.test(txt)) continue;
-          const k = `${r.room_id}|${txt}`;
+          const rid = String(r.room_id);
+          const k = `${rid}|${txt}`;
           if (seenChat.has(k)) continue;
           seenChat.add(k);
-          chats.push({ room_id: String(r.room_id), ts: num(r.ts), nick: String(r.nick || '水友'), content: txt });
-          if (chats.length >= 16) break;
+          let arr = byRoom.get(rid);
+          if (!arr) { arr = []; byRoom.set(rid, arr); }
+          if (arr.length < 6) {
+            arr.push({ room_id: rid, ts: num(r.ts), nick: String(r.nick || '水友'), content: txt });
+          }
+        }
+        // Round-robin interleave across active rooms so multiple stars get concurrent bubbles
+        const chats = [];
+        const roomBuckets = [...byRoom.values()];
+        let round = 0;
+        while (chats.length < 32) {
+          let added = false;
+          for (const bucket of roomBuckets) {
+            if (round < bucket.length) {
+              chats.push(bucket[round]);
+              added = true;
+              if (chats.length >= 32) break;
+            }
+          }
+          if (!added) break;
+          round++;
         }
         const giftRows = qAll(
           useUsers
