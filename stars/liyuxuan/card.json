@@ -2,9 +2,9 @@
   "accent_color": "#EA580C",
   "builders": [
     {
-      "name": "LiLiangF",
+      "name": "su颜",
       "github": "LiLiangF",
-      "note": "重设计鲤鱼炫个人主页，新增四图轮播与直播回放选集"
+      "note": "重设计鲤鱼炫个人主页，新增四图轮播和应援便签"
     }
   ]
 }
