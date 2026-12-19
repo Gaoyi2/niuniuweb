@@ -229,7 +229,7 @@
   const warmup = setTimeout(rest, 8000);
   BangbangWorks.watch(render);
   state.route = parseRoute();
-  load();
+  dayCycle.firstLoad = load();
   // 首页每分钟刷新；别的页面三分钟看一次开播了没，不重画
   let ticks = 0;
   setInterval(() => {

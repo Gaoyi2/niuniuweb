@@ -60,6 +60,10 @@ const dayCycle = (() => {
   apply(initial);
   // 解析页面头部时就请求当前景的高清图。
   if (/^(#\/?(home)?)?$/.test(location.hash)) {
+    if(initial!=='christmas' && !matchMedia('(prefers-reduced-motion: reduce)').matches){
+      document.documentElement.setAttribute('data-arriving','');
+      setTimeout(()=>document.documentElement.removeAttribute('data-arriving'),4500);
+    }
     const photo = document.createElement('link');
     photo.rel = 'preload';
     photo.as = 'image';
@@ -69,7 +73,7 @@ const dayCycle = (() => {
   }
   const dust = new Image();
   function warmChristmas() {
-    if (!dust.src) dust.src = '/stars/bangbang/assets/christmas-dust.webp?v=7';
+    if (!dust.src) dust.src = '/stars/bangbang/assets/christmas-dust.webp?v=12';
   }
   if (initial === 'christmas' && !matchMedia('(prefers-reduced-motion: reduce)').matches) warmChristmas();
   const pets = {summer:'A', sea:'D', sunset:'B', night:'C', christmas:'B'};
