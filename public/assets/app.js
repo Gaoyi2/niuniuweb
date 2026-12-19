@@ -29,7 +29,7 @@
     data: null, dataKey: '', dataSeq: 0, loading: false, hasReal: false,
     gifters: { key: '', loading: false, error: '', data: null, seq: 0 },
     highlights: { room: 'all', sort: 'time', key: '', loading: false, error: '', data: null, seq: 0 },
-    replayModal: { open: false, room: '', ts: 0, windowSec: 60, loading: false, error: '', data: null, seq: 0, prevFocus: null },
+    replayModal: { open: false, room: '', ts: 0, token: '', windowSec: 60, loading: false, error: '', data: null, seq: 0, prevFocus: null },
     roomAttendance: { roomId: '', loading: false, error: '', data: null, seq: 0 },
     arena: {
       a: '10188', b: '116864', pkMetric: 'revenue', days: 60,
@@ -38,14 +38,25 @@
     },
     digest: { date: '', loading: false, error: '', data: null, seq: 0, exporting: false, exportMsg: '' },
     consumers: { group: 'all', q: '', sort: 'spend', page: 1, key: '', loading: false, error: '', data: null, seq: 0 },
-    consumerDetail: { uid: '', group: 'all', sort: 'spend', tab: 'rooms', openRooms: {}, roomMode: {}, key: '', loading: false, error: '', data: null, seq: 0 },
+    consumerDetail: { uid: '', group: 'all', sort: 'spend', tab: 'rooms', openRooms: {}, roomMode: {}, key: '', loading: false, error: '', errorCode: '', data: null, seq: 0 },
+    memberAuth: { logged_in: false, member: null, is_super_admin: false, is_admin: false, revenue_policy: 'admin_only' },
+    me: {
+      key: '', range: '30d', tab: 'rooms', openRooms: {}, roomMode: {},
+      loading: false, error: '', data: null, seq: 0,
+      bind: {
+        loading: false, verifying: false, polling: false, pollTimer: null, pollCount: 0,
+        code: '', codeText: '', expiresAt: 0, rooms: [], collectorDegraded: false,
+        msg: '', msgTone: '', countdownTimer: null
+      },
+      privacy: { saving: false, msg: '', msgTone: '' }
+    },
     error: null, errorAt: 0, lastUpdated: 0, lastFetchAt: 0,
     categories: [], roomsIndex: null, roomsIndexAt: 0, roomsIndexLoading: false, roomsIndexError: false,
     popover: false,
-    roomSearch: { roomId: '', mode: 'chats', q: '', rangeOverride: '', items: [], users: [], loading: false, loadingMore: false, error: '', hasMore: false, nextBeforeId: null, engine: '', hasHistoryMatches: false, historyCount: 0, seq: 0 },
+    roomSearch: { roomId: '', mode: 'chats', q: '', rangeOverride: '', items: [], users: [], loading: false, loadingMore: false, error: '', hasMore: false, nextBeforeId: null, engine: '', optInOnly: false, hasHistoryMatches: false, historyCount: 0, seq: 0 },
     palette: { open: false, q: '', active: 0, model: null, users: [], userQ: '', userSig: '', userRange: '', hasHistoryMatches: false, historyCount: 0, userLoading: false, userErr: false, userSeq: 0, prevFocus: null },
-    modal: { open: false, uid: '', preview: {}, originRoom: null, scopeRoom: null, range: 'today', from: '', to: '', chatQ: '', data: null, loading: false, loadingMoreChats: false, loadingMoreGifts: false, error: null, seq: 0, prevFocus: null, prevFocusSel: null },
-    chatModal: { open: false, q: '', range: 'today', items: [], loading: false, loadingMore: false, error: '', hasMore: false, nextBeforeId: null, engine: '', seq: 0, prevFocus: null }
+    modal: { open: false, uid: '', preview: {}, originRoom: null, scopeRoom: null, range: 'today', from: '', to: '', chatQ: '', data: null, loading: false, loadingMoreChats: false, loadingMoreGifts: false, error: null, errorCode: '', seq: 0, prevFocus: null, prevFocusSel: null },
+    chatModal: { open: false, q: '', range: 'today', items: [], loading: false, loadingMore: false, error: '', hasMore: false, nextBeforeId: null, engine: '', optInOnly: false, seq: 0, prevFocus: null }
   };
 
   var viewEl, progressEl, clockEl, paletteRoot, modalRoot;
@@ -161,7 +172,13 @@
     var arr = Array.from(s);
     return arr[0] || '·';
   }
-  function avatarHTML(url, name, sizeCls) {
+  function verifiedDotHTML(verified) {
+    return verified ? '<span class="verified-dot" title="已绑定虎牙认证" aria-label="已认证">✓</span>' : '';
+  }
+  function avatarHTML(url, name, sizeCls, isAnon) {
+    if (isAnon) {
+      return '<span class="av ' + sizeCls + ' is-fb is-anon" aria-hidden="true"><svg width="56%" height="56%" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 20c1.2-4 4.2-6 8-6s6.8 2 8 6"/></svg></span>';
+    }
     var safe = safeAvatar(url);
     var ch = esc(firstChar(name));
     if (!safe) return '<span class="av ' + sizeCls + ' is-fb" aria-hidden="true"><span class="av-fb">' + ch + '</span></span>';
@@ -171,12 +188,77 @@
       : 'loading="lazy" decoding="async"';
     return '<span class="av ' + sizeCls + '"><span class="av-fb" aria-hidden="true">' + ch + '</span><img src="' + esc(safe) + '" alt="" referrerpolicy="no-referrer" ' + loadAttr + ' onload="if(this.previousSibling)this.previousSibling.style.visibility=\'hidden\'" onerror="this.parentNode.classList.add(\'is-fb\');this.remove()"></span>';
   }
-  function userCellHTML(uid, nick, avatar, roomScope) {
-    var label = nick || '未知用户';
-    var inner = avatarHTML(avatar, label, 'av-28') + '<span class="u-nick" title="' + esc(label) + '">' + esc(label) + '</span>';
-    if (!uid) return '<div class="u-cell">' + inner + '</div>';
+  function userCellHTML(uid, nick, avatar, roomScope, clickable, verified, isAnon) {
+    var label = nick || '神秘水友';
+    var canClick = Boolean(uid) && clickable !== false;
+    var inner = avatarHTML(avatar, label, 'av-28', !!isAnon) + '<span class="u-nick" title="' + esc(label) + '">' + esc(label) + verifiedDotHTML(verified) + '</span>';
+    if (!canClick) return '<div class="u-cell">' + inner + '</div>';
     var roomAttr = roomScope ? (' data-room="' + esc(roomScope) + '"') : '';
     return '<button type="button" class="u-btn" data-action="view-user" data-uid="' + esc(uid) + '" data-nick="' + esc(label) + '" data-avatar="' + esc(safeAvatar(avatar)) + '"' + roomAttr + ' aria-label="查看 ' + esc(label) + ' 的明细">' + inner + '</button>';
+  }
+  function canSeeRevenue(d) {
+    if (d && typeof d.revenue_hidden === 'boolean') return !d.revenue_hidden;
+    var st = state.memberAuth || {};
+    if (st.is_super_admin) return true;
+    return st.revenue_policy === 'bound_members' && Boolean(st.member && st.member.huya_uid);
+  }
+  function clearDataCache() {
+    dataCache = Object.create(null);
+    dataCacheOrder = [];
+  }
+  function syncAdminViewBanner() {
+    var el = document.getElementById('adminViewBanner');
+    if (!el) return;
+    if (state.memberAuth && state.memberAuth.is_super_admin) {
+      el.hidden = false;
+      el.innerHTML = '<div class="wrap admin-view-banner-in"><span><strong>总站长内部视角</strong>：当前展示完整流水与未脱敏数据；如需验收游客视角请使用无痕窗口。</span></div>';
+    } else {
+      el.hidden = true;
+      el.innerHTML = '';
+    }
+  }
+  function handleMemberAuthChange(st) {
+    if (!st || typeof st !== 'object') return;
+    state.memberAuth = {
+      logged_in: !!st.logged_in,
+      member: st.member || null,
+      is_super_admin: !!st.is_super_admin,
+      is_admin: !!st.is_admin,
+      revenue_policy: st.revenue_policy || 'admin_only'
+    };
+    syncAdminViewBanner();
+    clearDataCache();
+    state.data = null;
+    state.dataKey = '';
+    state.consumers.key = '';
+    state.consumers.data = null;
+    state.consumerDetail.key = '';
+    state.consumerDetail.data = null;
+    state.digest.date = '';
+    state.digest.data = null;
+    state.arena.pk.key = '';
+    state.arena.pk.data = null;
+    state.gifters.key = '';
+    state.gifters.data = null;
+    state.me.key = '';
+    state.me.data = null;
+    if (!state.memberAuth.is_super_admin && state.overviewTab === 'gifters') {
+      state.overviewTab = 'rank';
+    }
+    if (state.mountedSig && state.route && state.route.name !== '__none__' && state.route.name !== '__init__') {
+      mountRoute();
+    }
+  }
+  function privacy403CardHTML(compact) {
+    var cls = compact ? 'privacy-403-card is-compact' : 'card privacy-403-card';
+    var loginAct = '<button type="button" class="btn btn-ink btn-sm" data-action="open-member-login">登录 / 绑定虎牙</button>';
+    var meLink = '<a class="btn btn-ghost btn-sm" href="#/me">前往我的账本</a>';
+    return '<div class="' + cls + '">' +
+      '<div class="p403-ic" aria-hidden="true"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></div>' +
+      '<div class="p403-t">默认隐私保护中</div>' +
+      '<div class="p403-s">该水友未开启个人档案公开展示；若这是你本人账号，登录并绑定虎牙即可查看完整账本。</div>' +
+      '<div class="p403-acts">' + loginAct + meLink + '</div>' +
+    '</div>';
   }
   function highlightHTML(text, kw) {
     var s = String(text || '');
@@ -255,6 +337,7 @@
     }
     if (/^#\/gifters(?:[/?#]|$)/.test(h)) return { name: 'gifters' };
     if (/^#\/digest(?:[/?#]|$)/.test(h)) return { name: 'digest' };
+    if (/^#\/me(?:[/?#]|$)/.test(h)) return { name: 'me' };
     return { name: 'overview' };
   }
   function routeSig() {
@@ -509,9 +592,13 @@
     var rooms = getFilteredRooms();
     var filtered = activeFilterCount() > 0;
     var T = d.totals || {};
-    var t = { revenue: 0, gift_revenue: 0, revenue_source: T.revenue_source || 'gift', chats: 0, chat_users: 0, gift_users: 0, active_users: 0, gift_count: 0, live_rooms: 0, online_now: 0, peak_online: 0 };
+    var revHidden = !!d.revenue_hidden;
+    var t = { revenue: revHidden ? null : 0, gift_revenue: revHidden ? null : 0, revenue_source: T.revenue_source || 'gift', chats: 0, chat_users: 0, gift_users: 0, active_users: 0, gift_count: 0, live_rooms: 0, online_now: 0, peak_online: 0 };
     if (!filtered) {
-      t.revenue = num(T.revenue); t.gift_revenue = T.gift_revenue != null ? num(T.gift_revenue) : null;
+      if (!revHidden) {
+        t.revenue = num(T.revenue);
+        t.gift_revenue = T.gift_revenue != null ? num(T.gift_revenue) : null;
+      }
       t.chats = num(T.chats); t.chat_users = num(T.chat_users);
       t.gift_users = num(T.gift_users); t.active_users = num(T.active_users);
       t.live_rooms = num(T.live_rooms); t.online_now = num(T.online_now); t.peak_online = num(T.peak_online);
@@ -519,18 +606,21 @@
     rooms.forEach(function (r) {
       t.gift_count += num(r.gift_count);
       if (filtered) {
-        t.revenue += num(r.revenue); t.gift_revenue += num(r.gift_revenue != null ? r.gift_revenue : r.revenue);
+        if (!revHidden) {
+          t.revenue += num(r.revenue);
+          t.gift_revenue += num(r.gift_revenue != null ? r.gift_revenue : r.revenue);
+        }
         t.chats += num(r.chats); t.chat_users += num(r.chat_users);
         t.gift_users += num(r.gift_users); t.active_users += num(r.active_users);
         t.live_rooms += r.live_status === 'ON' ? 1 : 0;
         t.online_now += num(r.online_now); t.peak_online += num(r.peak_online);
       }
     });
-    if (filtered) {
+    if (filtered && !revHidden) {
       t.revenue = Math.round(t.revenue * 100) / 100;
       t.gift_revenue = Math.round(t.gift_revenue * 100) / 100;
     }
-    return { filtered: filtered, rooms: rooms, totals: t, totalRooms: (d.rooms || []).length };
+    return { filtered: filtered, rooms: rooms, totals: t, totalRooms: (d.rooms || []).length, revenueHidden: revHidden };
   }
   function groupLabelText(g) {
     if (g === 'niuniu') return '牛牛传媒';
@@ -898,6 +988,16 @@
         '<div id="railHost">' + gifterDetailRailHTML() + '</div>' +
         '<div id="content"></div>' +
         footerHTML();
+    } else if (state.route.name === 'me') {
+      document.title = '我的数据账本与隐私中心 · 牛牛宇宙';
+      viewEl.innerHTML =
+        '<div id="errHost"></div>' +
+        '<div class="page-head"><div class="ph-left">' +
+          '<div class="ph-eyebrow mono"><i class="rail-sq" aria-hidden="true"></i>PERSONAL LEDGER & PRIVACY</div>' +
+          '<h1 class="ph-title">我的数据账本与隐私中心</h1>' +
+        '</div><div class="ph-meta mono">零手机号 · 虎牙弹幕 6 位口令认证 · 自主控制公开开关</div></div>' +
+        '<div id="content"></div>' +
+        footerHTML();
     } else {
       document.title = '牛牛每日晚报 · 牛牛宇宙';
       viewEl.innerHTML =
@@ -1017,32 +1117,49 @@
   function duelCardHTML(d) {
     var rooms = (d && Array.isArray(d.rooms)) ? d.rooms : [];
     if (!rooms.length) return '';
+    var revHidden = !!(d && d.revenue_hidden);
     var behind = { rev: 0, chats: 0, live: 0, n: 0, nick: '黑心大老板' };
     var boss = { rev: 0, chats: 0, live: 0, n: 0, nick: '牛牛老板' };
     var staff = { rev: 0, chats: 0, live: 0, n: 0 };
     rooms.forEach(function (r) {
-      var rev = num(r.revenue), ch = num(r.chats), on = r.live_status === 'ON' ? 1 : 0;
+      var rev = revHidden ? 0 : num(r.revenue), ch = num(r.chats), on = r.live_status === 'ON' ? 1 : 0;
       if (r.group === 'boss_behind') { behind.rev += rev; behind.chats += ch; behind.live += on; behind.n++; behind.nick = r.nick || behind.nick; }
       else if (r.group === 'boss_niuniu') { boss.rev += rev; boss.chats += ch; boss.live += on; boss.n++; boss.nick = r.nick || boss.nick; }
       else { staff.rev += rev; staff.chats += ch; staff.live += on; staff.n++; }
     });
-    var total = behind.rev + boss.rev + staff.rev;
-    var pBehind = total > 0 ? (behind.rev / total * 100) : 0;
-    var pBoss = total > 0 ? (boss.rev / total * 100) : 0;
-    var pStaff = total > 0 ? (staff.rev / total * 100) : 0;
-    var quote = '全员蓄力中，等待开播整活';
-    if (total > 0) {
-      if (behind.rev > boss.rev + staff.rev) quote = '黑心大老板降维打击，全员瑟瑟发抖';
-      else if (staff.rev > boss.rev && staff.rev >= behind.rev) quote = '牛牛员工倒反天罡，正在反向养老板！';
-      else if (boss.live === 0 && behind.live === 0 && staff.live > 0) quote = '两位老板带薪摸鱼中，全靠员工苦苦支撑';
-      else if (boss.rev >= staff.rev && boss.rev > 0) quote = '苏老板亲自下场扛 KPI，带头冲锋';
-      else quote = '幕后资方与牛牛传媒势均力敌，全员发力中';
-    } else if (staff.live > 0 && boss.live === 0 && behind.live === 0) {
-      quote = '老板未开播摸鱼中，牛牛员工正在加班';
+    var B = (d && d.boss_vs_staff) || null;
+    var pBehind, pBoss, pStaff, quote;
+    if (revHidden) {
+      var totalChats = behind.chats + boss.chats + staff.chats;
+      pBehind = (B && B.behind && B.behind.share_pct != null) ? num(B.behind.share_pct) : (totalChats > 0 ? (behind.chats / totalChats * 100) : 0);
+      pBoss = (B && B.boss && B.boss.share_pct != null) ? num(B.boss.share_pct) : (totalChats > 0 ? (boss.chats / totalChats * 100) : 0);
+      pStaff = (B && B.staff && B.staff.share_pct != null) ? num(B.staff.share_pct) : (totalChats > 0 ? (staff.chats / totalChats * 100) : 0);
+      quote = (B && B.headline) || (totalChats > 0 ? '按今日弹幕热度实时统计老板与员工阵营声量占比' : '全员蓄力中，等待开播整活');
+    } else {
+      var total = behind.rev + boss.rev + staff.rev;
+      pBehind = total > 0 ? (behind.rev / total * 100) : 0;
+      pBoss = total > 0 ? (boss.rev / total * 100) : 0;
+      pStaff = total > 0 ? (staff.rev / total * 100) : 0;
+      quote = '全员蓄力中，等待开播整活';
+      if (total > 0) {
+        if (behind.rev > boss.rev + staff.rev) quote = '黑心大老板降维打击，全员瑟瑟发抖';
+        else if (staff.rev > boss.rev && staff.rev >= behind.rev) quote = '牛牛员工倒反天罡，正在反向养老板！';
+        else if (boss.live === 0 && behind.live === 0 && staff.live > 0) quote = '两位老板带薪摸鱼中，全靠员工苦苦支撑';
+        else if (boss.rev >= staff.rev && boss.rev > 0) quote = '苏老板亲自下场扛 KPI，带头冲锋';
+        else quote = '幕后资方与牛牛传媒势均力敌，全员发力中';
+      } else if (staff.live > 0 && boss.live === 0 && behind.live === 0) {
+        quote = '老板未开播摸鱼中，牛牛员工正在加班';
+      }
     }
-    return '<section class="card duel-card" aria-label="老板与员工实时贡献对决">' +
+    var behindVal = revHidden ? (fmtInt(behind.chats) + ' 条') : ('¥' + money(behind.rev));
+    var bossVal = revHidden ? (fmtInt(boss.chats) + ' 条') : ('¥' + money(boss.rev));
+    var staffVal = revHidden ? (fmtInt(staff.chats) + ' 条') : ('¥' + money(staff.rev));
+    var behindSub = revHidden ? ('热度占比 ' + pBehind.toFixed(1) + '% · ' + (behind.live ? '直播中' : '未开播')) : ('弹幕 ' + fmtInt(behind.chats) + ' · ' + (behind.live ? '直播中' : '未开播'));
+    var bossSub = revHidden ? ('热度占比 ' + pBoss.toFixed(1) + '% · ' + (boss.live ? '直播中' : '未开播')) : ('弹幕 ' + fmtInt(boss.chats) + ' · ' + (boss.live ? '直播中' : '未开播'));
+    var staffSub = revHidden ? ('热度占比 ' + pStaff.toFixed(1) + '% · 直播中 ' + staff.live + '/' + staff.n) : ('弹幕 ' + fmtInt(staff.chats) + ' · 直播中 ' + staff.live + '/' + staff.n);
+    return '<section class="card duel-card" aria-label="老板与员工实时' + (revHidden ? '热度' : '贡献') + '对决">' +
       '<div class="duel-top">' +
-        '<div class="eyebrow"><span class="eyebrow-idx">[PK]</span><span class="eyebrow-zh">今天谁在养公司？</span><span class="eyebrow-en">BOSS VS STAFF</span></div>' +
+        '<div class="eyebrow"><span class="eyebrow-idx">[PK]</span><span class="eyebrow-zh">' + (revHidden ? '今天谁在扛热度？' : '今天谁在养公司？') + '</span><span class="eyebrow-en">BOSS VS STAFF</span></div>' +
         '<span class="duel-quote">' + esc(quote) + '</span>' +
       '</div>' +
       '<div class="duel-bar" aria-hidden="true">' +
@@ -1051,13 +1168,14 @@
         (pStaff > 0 ? '<span class="duel-seg is-staff" style="width:' + Math.max(2, pStaff).toFixed(1) + '%"></span>' : '') +
       '</div>' +
       '<div class="duel-cols">' +
-        '<div class="duel-item"><div class="duel-head"><span><i class="duel-dot is-behind"></i>黑心大老板 · ' + esc(behind.nick) + '</span><span class="mono">' + pBehind.toFixed(1) + '%</span></div><div class="duel-val">¥' + money(behind.rev) + '</div><div class="duel-sub">弹幕 ' + fmtInt(behind.chats) + ' · ' + (behind.live ? '直播中' : '未开播') + '</div></div>' +
-        '<div class="duel-item"><div class="duel-head"><span><i class="duel-dot is-boss"></i>牛牛老板 · ' + esc(boss.nick) + '</span><span class="mono">' + pBoss.toFixed(1) + '%</span></div><div class="duel-val">¥' + money(boss.rev) + '</div><div class="duel-sub">弹幕 ' + fmtInt(boss.chats) + ' · ' + (boss.live ? '直播中' : '未开播') + '</div></div>' +
-        '<div class="duel-item"><div class="duel-head"><span><i class="duel-dot is-staff"></i>牛牛传媒（' + staff.n + ' 位主播）</span><span class="mono">' + pStaff.toFixed(1) + '%</span></div><div class="duel-val">¥' + money(staff.rev) + '</div><div class="duel-sub">弹幕 ' + fmtInt(staff.chats) + ' · 直播中 ' + staff.live + '/' + staff.n + '</div></div>' +
+        '<div class="duel-item"><div class="duel-head"><span><i class="duel-dot is-behind"></i>黑心大老板 · ' + esc(behind.nick) + '</span><span class="mono">' + pBehind.toFixed(1) + '%</span></div><div class="duel-val">' + behindVal + '</div><div class="duel-sub">' + behindSub + '</div></div>' +
+        '<div class="duel-item"><div class="duel-head"><span><i class="duel-dot is-boss"></i>牛牛老板 · ' + esc(boss.nick) + '</span><span class="mono">' + pBoss.toFixed(1) + '%</span></div><div class="duel-val">' + bossVal + '</div><div class="duel-sub">' + bossSub + '</div></div>' +
+        '<div class="duel-item"><div class="duel-head"><span><i class="duel-dot is-staff"></i>牛牛传媒（' + staff.n + ' 位主播）</span><span class="mono">' + pStaff.toFixed(1) + '%</span></div><div class="duel-val">' + staffVal + '</div><div class="duel-sub">' + staffSub + '</div></div>' +
       '</div>' +
     '</section>';
   }
   function loadUniverseGifters(force) {
+    if (!(state.memberAuth && state.memberAuth.is_super_admin) || (state.data && state.data.revenue_hidden)) return;
     var G = state.gifters;
     var key = state.group + '|' + currentRangeQuery();
     if (!force && G.key === key && (G.data || G.loading)) return;
@@ -1080,8 +1198,10 @@
         if (state.route.name === 'overview' && state.overviewTab === 'gifters') renderContent();
       });
   }
-  function roomRowHTML(r, idx, total, awards) {
-    var share = total > 0 ? num(r.revenue) / total : 0;
+  function roomRowHTML(r, idx, total, awards, revHidden) {
+    var share = revHidden
+      ? (r.share_pct != null ? Math.max(0, num(r.share_pct) / 100) : (total > 0 ? num(r.chats) / total : 0))
+      : (total > 0 ? num(r.revenue) / total : 0);
     var pct = pctText(share);
     var lit = share > 0 ? Math.min(8, Math.max(1, Math.round(share * 8))) : 0;
     var rankCls = idx === 0 ? ' is-p1' : (idx === 1 || idx === 2 ? ' is-p2' : '');
@@ -1090,19 +1210,26 @@
     if (num(r.fans) > 0) extra += ' · 粉丝 ' + esc(fmtCompact(r.fans));
     var metaLine = '房间号：' + esc(r.room_id) + ' · ' + esc(r.category || '未分类');
     var aw = '';
-    if (awards && awards.champId === String(r.room_id)) aw += '<span class="award-tag is-champ">今日销冠</span>';
+    if (!revHidden && awards && awards.champId === String(r.room_id)) aw += '<span class="award-tag is-champ">今日销冠</span>';
+    if (revHidden && awards && awards.hotId === String(r.room_id)) aw += '<span class="award-tag is-champ">今日热度王</span>';
     if (awards && awards.grindId === String(r.room_id)) aw += '<span class="award-tag is-grind">卷王</span>';
-      var rkRevTip = (r.revenue_source === 'exp' || r.revenue_source === 'hybrid') && r.gift_revenue != null
-        ? (' title="虎牙官方经验营收 ¥' + money(r.revenue) + ' · 礼物实采产出 ¥' + money(r.gift_revenue) + '"')
-        : '';
-      return '<a class="rk-row" href="#/room/' + encodeURIComponent(r.room_id) + '" aria-label="' + esc((r.nick || r.room_id) + '，' + statusMeta(r.live_status).label + '，流水 ¥' + money(r.revenue) + '，弹幕 ' + fmtInt(r.chats) + '，占比 ' + pct) + '">' +
+    var rkRevTip = (!revHidden && (r.revenue_source === 'exp' || r.revenue_source === 'hybrid') && r.gift_revenue != null)
+      ? (' title="虎牙官方经验营收 ¥' + money(r.revenue) + ' · 礼物实采产出 ¥' + money(r.gift_revenue) + '"')
+      : '';
+    var numsHTML = revHidden
+      ? ('<span class="rk-nums"><span class="rk-rev mono">' + fmtInt(r.chats) + ' 条</span><span class="rk-chat mono">活跃 ' + fmtInt(r.active_users) + ' 人</span></span>')
+      : ('<span class="rk-nums"><span class="rk-rev mono"' + rkRevTip + '>¥' + money(r.revenue) + '</span><span class="rk-chat mono">弹幕 ' + fmtInt(r.chats) + '</span></span>');
+    var ariaTxt = revHidden
+      ? ((r.nick || r.room_id) + '，' + statusMeta(r.live_status).label + '，弹幕 ' + fmtInt(r.chats) + ' 条，热度占比 ' + pct)
+      : ((r.nick || r.room_id) + '，' + statusMeta(r.live_status).label + '，流水 ¥' + money(r.revenue) + '，弹幕 ' + fmtInt(r.chats) + '，占比 ' + pct);
+    return '<a class="rk-row" href="#/room/' + encodeURIComponent(r.room_id) + '" aria-label="' + esc(ariaTxt) + '">' +
       '<span class="rk-idx mono' + rankCls + '">' + pad2(idx + 1) + '</span>' +
       avatarHTML(r.avatar_proxy || r.avatar, r.nick, 'av-44') +
       '<span class="rk-info">' +
         '<span class="rk-name-line"><span class="rk-nick" title="' + esc(r.nick || '') + '">' + esc(r.nick || r.room_id) + '</span>' + roleBadgeHTML(r) + aw + statusPill(r.live_status) + '</span>' +
         '<span class="rk-meta">' + metaLine + '<span class="rk-extra">' + extra + '</span></span>' +
       '</span>' +
-      '<span class="rk-nums"><span class="rk-rev mono"' + rkRevTip + '>¥' + money(r.revenue) + '</span><span class="rk-chat mono">弹幕 ' + fmtInt(r.chats) + '</span></span>' +
+      numsHTML +
       '<span class="rk-share" aria-hidden="true">' + meterHTML(lit) + '<span class="rk-pct mono">' + pct + '</span></span>' +
       '<span class="rk-chev" aria-hidden="true">' + IC.chevRight + '</span>' +
     '</a>';
@@ -1141,13 +1268,19 @@
   }
   function heroHTML(d, f) {
     var t = f.totals, filtered = f.filtered, n = f.rooms.length, totalRooms = f.totalRooms;
-    var ms = money(t.revenue);
-    var numCls = ms.length >= 13 ? ' is-xlong' : (ms.length >= 9 ? ' is-long' : '');
+    var revHidden = !!f.revenueHidden;
     var dg = d.growth || {};
-    var eyebrowZh = filtered ? (d.range.label + ' · 筛选后 ' + n + ' 位主播流水') : (d.range.label + ' · 所有主播流水');
+    var ms = revHidden ? fmtInt(t.chats) : money(t.revenue);
+    var numCls = ms.length >= 13 ? ' is-xlong' : (ms.length >= 9 ? ' is-long' : '');
+    var eyebrowZh = revHidden
+      ? (filtered ? (d.range.label + ' · 筛选后 ' + n + ' 位主播弹幕热度') : (d.range.label + ' · 全站弹幕热度'))
+      : (filtered ? (d.range.label + ' · 筛选后 ' + n + ' 位主播流水') : (d.range.label + ' · 所有主播流水'));
     var growthLine;
     if (filtered) {
       growthLine = '<span>筛选视图</span><span class="hero-prev">合计按筛选后的 ' + n + ' 位主播重算，环比不适用</span>';
+    } else if (revHidden) {
+      if (dg.chats === null || dg.chats === undefined) growthLine = '<span>较上期</span>' + growthHTML(null, false);
+      else growthLine = '<span>较上期</span>' + growthHTML(dg.chats, false) + '<span class="hero-prev">上期 ' + fmtInt(d.prev ? d.prev.chats : 0) + ' 条</span>';
     } else if (dg.revenue === null || dg.revenue === undefined) {
       growthLine = '<span>较上期</span>' + growthHTML(null, false);
     } else {
@@ -1155,47 +1288,55 @@
     }
     var meta = '';
     if (!filtered) {
-      meta = '<span>弹幕<b>' + fmtInt(t.chats) + '</b></span><i aria-hidden="true">·</i>' +
-        '<span>活跃人数<b>' + fmtInt(t.active_users) + '</b></span><i aria-hidden="true">·</i>' +
+      meta = '<span>活跃人数<b>' + fmtInt(t.active_users) + '</b></span><i aria-hidden="true">·</i>' +
         '<span>送礼人数<b>' + fmtInt(t.gift_users) + '</b></span><i aria-hidden="true">·</i>' +
+        '<span>送礼次数<b>' + fmtInt(t.gift_count) + '</b></span><i aria-hidden="true">·</i>' +
         '<span>直播中<b>' + fmtInt(t.live_rooms) + '</b><span class="mono" style="font-size:11.5px;color:var(--muted)">/' + totalRooms + '</span></span>';
     } else {
-      meta = '<span>弹幕<b>' + fmtInt(t.chats) + '</b></span><i aria-hidden="true">·</i>' +
-        '<span>弹幕人数<b>' + fmtInt(t.chat_users) + '</b></span><i aria-hidden="true">·</i>' +
+      meta = '<span>弹幕人数<b>' + fmtInt(t.chat_users) + '</b></span><i aria-hidden="true">·</i>' +
         '<span>送礼人数<b>' + fmtInt(t.gift_users) + '</b></span><i aria-hidden="true">·</i>' +
+        '<span>送礼次数<b>' + fmtInt(t.gift_count) + '</b></span><i aria-hidden="true">·</i>' +
         '<span>直播中<b>' + fmtInt(t.live_rooms) + '</b><span class="mono" style="font-size:11.5px;color:var(--muted)">/' + n + '</span></span>';
     }
-    var allZero = t.revenue === 0 && t.chats === 0 && t.gift_users === 0 && t.live_rooms === 0;
+    var allZero = (revHidden ? true : t.revenue === 0) && t.chats === 0 && t.gift_users === 0 && t.live_rooms === 0;
     var note = '';
     if (filtered && n === 0) note = '当前筛选条件下没有匹配的主播，清除筛选后可查看全部数据';
     else if (allZero) {
       if (num(d.collection_started_at) && num(d.range.to) <= num(d.collection_started_at)) note = '采集开始于 ' + fmtDTShort(d.collection_started_at) + '，该区间早于采集起始时间';
       else note = '主播暂未开播，开播后数据会实时进来';
     }
-    // telemetry strip
     var rooms = f.rooms;
-    var maxRev = 0;
-    rooms.forEach(function (r) { maxRev = Math.max(maxRev, num(r.revenue)); });
+    var maxMetric = 0;
+    rooms.forEach(function (r) { maxMetric = Math.max(maxMetric, revHidden ? num(r.chats) : num(r.revenue)); });
     var strip = '';
-    if (rooms.length && t.revenue > 0 && maxRev > 0) {
+    var totalMetric = revHidden ? num(t.chats) : num(t.revenue);
+    if (rooms.length && totalMetric > 0 && maxMetric > 0) {
       rooms.forEach(function (r, i) {
-        var rev = num(r.revenue);
-        var share = t.revenue > 0 ? rev / t.revenue : 0;
+        var val = revHidden ? num(r.chats) : num(r.revenue);
+        var share = revHidden
+          ? (r.share_pct != null ? Math.max(0, num(r.share_pct) / 100) : (totalMetric > 0 ? val / totalMetric : 0))
+          : (totalMetric > 0 ? val / totalMetric : 0);
         var pct = pctText(share);
-        var tip = (r.nick || r.room_id) + ' · ¥' + money(rev) + ' · 占 ' + pct;
-        var h = rev > 0 ? Math.max(6, Math.round(rev / maxRev * 100)) : 0;
-        strip += '<a class="ts-cell' + (i === 0 && rev > 0 ? ' is-top' : '') + '" href="#/room/' + encodeURIComponent(r.room_id) + '" data-tip="' + esc(tip) + '" aria-label="' + esc((r.nick || r.room_id) + '，流水 ¥' + money(rev) + '，占比 ' + pct) + '"><span class="ts-fill" style="height:' + h + '%"></span></a>';
+        var tip = revHidden
+          ? ((r.nick || r.room_id) + ' · 弹幕 ' + fmtInt(val) + ' 条 · 占 ' + pct)
+          : ((r.nick || r.room_id) + ' · ¥' + money(val) + ' · 占 ' + pct);
+        var h = val > 0 ? Math.max(6, Math.round(val / maxMetric * 100)) : 0;
+        strip += '<a class="ts-cell' + (i === 0 && val > 0 ? ' is-top' : '') + '" href="#/room/' + encodeURIComponent(r.room_id) + '" data-tip="' + esc(tip) + '" aria-label="' + esc(tip) + '"><span class="ts-fill" style="height:' + h + '%"></span></a>';
       });
     } else {
       for (var k = 0; k < 10; k++) strip += '<span class="ts-cell is-empty" aria-hidden="true"></span>';
     }
-    var topRoom = rooms.length && num(rooms[0].revenue) > 0 ? rooms[0] : null;
+    var topRoom = rooms.length && (revHidden ? num(rooms[0].chats) > 0 : num(rooms[0].revenue) > 0) ? rooms[0] : null;
     var defaultTip = topRoom
-      ? ('TOP 1 · ' + topRoom.nick + ' · ¥' + money(topRoom.revenue) + ' · 占 ' + pctText(num(topRoom.revenue) / t.revenue))
-      : '— 暂无流水';
-    var telSub = filtered ? ('筛选后 ' + n + ' 位 · 按流水降序') : (totalRooms + ' 位 · 按流水降序');
+      ? (revHidden
+          ? ('TOP 1 · ' + topRoom.nick + ' · 弹幕 ' + fmtInt(topRoom.chats) + ' 条 · 占 ' + pctText(topRoom.share_pct != null ? num(topRoom.share_pct) / 100 : (t.chats > 0 ? num(topRoom.chats) / t.chats : 0)))
+          : ('TOP 1 · ' + topRoom.nick + ' · ¥' + money(topRoom.revenue) + ' · 占 ' + pctText(num(topRoom.revenue) / t.revenue)))
+      : (revHidden ? '— 暂无弹幕' : '— 暂无流水');
+    var telSub = revHidden
+      ? (filtered ? ('筛选后 ' + n + ' 位 · 按弹幕热度降序') : (totalRooms + ' 位 · 按弹幕热度降序'))
+      : (filtered ? ('筛选后 ' + n + ' 位 · 按流水降序') : (totalRooms + ' 位 · 按流水降序'));
     var srcSub = '';
-    if ((t.revenue_source === 'exp' || t.revenue_source === 'hybrid') && t.gift_revenue != null) {
+    if (!revHidden && (t.revenue_source === 'exp' || t.revenue_source === 'hybrid') && t.gift_revenue != null) {
       var srcTag = t.revenue_source === 'exp' ? '虎牙官方经验口径' : '经验+历史实采拼接';
       srcSub = '<div class="rev-basis mono" title="主数字按虎牙官方主播经验增量（10经验=¥1）折算，与主流数据站一致且不受断连/网页续费守护影响；右侧为实采付费礼物有效产出"><span>' + srcTag + '</span><i>·</i><span>实采礼物产出 ¥' + money(t.gift_revenue) + '</span></div>';
     }
@@ -1204,17 +1345,17 @@
         '<div class="eyebrow"><span class="eyebrow-idx">[01]</span><span class="eyebrow-zh">' + esc(eyebrowZh) + '</span></div>' +
         '<div class="hero-tags">' +
           (filtered ? '<span class="tag-filter">' + IC_SM.filter + '已筛选</span>' : '') +
-          '<span class="eyebrow-en">GROSS REVENUE</span>' +
+          '<span class="eyebrow-en">' + (revHidden ? 'CHAT HEAT' : 'GROSS REVENUE') + '</span>' +
         '</div>' +
       '</div>' +
-      '<div class="hero-num mono' + numCls + '"><span class="cur">¥</span><span>' + esc(ms) + '</span></div>' +
+      '<div class="hero-num mono' + numCls + '">' + (revHidden ? ('<span>' + esc(ms) + '</span><span class="cur" style="font-size:.36em;margin-left:6px">条弹幕</span>') : ('<span class="cur">¥</span><span>' + esc(ms) + '</span>')) + '</div>' +
       '<div class="hero-growth">' + growthLine + '</div>' +
       srcSub +
       '<div class="hero-meta">' + meta + '</div>' +
       (note ? '<div class="hero-note">' + esc(note) + '</div>' : '') +
       '<div class="telemetry">' +
-        '<div class="tel-head"><span class="tel-k mono">ROOM SHARE · 主播流水占比</span><span class="tel-sub mono">' + esc(telSub) + '</span></div>' +
-        '<div class="tel-strip" role="group" aria-label="主播流水占比，点击进入主播详情">' + strip + '</div>' +
+        '<div class="tel-head"><span class="tel-k mono">' + (revHidden ? 'HEAT SHARE · 主播弹幕热度占比' : 'ROOM SHARE · 主播流水占比') + '</span><span class="tel-sub mono">' + esc(telSub) + '</span></div>' +
+        '<div class="tel-strip" role="group" aria-label="主播占比，点击进入主播详情">' + strip + '</div>' +
         '<div class="tel-readout mono" id="telReadout" data-default="' + esc(defaultTip) + '">' + esc(defaultTip) + '</div>' +
       '</div>' +
     '</article>';
@@ -1266,19 +1407,24 @@
     }).join('');
   }
   function rankingSectionHTML(d, f) {
-    var total = f.totals.revenue;
+    var revHidden = !!f.revenueHidden;
+    var allowGiftersTab = !revHidden && Boolean(state.memberAuth && state.memberAuth.is_super_admin);
+    var total = revHidden ? num(f.totals.chats) : num(f.totals.revenue);
     var mode = state.overviewTab || 'rank';
+    if (mode === 'gifters' && !allowGiftersTab) mode = 'rank';
+    var sortWord = revHidden ? '按弹幕热度排序' : '按流水排序';
     var meta = mode === 'gifters'
       ? (groupLabelText(state.group) + ' · 大哥消费总榜')
-      : (f.filtered ? ('筛选后 ' + f.rooms.length + ' / ' + f.totalRooms + ' 位 · 按流水排序') : ('共 ' + f.totalRooms + ' 位 · 按流水排序'));
+      : (f.filtered ? ('筛选后 ' + f.rooms.length + ' / ' + f.totalRooms + ' 位 · ' + sortWord) : ('共 ' + f.totalRooms + ' 位 · ' + sortWord));
     var allRooms = (d && Array.isArray(d.rooms)) ? d.rooms : [];
     var staffRooms = allRooms.filter(function (r) { return r.group === 'niuniu'; });
-    var champ = null, grind = null;
+    var champ = null, hot = null, grind = null;
     staffRooms.forEach(function (r) {
-      if (num(r.revenue) > 0 && (!champ || num(r.revenue) > num(champ.revenue))) champ = r;
+      if (!revHidden && num(r.revenue) > 0 && (!champ || num(r.revenue) > num(champ.revenue))) champ = r;
+      if (revHidden && num(r.chats) > 0 && (!hot || num(r.chats) > num(hot.chats))) hot = r;
       if (num(r.live_seconds) > 0 && (!grind || num(r.live_seconds) > num(grind.live_seconds))) grind = r;
     });
-    var awards = { champId: champ ? String(champ.room_id) : '', grindId: grind ? String(grind.room_id) : '' };
+    var awards = { champId: champ ? String(champ.room_id) : '', hotId: hot ? String(hot.room_id) : '', grindId: grind ? String(grind.room_id) : '' };
 
     var cardBody = '';
     if (mode === 'gifters') {
@@ -1287,8 +1433,8 @@
       var rawQ = state.q.trim();
       var bridgeBtns = rawQ
         ? '<div class="empty-bridge-acts">' +
-            '<button type="button" class="btn btn-ink btn-sm" data-action="bridge-palette-q">' + IC.search + '<span>搜水友「' + esc(rawQ) + '」的弹幕与送礼</span></button>' +
-            '<button type="button" class="btn btn-ghost btn-sm" data-action="bridge-oufei-q">去欧非榜查「' + esc(rawQ) + '」投入/开出<svg class="ni-ico ni-ico-r" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8h9"/><path d="M8.5 4l4 4-4 4"/></svg></button>' +
+            '<button type="button" class="btn btn-ink btn-sm" data-action="bridge-palette-q">' + IC.search + '<span>搜已公开水友「' + esc(rawQ) + '」</span></button>' +
+            '<button type="button" class="btn btn-ghost btn-sm" data-action="bridge-oufei-q">去欧非榜查「' + esc(rawQ) + '」<svg class="ni-ico ni-ico-r" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8h9"/><path d="M8.5 4l4 4-4 4"/></svg></button>' +
             '<button type="button" class="btn btn-ghost btn-sm" data-action="bridge-chat-q">全站弹幕搜「' + esc(rawQ) + '」</button>' +
             '<button type="button" class="btn btn-ghost btn-sm" data-action="clear-filters">清除筛选</button>' +
           '</div>'
@@ -1296,7 +1442,7 @@
       cardBody = '<div class="empty">' +
         '<span class="empty-ic">' + IC.filter + '</span>' +
         '<div class="empty-t">' + (rawQ ? ('未找到名为「' + esc(rawQ) + '」的主播') : '没有符合筛选条件的主播') + '</div>' +
-        '<div class="empty-s">' + (rawQ ? '这里只筛选 10 位主播，要查水友发言、送礼或个人欧非战绩请直接点下方入口：' : '试试调整阵营、分类、状态或搜索关键词') + '</div>' +
+        '<div class="empty-s">' + (rawQ ? '这里只筛选 10 位主播，要查已公开水友发言或欧非战绩请直接点下方入口：' : '试试调整阵营、分类、状态或搜索关键词') + '</div>' +
         bridgeBtns +
       '</div>';
     } else if (mode === 'group') {
@@ -1309,19 +1455,24 @@
       groups.forEach(function (gDef) {
         var list = f.rooms.filter(function (r) { return r.group === gDef.key; });
         if (!list.length) return;
-        var gRev = 0, gLive = 0;
-        list.forEach(function (r) { gRev += num(r.revenue); if (r.live_status === 'ON') gLive++; });
+        var gRev = 0, gChats = 0, gLive = 0;
+        list.forEach(function (r) { if (!revHidden) gRev += num(r.revenue); gChats += num(r.chats); if (r.live_status === 'ON') gLive++; });
+        var grpStat = revHidden
+          ? ('弹幕 ' + fmtInt(gChats) + ' 条 · 直播中 ' + gLive + '/' + list.length)
+          : ('合计 ¥' + money(gRev) + ' · 直播中 ' + gLive + '/' + list.length);
         htmlParts += '<div class="grp-head"><span class="grp-title">' + esc(gDef.label) + ' <span class="mono" style="color:var(--muted);font-weight:500">(' + list.length + '位)</span></span>' +
-          '<span class="grp-sub">合计 ¥' + money(gRev) + ' · 直播中 ' + gLive + '/' + list.length + '</span></div>';
-        list.forEach(function (r, idx) { htmlParts += roomRowHTML(r, idx, total, awards); });
+          '<span class="grp-sub">' + grpStat + '</span></div>';
+        list.forEach(function (r, idx) { htmlParts += roomRowHTML(r, idx, total, awards, revHidden); });
       });
       cardBody = htmlParts;
     } else {
       var rows = '';
-      f.rooms.forEach(function (r, i) { rows += roomRowHTML(r, i, total, awards); });
-      cardBody = '<div class="rk-cols" aria-hidden="true"><span>#</span><span></span><span>主播 / 房间</span><span class="ta-r">流水 · 弹幕</span><span class="ta-r">占比</span><span></span></div>' + rows;
+      f.rooms.forEach(function (r, i) { rows += roomRowHTML(r, i, total, awards, revHidden); });
+      cardBody = '<div class="rk-cols" aria-hidden="true"><span>#</span><span></span><span>主播 / 房间</span><span class="ta-r">' + (revHidden ? '弹幕 · 活跃' : '流水 · 弹幕') + '</span><span class="ta-r">占比</span><span></span></div>' + rows;
     }
-    var modeBtns = [['rank', '排行'], ['group', '阵营分组'], ['gifters', '全宇宙大哥榜']].map(function (m) {
+    var modeDefs = [['rank', '排行'], ['group', '阵营分组']];
+    if (allowGiftersTab) modeDefs.push(['gifters', '全宇宙大哥榜']);
+    var modeBtns = modeDefs.map(function (m) {
       return '<button type="button" class="rk-mode' + (mode === m[0] ? ' is-on' : '') + '" data-action="set-ov-tab" data-mode="' + m[0] + '">' + m[1] + '</button>';
     }).join('');
     return '<section class="section" aria-labelledby="rkTitle">' +
@@ -1350,29 +1501,32 @@
     var s = d.stats || {};
     var prev = d.prev || null;
     var g = d.growth || {};
+    var revHidden = !!(d && d.revenue_hidden);
     var label = d.range ? d.range.label : '';
-    // room meta
     var metaBits = ['房间号 ' + esc(room.room_id)];
     if (room.category) metaBits.push('分类 ' + esc(room.category));
     if (room.badge_name) metaBits.push('粉丝牌 ' + esc(room.badge_name));
     if (num(room.fans) > 0) metaBits.push('粉丝 ' + esc(fmtCompact(room.fans)));
     if (room.live_status === 'ON' && room.live_since) metaBits.push('开播于 ' + esc(fmtClock(room.live_since)));
     var metaHTML = metaBits.map(function (m) { return '<span>' + m + '</span>'; }).join('<i aria-hidden="true">·</i>');
-    // revenue number
-    var ms = money(s.revenue);
+    var ms = revHidden ? fmtInt(s.chats) : money(s.revenue);
     var numCls = ms.length >= 13 ? ' is-xlong' : (ms.length >= 9 ? ' is-long' : '');
     var cuGrowth = (prev && num(prev.chat_users) > 0) ? Math.round(((num(s.chat_users) - num(prev.chat_users)) / num(prev.chat_users)) * 1000) / 10 : null;
-    var metrics = [
-      { idx: '01', label: '营收', val: '<span class="cur">¥</span>' + esc(ms), long: ms.length > 10, growth: g.revenue, cap: prev ? ('上期 ¥' + money(prev.revenue)) : '—' },
-      { idx: '02', label: '弹幕数量', val: fmtInt(s.chats), growth: g.chats, cap: prev ? ('上期 ' + fmtInt(prev.chats) + ' 条') : '—' },
-      { idx: '03', label: '活跃人数', val: fmtInt(s.active_users), growth: g.active_users, cap: '弹幕 ∪ 送礼去重' },
-      { idx: '04', label: '送礼人数', val: fmtInt(s.gift_users), growth: g.gift_users, cap: '共 ' + fmtInt(s.gift_count) + ' 次送礼' },
-      { idx: '05', label: '弹幕人数', val: fmtInt(s.chat_users), growth: cuGrowth, cap: prev ? ('上期 ' + fmtInt(prev.chat_users) + ' 人') : '—' },
-      { idx: '06', label: '峰值人气', val: fmtInt(s.peak_online), growth: null, noG: true, cap: '区间最高人气' },
-      { idx: '07', label: '当前人气', val: fmtInt(s.online_now), growth: null, noG: true, cap: '实时人气快照' },
-      { idx: '08', label: '直播时长', val: esc(fmtDur(s.live_seconds)), noG: true, isText: true, cap: '区间累计' }
-    ];
-    var rhPrev = (g.revenue === null || g.revenue === undefined) ? '' : ('<span class="rh-prev">上期 ¥' + money(prev ? prev.revenue : 0) + '</span>');
+    var metrics = [];
+    if (!revHidden) {
+      metrics.push({ idx: '01', label: '营收', val: '<span class="cur">¥</span>' + esc(ms), long: ms.length > 10, growth: g.revenue, cap: prev ? ('上期 ¥' + money(prev.revenue)) : '—' });
+    }
+    metrics.push(
+      { idx: revHidden ? '01' : '02', label: '弹幕数量', val: fmtInt(s.chats), growth: g.chats, cap: prev ? ('上期 ' + fmtInt(prev.chats) + ' 条') : '—' },
+      { idx: revHidden ? '02' : '03', label: '活跃人数', val: fmtInt(s.active_users), growth: g.active_users, cap: '弹幕 ∪ 送礼去重' },
+      { idx: revHidden ? '03' : '04', label: '送礼人数', val: fmtInt(s.gift_users), growth: g.gift_users, cap: '共 ' + fmtInt(s.gift_count) + ' 次送礼' },
+      { idx: revHidden ? '04' : '05', label: '弹幕人数', val: fmtInt(s.chat_users), growth: cuGrowth, cap: prev ? ('上期 ' + fmtInt(prev.chat_users) + ' 人') : '—' },
+      { idx: revHidden ? '05' : '06', label: '峰值人气', val: fmtInt(s.peak_online), growth: null, noG: true, cap: '区间最高人气' },
+      { idx: revHidden ? '06' : '07', label: '当前人气', val: fmtInt(s.online_now), growth: null, noG: true, cap: '实时人气快照' },
+      { idx: revHidden ? '07' : '08', label: '直播时长', val: esc(fmtDur(s.live_seconds)), noG: true, isText: true, cap: '区间累计' }
+    );
+    var rhPrev = (!revHidden && g.revenue != null) ? ('<span class="rh-prev">上期 ¥' + money(prev ? prev.revenue : 0) + '</span>') : '';
+    var rhChatPrev = (revHidden && g.chats != null) ? ('<span class="rh-prev">上期 ' + fmtInt(prev ? prev.chats : 0) + ' 条</span>') : '';
     var metricsHTML = metrics.map(function (m) {
       var gHtml = '';
       if (!m.noG) {
@@ -1388,26 +1542,33 @@
       '</article>';
     }).join('');
 
-        var rhBasis = '';
-        if ((s.revenue_source === 'exp' || s.revenue_source === 'hybrid') && s.gift_revenue != null) {
-          var rhSrc = s.revenue_source === 'exp' ? '官方经验口径' : '经验+历史实采';
-          rhBasis = '<div class="rh-basis mono" title="主数字按虎牙官方主播经验增量（10经验=¥1）折算，与主流数据站一致；右侧为实采付费礼物有效产出">' + rhSrc + ' · 实采产出 ¥' + money(s.gift_revenue) + '</div>';
-        }
-        return '<section class="room-head" aria-labelledby="roomTitle">' +
+    var rhBasis = '';
+    if (!revHidden && (s.revenue_source === 'exp' || s.revenue_source === 'hybrid') && s.gift_revenue != null) {
+      var rhSrc = s.revenue_source === 'exp' ? '官方经验口径' : '经验+历史实采';
+      rhBasis = '<div class="rh-basis mono" title="主数字按虎牙官方主播经验增量（10经验=¥1）折算，与主流数据站一致；右侧为实采付费礼物有效产出">' + rhSrc + ' · 实采产出 ¥' + money(s.gift_revenue) + '</div>';
+    }
+    var rhRight = revHidden
+      ? ('<div class="rh-rev">' +
+          '<div class="rh-rev-k mono"><span class="zh">' + esc(label) + ' · 弹幕热度</span><span>CHAT HEAT</span></div>' +
+          '<div class="rh-rev-num mono' + numCls + '"><span>' + esc(ms) + '</span><span class="cur" style="font-size:.38em;margin-left:4px">条</span></div>' +
+          '<div class="rh-growth"><span>较上期</span>' + growthHTML(g.chats, false) + rhChatPrev + '</div>' +
+        '</div>')
+      : ('<div class="rh-rev">' +
+          '<div class="rh-rev-k mono"><span class="zh">' + esc(label) + ' · 营收</span><span>REVENUE</span></div>' +
+          '<div class="rh-rev-num mono' + numCls + '"><span class="cur">¥</span><span>' + esc(ms) + '</span></div>' +
+          '<div class="rh-growth"><span>较上期</span>' + growthHTML(g.revenue, false) + rhPrev + '</div>' +
+          rhBasis +
+        '</div>');
+    return '<section class="room-head" aria-labelledby="roomTitle">' +
         '<div class="rh-main">' +
           avatarHTML(room.avatar_proxy || room.avatar, room.nick, 'av-64') +
           '<div class="rh-text">' +
             '<div class="rh-titleline"><h1 class="rh-name" id="roomTitle">' + esc(room.nick || room.room_id) + '</h1>' + roleBadgeHTML(room) + statusPill(room.live_status) + '</div>' +
             '<div class="rh-meta mono">' + metaHTML + '</div>' +
-            '<div class="rh-quick-row"><button type="button" class="rh-quick-btn" data-action="room-jump-search">' + IC.search + '<span>搜本房弹幕 / 查我发言</span></button></div>' +
+            '<div class="rh-quick-row"><button type="button" class="rh-quick-btn" data-action="room-jump-search">' + IC.search + '<span>搜本房弹幕 / 查已公开水友</span></button></div>' +
           '</div>' +
         '</div>' +
-        '<div class="rh-rev">' +
-          '<div class="rh-rev-k mono"><span class="zh">' + esc(label) + ' · 营收</span><span>REVENUE</span></div>' +
-          '<div class="rh-rev-num mono' + numCls + '"><span class="cur">¥</span><span>' + esc(ms) + '</span></div>' +
-          '<div class="rh-growth"><span>较上期</span>' + growthHTML(g.revenue, false) + rhPrev + '</div>' +
-          rhBasis +
-        '</div>' +
+        rhRight +
       '</section>' +
       '<div class="metrics">' + metricsHTML + '</div>' +
       trendSectionHTML(d) +
@@ -1415,26 +1576,33 @@
   }
   function trendSectionHTML(d) {
     var trend = Array.isArray(d.trend) ? d.trend : [];
+    var revHidden = !!(d && d.revenue_hidden);
     var isHour = d.range && (d.range.key === 'today' || d.range.key === 'yesterday');
     var n = trend.length;
     var maxRev = 0, maxChat = 0, any = false;
-    trend.forEach(function (b) { maxRev = Math.max(maxRev, num(b.revenue)); maxChat = Math.max(maxChat, num(b.chats)); if (num(b.revenue) > 0 || num(b.chats) > 0) any = true; });
+    trend.forEach(function (b) {
+      if (!revHidden) maxRev = Math.max(maxRev, num(b.revenue));
+      maxChat = Math.max(maxChat, num(b.chats));
+      if ((!revHidden && num(b.revenue) > 0) || num(b.chats) > 0) any = true;
+    });
     var meta = isHour ? '24 小时桶 · 按小时' : (n + ' 天 · 按天');
     var body;
     if (!n || !any) {
-      body = '<div class="chart-empty">' + IC.inbox + '<div class="ce-t">暂无数据</div><div class="ce-s">该时间范围内没有流水与弹幕记录</div></div>';
+      body = '<div class="chart-empty">' + IC.inbox + '<div class="ce-t">暂无数据</div><div class="ce-s">该时间范围内没有' + (revHidden ? '弹幕' : '流水与弹幕') + '记录</div></div>';
     } else {
       var dense = n > 60;
       var buckets = '', labels = '';
       var step = isHour ? 3 : (n <= 7 ? 1 : Math.ceil(n / 6));
       var peakRevBucket = null, peakChatBucket = null;
       trend.forEach(function (b, i) {
-        var rev = num(b.revenue), ch = num(b.chats);
-        if (!peakRevBucket || rev > num(peakRevBucket.revenue)) peakRevBucket = b;
+        var rev = revHidden ? 0 : num(b.revenue), ch = num(b.chats);
+        if (!revHidden && (!peakRevBucket || rev > num(peakRevBucket.revenue))) peakRevBucket = b;
         if (!peakChatBucket || ch > num(peakChatBucket.chats)) peakChatBucket = b;
-        var hr = (maxRev > 0 && rev > 0) ? Math.max(3, rev / maxRev * 100) : 0;
+        var hr = (!revHidden && maxRev > 0 && rev > 0) ? Math.max(3, rev / maxRev * 100) : 0;
         var hc = (maxChat > 0 && ch > 0) ? Math.max(3, ch / maxChat * 100) : 0;
-        buckets += '<div class="bucket" data-i="' + i + '"><span class="bar bar-rev" style="height:' + hr.toFixed(1) + '%"></span><span class="bar bar-chat" style="height:' + hc.toFixed(1) + '%"></span></div>';
+        buckets += '<div class="bucket" data-i="' + i + '">' +
+          (revHidden ? '' : ('<span class="bar bar-rev" style="height:' + hr.toFixed(1) + '%"></span>')) +
+          '<span class="bar bar-chat" style="height:' + hc.toFixed(1) + '%"></span></div>';
         if (i % step === 0) {
           var dt = new Date(num(b.t));
           var txt = isHour ? pad2(dt.getHours()) : (pad2(dt.getMonth() + 1) + '-' + pad2(dt.getDate()));
@@ -1443,8 +1611,10 @@
           labels += '<span class="x-cell"></span>';
         }
       });
-      function fb(b) { var x = new Date(num(b.t)); return isHour ? (pad2(x.getHours()) + ':00') : (pad2(x.getMonth() + 1) + '-' + pad2(x.getDate())); }
-      var aria = '分时趋势：' + (d.range ? d.range.label : '') + '，' + (isHour ? '按小时共 ' : '按天共 ') + n + ' 个时段。流水峰值 ¥' + money(maxRev) + '（' + fb(peakRevBucket) + '），弹幕峰值 ' + fmtInt(maxChat) + ' 条（' + fb(peakChatBucket) + '）。';
+      function fb(b) { if (!b) return '—'; var x = new Date(num(b.t)); return isHour ? (pad2(x.getHours()) + ':00') : (pad2(x.getMonth() + 1) + '-' + pad2(x.getDate())); }
+      var aria = revHidden
+        ? ('分时趋势：' + (d.range ? d.range.label : '') + '，' + (isHour ? '按小时共 ' : '按天共 ') + n + ' 个时段。弹幕峰值 ' + fmtInt(maxChat) + ' 条（' + fb(peakChatBucket) + '）。')
+        : ('分时趋势：' + (d.range ? d.range.label : '') + '，' + (isHour ? '按小时共 ' : '按天共 ') + n + ' 个时段。流水峰值 ¥' + money(maxRev) + '（' + fb(peakRevBucket) + '），弹幕峰值 ' + fmtInt(maxChat) + ' 条（' + fb(peakChatBucket) + '）。');
       body = '<div class="chart" data-chart role="img" aria-label="' + esc(aria) + '">' +
         '<div class="chart-plot">' +
           '<div class="chart-grid" aria-hidden="true"><i></i><i></i><i></i><i></i></div>' +
@@ -1462,10 +1632,10 @@
       '<div class="card trend-card">' +
         '<div class="trend-head">' +
           '<div class="legend">' +
-            '<span class="lg"><i class="sw sw-rev" aria-hidden="true"></i>流水<span class="lg-max mono">峰值 ¥' + money(maxRev) + '</span></span>' +
+            (revHidden ? '' : ('<span class="lg"><i class="sw sw-rev" aria-hidden="true"></i>流水<span class="lg-max mono">峰值 ¥' + money(maxRev) + '</span></span>')) +
             '<span class="lg"><i class="sw sw-chat" aria-hidden="true"></i>弹幕<span class="lg-max mono">峰值 ' + fmtInt(maxChat) + '</span></span>' +
           '</div>' +
-          '<span class="trend-note mono">DUAL AXIS · 各自按峰值归一</span>' +
+          '<span class="trend-note mono">' + (revHidden ? 'CHAT VOLUME · 弹幕热度曲线' : 'DUAL AXIS · 各自按峰值归一') + '</span>' +
         '</div>' +
         body +
       '</div>' +
@@ -1493,12 +1663,13 @@
     '</section>';
   }
   function rankMetaText(d, tab) {
-    if (tab === 'gifters') return 'TOP GIFTERS · 共 ' + ((d.top_gifters || []).length) + ' 位 · 按金额排序';
+    var revHidden = !!(d && d.revenue_hidden);
+    if (tab === 'gifters') return 'TOP GIFTERS · 共 ' + ((d.top_gifters || []).length) + ' 位 · ' + (revHidden ? '按送礼次数排序' : '按金额排序');
     if (tab === 'chatters') return 'TOP CHATTERS · 共 ' + ((d.top_chatters || []).length) + ' 位 · 按条数排序';
-    if (tab === 'gifts') return 'RECENT GIFTS · 最近 ' + ((d.recent_gifts || []).length) + ' 条 · 点用户查明细';
-    if (tab === 'chats') return 'RECENT CHATS · 最近 ' + ((d.recent_chats || []).length) + ' 条 · 点用户查明细';
+    if (tab === 'gifts') return 'RECENT GIFTS · 最近 ' + ((d.recent_gifts || []).length) + ' 条';
+    if (tab === 'chats') return 'RECENT CHATS · 最近 ' + ((d.recent_chats || []).length) + ' 条';
     if (tab === 'attendance') return 'ATTENDANCE · 近 60 天出勤热力日历与作息';
-    return 'ROOM SEARCH · 搜弹幕内容或水友';
+    return 'ROOM SEARCH · 搜弹幕内容或已公开水友';
   }
   function panelEmpty(icon, title, sub) {
     return '<div class="empty"><span class="empty-ic">' + icon + '</span><div class="empty-t">' + esc(title) + '</div><div class="empty-s">' + esc(sub) + '</div></div>';
@@ -1513,21 +1684,25 @@
     var ph = S.mode === 'chats' ? '输入弹幕关键词（支持中文全文检索）…' : '输入水友昵称或 UID 搜本房用户…';
     var q = S.q || '';
     var body = '';
+    var revHidden = !!(d && d.revenue_hidden);
     if (!q.trim()) {
-      body = panelEmpty(IC.search, S.mode === 'chats' ? '搜索本房间弹幕内容' : '搜索本房间水友', S.mode === 'chats' ? '输入关键词查谁发过相关弹幕，点击结果用户可看历史明细' : '输入昵称或 UID 查本房水友的弹幕和送礼记录');
+      body = panelEmpty(IC.search, S.mode === 'chats' ? '搜索本房间弹幕内容' : '搜索本房间已公开水友', S.mode === 'chats' ? '默认隐私保护下仅检索已开启公开档案或本人发出的弹幕' : '默认隐私保护下仅可检索已开启公开档案的水友');
     } else if (S.loading) {
       body = '<div class="pal-note" style="padding:26px 12px"><i class="spin" aria-hidden="true"></i>正在检索…</div>';
     } else if (S.error) {
       body = panelEmpty(IC.alert, '检索失败', S.error);
     } else if (S.mode === 'chats') {
       if (!S.items.length) {
-        body = panelEmpty(IC.inbox, '没有匹配的弹幕', '当前时间范围内未找到包含「' + q.trim() + '」的弹幕');
+        var emptySub = S.optInOnly
+          ? '本站已启用默认隐私保护，仅检索已开启公开档案或本人的弹幕；当前无匹配记录'
+          : ('当前时间范围内未找到包含「' + q.trim() + '」的弹幕');
+        body = panelEmpty(IC.inbox, '没有匹配的弹幕', emptySub);
       } else {
-        var engLabel = S.engine === 'fts5' ? 'FTS5 全文索引' : '区间快速扫描';
+        var engLabel = (S.engine === 'pg_trgm' || S.engine === 'fts5') ? (S.engine === 'pg_trgm' ? 'PG 三元组索引' : 'FTS5 全文索引') : '区间快速扫描';
         var rows = S.items.map(function (c) {
           return '<tr>' +
             '<td><span class="t-time">' + esc(fmtMDHM(c.ts)) + '</span></td>' +
-            '<td>' + userCellHTML(c.uid, c.nick, c.avatar, roomId) + '</td>' +
+            '<td>' + userCellHTML(c.uid, c.nick, c.avatar, roomId, c.clickable, c.verified, c.anonymous) + '</td>' +
             '<td><span class="chat-content">' + highlightHTML(c.content || '', q.trim()) + '</span></td>' +
           '</tr>';
         }).join('');
@@ -1540,19 +1715,28 @@
       }
     } else {
       if (!S.users.length) {
-        var expandBtn = S.hasHistoryMatches
+        var uEmptySub = S.optInOnly
+          ? '本站已启用默认隐私保护：未开启公开档案的水友不可被他人检索'
+          : ('当前时间范围内没有匹配「' + q.trim() + '」的本房水友');
+        var expandBtn = (!S.optInOnly && S.hasHistoryMatches)
           ? '<div style="margin-top:10px"><button type="button" class="btn btn-ink btn-sm" data-action="rs-expand-all">扩大到全部历史查找（' + fmtInt(S.historyCount || 0) + ' 位匹配）</button></div>'
           : '';
-        body = '<div class="empty"><span class="empty-ic">' + IC.inbox + '</span><div class="empty-t">未找到匹配水友</div><div class="empty-s">当前时间范围内没有匹配「' + esc(q.trim()) + '」的本房水友</div>' + expandBtn + '</div>';
+        body = '<div class="empty"><span class="empty-ic">' + IC.inbox + '</span><div class="empty-t">未找到匹配水友</div><div class="empty-s">' + esc(uEmptySub) + '</div>' + expandBtn + '</div>';
       } else {
         var urows = S.users.map(function (u, i) {
-          var amt = num(u.amount) > 0 ? '<span class="amt mono">¥' + money(u.amount) + '</span>' : '<span class="free">免费</span>';
+          var canClick = Boolean(u.uid) && u.clickable !== false;
+          var actCell = canClick
+            ? ('<button type="button" class="btn-xs" data-action="view-user" data-uid="' + esc(u.uid) + '" data-nick="' + esc(u.nick || '') + '" data-avatar="' + esc(safeAvatar(u.avatar)) + '" data-room="' + esc(roomId) + '">查看</button>')
+            : '<span class="muted-sm">—</span>';
+          var amt = (!revHidden && u.amount != null)
+            ? (num(u.amount) > 0 ? '<span class="amt mono">¥' + money(u.amount) + '</span>' : '<span class="free">免费</span>')
+            : '';
           return '<tr>' +
             '<td class="c-idx"><span class="t-idx">' + pad2(i + 1) + '</span></td>' +
-            '<td>' + userCellHTML(u.uid, u.nick, u.avatar, roomId) + '</td>' +
-            '<td class="ta-r">' + amt + '</td>' +
+            '<td>' + userCellHTML(u.uid, u.nick, u.avatar, roomId, u.clickable, u.verified, u.anonymous) + '</td>' +
+            (revHidden ? ('<td class="ta-r"><span class="cnt">' + fmtInt(u.gift_count || 0) + ' 次</span></td>') : ('<td class="ta-r">' + amt + '</td>')) +
             '<td class="ta-r"><span class="cnt">' + fmtInt(u.chat_count) + ' 条</span></td>' +
-            '<td class="ta-r c-act"><button type="button" class="btn-xs" data-action="view-user" data-uid="' + esc(u.uid) + '" data-nick="' + esc(u.nick || '') + '" data-avatar="' + esc(safeAvatar(u.avatar)) + '" data-room="' + esc(roomId) + '">查看</button></td>' +
+            '<td class="ta-r c-act">' + actCell + '</td>' +
           '</tr>';
         }).join('');
         body = '<div class="rs-meta"><span>共匹配 <b class="mono">' + S.users.length + '</b> 位本房水友' + (S.rangeOverride === 'all' ? '（全部历史）' : '') + '</span></div>' +
@@ -1621,8 +1805,10 @@
           S.hasMore = !!(res && res.has_more);
           S.nextBeforeId = (res && res.next_before_id) || null;
           S.engine = (res && res.engine) || '';
+          S.optInOnly = !!(res && res.opt_in_only);
         } else {
           S.users = (res && Array.isArray(res.users)) ? res.users : [];
+          S.optInOnly = !!(res && res.opt_in_only);
           S.hasHistoryMatches = !!(res && res.has_history_matches);
           S.historyCount = num(res && res.history_match_count);
         }
@@ -1648,23 +1834,28 @@
     var curRoom = (d && d.room && d.room.room_id) || (state.route.name === 'room' ? state.route.id : '');
     if (tab === 'search') return roomSearchHTML(d);
     if (tab === 'attendance') return roomAttendanceHTML(curRoom);
+    var revHidden = !!(d && d.revenue_hidden);
     if (tab === 'gifters') {
       var arr = d.top_gifters || [];
       if (!arr.length) return panelEmpty(IC.gift, '暂无数据', '该时间范围内还没有礼物记录');
       var rows = arr.map(function (u, i) {
         var rankCls = i === 0 ? ' is-p1' : (i === 1 || i === 2 ? ' is-p2' : '');
+        var canClick = Boolean(u.uid) && u.clickable !== false;
+        var actCell = canClick
+          ? ('<button type="button" class="btn-xs" data-action="view-user" data-uid="' + esc(u.uid) + '" data-nick="' + esc(u.nick || '') + '" data-avatar="' + esc(safeAvatar(u.avatar)) + '" data-room="' + esc(curRoom) + '" aria-label="查看 ' + esc(u.nick || '用户') + ' 的明细">查看</button>')
+          : '<span class="muted-sm">—</span>';
         var amt = num(u.amount) > 0 ? '<span class="amt mono">¥' + money(u.amount) + '</span>' : '<span class="free">免费</span>';
         return '<tr>' +
           '<td class="c-idx"><span class="t-idx' + rankCls + '">' + pad2(i + 1) + '</span></td>' +
-          '<td>' + userCellHTML(u.uid, u.nick, u.avatar, curRoom) + '</td>' +
-          '<td class="ta-r">' + amt + '</td>' +
+          '<td>' + userCellHTML(u.uid, u.nick, u.avatar, curRoom, u.clickable, u.verified, u.anonymous) + '</td>' +
+          (revHidden ? '' : ('<td class="ta-r">' + amt + '</td>')) +
           '<td class="ta-r"><span class="cnt">' + fmtInt(u.count) + ' 次</span></td>' +
-          '<td class="ta-r c-act"><button type="button" class="btn-xs" data-action="view-user" data-uid="' + esc(u.uid) + '" data-nick="' + esc(u.nick || '') + '" data-avatar="' + esc(safeAvatar(u.avatar)) + '" data-room="' + esc(curRoom) + '" aria-label="查看 ' + esc(u.nick || '用户') + ' 的明细">查看</button></td>' +
+          '<td class="ta-r c-act">' + actCell + '</td>' +
         '</tr>';
       }).join('');
       return '<div class="table-scroll"><table class="tbl tbl-rank">' +
-        '<colgroup><col class="cw-idx"><col><col class="cw-amt"><col class="cw-cnt"><col class="cw-act"></colgroup>' +
-        '<thead><tr><th class="c-idx">#</th><th>用户</th><th class="ta-r">金额</th><th class="ta-r">次数</th><th class="ta-r c-act">操作</th></tr></thead>' +
+        '<colgroup><col class="cw-idx"><col>' + (revHidden ? '' : '<col class="cw-amt">') + '<col class="cw-cnt"><col class="cw-act"></colgroup>' +
+        '<thead><tr><th class="c-idx">#</th><th>用户</th>' + (revHidden ? '' : '<th class="ta-r">金额</th>') + '<th class="ta-r">次数</th><th class="ta-r c-act">操作</th></tr></thead>' +
         '<tbody>' + rows + '</tbody></table></div>';
     }
     if (tab === 'chatters') {
@@ -1672,11 +1863,15 @@
       if (!arr2.length) return panelEmpty(IC.message, '暂无数据', '该时间范围内还没有弹幕记录');
       var rows2 = arr2.map(function (u, i) {
         var rankCls = i === 0 ? ' is-p1' : (i === 1 || i === 2 ? ' is-p2' : '');
+        var canClick2 = Boolean(u.uid) && u.clickable !== false;
+        var actCell2 = canClick2
+          ? ('<button type="button" class="btn-xs" data-action="view-user" data-uid="' + esc(u.uid) + '" data-nick="' + esc(u.nick || '') + '" data-avatar="' + esc(safeAvatar(u.avatar)) + '" data-room="' + esc(curRoom) + '" aria-label="查看 ' + esc(u.nick || '用户') + ' 的明细">查看</button>')
+          : '<span class="muted-sm">—</span>';
         return '<tr>' +
           '<td class="c-idx"><span class="t-idx' + rankCls + '">' + pad2(i + 1) + '</span></td>' +
-          '<td>' + userCellHTML(u.uid, u.nick, u.avatar, curRoom) + '</td>' +
+          '<td>' + userCellHTML(u.uid, u.nick, u.avatar, curRoom, u.clickable, u.verified, u.anonymous) + '</td>' +
           '<td class="ta-r"><span class="cnt">' + fmtInt(u.count) + ' 条</span></td>' +
-          '<td class="ta-r c-act"><button type="button" class="btn-xs" data-action="view-user" data-uid="' + esc(u.uid) + '" data-nick="' + esc(u.nick || '') + '" data-avatar="' + esc(safeAvatar(u.avatar)) + '" data-room="' + esc(curRoom) + '" aria-label="查看 ' + esc(u.nick || '用户') + ' 的明细">查看</button></td>' +
+          '<td class="ta-r c-act">' + actCell2 + '</td>' +
         '</tr>';
       }).join('');
       return '<div class="table-scroll"><table class="tbl tbl-rank">' +
@@ -1698,14 +1893,14 @@
           : '<span class="free">免费</span>';
         return '<tr>' +
           '<td><span class="t-time">' + esc(tTxt) + '</span></td>' +
-          '<td>' + userCellHTML(gft.uid, gft.nick, gft.avatar, curRoom) + '</td>' +
+          '<td>' + userCellHTML(gft.uid, gft.nick, gft.avatar, curRoom, gft.clickable, gft.verified, gft.anonymous) + '</td>' +
           '<td><span class="gift-cell" title="' + esc((gft.item_name || '礼物') + ' ×' + fmtInt(gft.count)) + '">' + esc(gft.item_name || '礼物') + '<span class="x">×' + fmtInt(gft.count) + '</span>' + kindTag + '</span></td>' +
-          '<td class="ta-r">' + amt + '</td>' +
+          (revHidden ? '' : ('<td class="ta-r">' + amt + '</td>')) +
         '</tr>';
       }).join('');
       return '<div class="table-scroll"><table class="tbl tbl-gifts">' +
-        '<colgroup><col class="cw-time"><col class="cw-usr"><col><col class="cw-amt"></colgroup>' +
-        '<thead><tr><th>时间</th><th>用户</th><th>礼物</th><th class="ta-r">金额</th></tr></thead>' +
+        '<colgroup><col class="cw-time"><col class="cw-usr"><col>' + (revHidden ? '' : '<col class="cw-amt">') + '</colgroup>' +
+        '<thead><tr><th>时间</th><th>用户</th><th>礼物</th>' + (revHidden ? '' : '<th class="ta-r">金额</th>') + '</tr></thead>' +
         '<tbody>' + rows3 + '</tbody></table></div>';
     }
     var arr4 = d.recent_chats || [];
@@ -1714,7 +1909,7 @@
       var tTxt = single ? fmtClock(c.ts) : fmtMDHM(c.ts);
       return '<tr>' +
         '<td><span class="t-time">' + esc(tTxt) + '</span></td>' +
-        '<td>' + userCellHTML(c.uid, c.nick, c.avatar, curRoom) + '</td>' +
+        '<td>' + userCellHTML(c.uid, c.nick, c.avatar, curRoom, c.clickable, c.verified, c.anonymous) + '</td>' +
         '<td><span class="chat-content">' + esc(c.content || '') + '</span></td>' +
       '</tr>';
     }).join('');
@@ -1782,7 +1977,7 @@
       ? (pad2(x.getHours()) + ':00 – ' + pad2((x.getHours() + 1) % 24) + ':00')
       : (pad2(x.getMonth() + 1) + '-' + pad2(x.getDate()) + ' 周' + '日一二三四五六'.charAt(x.getDay()));
     tip.innerHTML = '<div class="tip-time">' + title + '</div>' +
-      '<div class="tip-row"><i class="sw sw-rev"></i><span>流水</span><b>¥' + money(b.revenue) + '</b></div>' +
+      (d.revenue_hidden ? '' : ('<div class="tip-row"><i class="sw sw-rev"></i><span>流水</span><b>¥' + money(b.revenue) + '</b></div>')) +
       '<div class="tip-row"><i class="sw sw-chat"></i><span>弹幕</span><b>' + fmtInt(b.chats) + ' 条</b></div>';
     tip.hidden = false;
     var plot = chart.querySelector('.chart-plot');
@@ -2250,7 +2445,7 @@
         (ev.sample ? '<div class="hl-sample">“' + esc(ev.sample) + '”</div>' : '') +
         '<div class="hl-foot">' +
           '<a class="hl-link" href="#/room/' + encodeURIComponent(ev.room_id) + '">查看房间看板<svg class="ni-ico ni-ico-r" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8h9"/><path d="M8.5 4l4 4-4 4"/></svg></a>' +
-          '<button type="button" class="btn btn-ink btn-sm" data-action="open-replay" data-room="' + esc(ev.room_id) + '" data-ts="' + esc(String(ev.ts)) + '">回放弹幕 (±60s)</button>' +
+          '<button type="button" class="btn btn-ink btn-sm" data-action="open-replay" data-room="' + esc(ev.room_id) + '" data-ts="' + esc(String(ev.ts)) + '" data-token="' + esc(ev.replay_token || '') + '">回放弹幕 (±60s)</button>' +
         '</div>' +
       '</article>';
     }).join('');
@@ -2261,13 +2456,13 @@
       '</div>' +
       '<div class="hl-grid">' + cards + '</div>';
   }
-  function openReplayModal(roomId, tsMs) {
+  function openReplayModal(roomId, tsMs, token) {
     if (!roomId || !tsMs) return;
     if (state.modal.open) closeUserModal(true);
     if (state.chatModal.open) closeChatModal(true);
     var R = state.replayModal;
     R.seq++;
-    R.open = true; R.room = String(roomId); R.ts = num(tsMs); R.windowSec = 60;
+    R.open = true; R.room = String(roomId); R.ts = num(tsMs); R.token = String(token || ''); R.windowSec = 60;
     R.loading = true; R.error = ''; R.data = null;
     R.prevFocus = document.activeElement;
     updateScrollLock();
@@ -2285,7 +2480,8 @@
   }
   function loadReplayModal(seq) {
     var R = state.replayModal;
-    var url = 'api/highlights/replay?room=' + encodeURIComponent(R.room) + '&ts=' + encodeURIComponent(R.ts) + '&window_sec=' + encodeURIComponent(R.windowSec);
+    var url = 'api/highlights/replay?room=' + encodeURIComponent(R.room) + '&ts=' + encodeURIComponent(R.ts) + '&window_sec=' + encodeURIComponent(R.windowSec) +
+      (R.token ? '&token=' + encodeURIComponent(R.token) : '');
     fetch(url, { cache: 'no-store', headers: { Accept: 'application/json' } })
       .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
       .then(function (data) {
@@ -2320,9 +2516,10 @@
         return '<span class="hl-kw">#' + esc(cleanKw(k.text)) + '<i>×' + fmtInt(k.count) + '</i></span>';
       }).join('');
       var list = '<ul class="um-list">' + d.chats.map(function (c) {
-        var uBtn = c.uid
-          ? '<button type="button" class="link-btn" style="font-size:12px;margin-right:6px" data-action="view-user" data-uid="' + esc(c.uid) + '" data-nick="' + esc(c.nick) + '" data-avatar="' + esc(safeAvatar(c.avatar)) + '" data-room="' + esc(R.room) + '">' + esc(c.nick || '匿名') + '</button>'
-          : '<span style="color:var(--muted);margin-right:6px">' + esc(c.nick || '匿名') + '</span>';
+        var canClick = Boolean(c.uid) && c.clickable !== false;
+        var uBtn = canClick
+          ? '<button type="button" class="link-btn" style="font-size:12px;margin-right:6px" data-action="view-user" data-uid="' + esc(c.uid) + '" data-nick="' + esc(c.nick) + '" data-avatar="' + esc(safeAvatar(c.avatar)) + '" data-room="' + esc(R.room) + '">' + esc(c.nick || '神秘水友') + verifiedDotHTML(c.verified) + '</button>'
+          : '<span style="color:var(--muted);margin-right:6px">' + esc(c.nick || '神秘水友') + verifiedDotHTML(c.verified) + '</span>';
         return '<li><span class="um-time">' + esc(fmtClock(c.ts)) + '</span><span class="um-detail">' + uBtn + esc(c.content || '') + '</span></li>';
       }).join('') + '</ul>';
       body = '<div class="um-body">' + (kws ? '<div class="rp-kw-row">' + kws + '</div>' : '') + list + '</div>';
@@ -2540,13 +2737,15 @@
       }).join('');
     };
     var d = P.data;
+    var revHidden = d ? !!d.revenue_hidden : !canSeeRevenue(null);
+    if (revHidden && AR.pkMetric !== 'chats') AR.pkMetric = 'chats';
     var rmA = d && d.a && d.a.room;
     var rmB = d && d.b && d.b.room;
     var headerControls =
       '<div class="pk-controls">' +
         '<div class="pk-presets">' +
           '<button type="button" class="btn btn-sm' + (AR.a === '10188' && AR.b === '116864' ? ' btn-ink' : ' btn-ghost') + '" data-action="pk-preset" data-preset="boss">DANK1NG vs 苏弟</button>' +
-          '<button type="button" class="btn btn-sm btn-ghost" data-action="pk-preset" data-preset="top2">当期流水前二</button>' +
+          '<button type="button" class="btn btn-sm btn-ghost" data-action="pk-preset" data-preset="top2">' + (revHidden ? '当期热度前二' : '当期流水前二') + '</button>' +
           '<button type="button" class="btn btn-sm btn-ghost" data-action="pk-swap">互换左右</button>' +
         '</div>' +
         '<span class="mono" style="font-size:11px;color:var(--muted)">' + esc(d && d.range ? d.range.label : state.range) + ' · 同周期横评</span>' +
@@ -2580,15 +2779,18 @@
         '<span>共同活跃水友（双房串门）<b>' + fmtInt(ov.shared_users) + '</b> 人</span>' +
         '<span class="mono" style="font-size:11.5px;color:var(--text-2)">占 ' + esc(rmA.nick) + ' ' + num(ov.pct_of_a).toFixed(1) + '% · 占 ' + esc(rmB.nick) + ' ' + num(ov.pct_of_b).toFixed(1) + '% · 重合度 ' + num(ov.jaccard_pct).toFixed(1) + '%</span>' +
       '</div>';
-      var rowsDef = [
-        { lab: '区间流水', va: sa.revenue, vb: sb.revenue, fa: '¥' + money(sa.revenue), fb: '¥' + money(sb.revenue) },
+      var rowsDef = [];
+      if (!revHidden) rowsDef.push({ lab: '区间流水', va: sa.revenue, vb: sb.revenue, fa: '¥' + money(sa.revenue), fb: '¥' + money(sb.revenue) });
+      rowsDef.push(
         { lab: '弹幕条数', va: sa.chats, vb: sb.chats, fa: fmtInt(sa.chats), fb: fmtInt(sb.chats) },
         { lab: '活跃人数', va: sa.active_users, vb: sb.active_users, fa: fmtInt(sa.active_users), fb: fmtInt(sb.active_users) },
-        { lab: '直播时长', va: sa.live_seconds, vb: sb.live_seconds, fa: fmtDur(sa.live_seconds), fb: fmtDur(sb.live_seconds) },
-        { lab: '小时流水效率', va: sa.revenue_per_hour, vb: sb.revenue_per_hour, fa: '¥' + money(sa.revenue_per_hour) + '/h', fb: '¥' + money(sb.revenue_per_hour) + '/h' },
+        { lab: '直播时长', va: sa.live_seconds, vb: sb.live_seconds, fa: fmtDur(sa.live_seconds), fb: fmtDur(sb.live_seconds) }
+      );
+      if (!revHidden) rowsDef.push({ lab: '小时流水效率', va: sa.revenue_per_hour, vb: sb.revenue_per_hour, fa: '¥' + money(sa.revenue_per_hour) + '/h', fb: '¥' + money(sb.revenue_per_hour) + '/h' });
+      rowsDef.push(
         { lab: '小时弹幕密度', va: sa.chats_per_hour, vb: sb.chats_per_hour, fa: fmtInt(sa.chats_per_hour) + '/h', fb: fmtInt(sb.chats_per_hour) + '/h' },
         { lab: '峰值人气', va: sa.peak_online, vb: sb.peak_online, fa: fmtInt(sa.peak_online), fb: fmtInt(sb.peak_online) }
-      ];
+      );
       var rowsHTML = '<div class="pk-rows">' + rowsDef.map(function (r) {
         var va = num(r.va), vb = num(r.vb), sum = va + vb;
         var pa = sum > 0 ? (va / sum) * 100 : 50;
@@ -2612,11 +2814,11 @@
             '<span class="lg"><i class="sw sw-rev"></i>' + esc(rmB.nick) + '</span>' +
           '</div>' +
           '<div class="rk-modes">' +
-            '<button type="button" class="rk-mode' + (AR.pkMetric === 'revenue' ? ' is-on' : '') + '" data-action="pk-metric" data-metric="revenue">流水曲线</button>' +
+            (revHidden ? '' : ('<button type="button" class="rk-mode' + (AR.pkMetric === 'revenue' ? ' is-on' : '') + '" data-action="pk-metric" data-metric="revenue">流水曲线</button>')) +
             '<button type="button" class="rk-mode' + (AR.pkMetric === 'chats' ? ' is-on' : '') + '" data-action="pk-metric" data-metric="chats">弹幕曲线</button>' +
           '</div>' +
         '</div>' +
-        pkDualSvgHTML(d.trend, AR.pkMetric, rmA.nick, rmB.nick, d.range && d.range.key) +
+        pkDualSvgHTML(d.trend, revHidden ? 'chats' : AR.pkMetric, rmA.nick, rmB.nick, d.range && d.range.key) +
       '</div>';
       body = overlapHTML + rowsHTML + chartHTML;
     }
@@ -2749,6 +2951,7 @@
       var T = d.totals || {};
       var B = d.boss_vs_staff || {};
       var AW = d.awards || {};
+      var revHidden = !!d.revenue_hidden;
       var revTop = AW.top_revenue;
       var liveTop = AW.longest_live;
       var chatterTop = AW.top_chatter;
@@ -2763,33 +2966,45 @@
       var pStaff = num(B.staff && B.staff.share_pct);
 
       var bvsHTML = '<div class="dg-bvs">' +
-        '<div class="duel-top"><span class="dg-subsec-t">老板 vs 员工实时贡献战况</span><span class="duel-quote">' + esc(B.headline || '') + '</span></div>' +
+        '<div class="duel-top"><span class="dg-subsec-t">老板 vs 员工' + (revHidden ? '弹幕热度战况' : '实时贡献战况') + '</span><span class="duel-quote">' + esc(B.headline || '') + '</span></div>' +
         '<div class="duel-bar" aria-hidden="true">' +
           (pBehind > 0 ? '<span class="duel-seg is-behind" style="width:' + Math.max(2, pBehind).toFixed(1) + '%"></span>' : '') +
           (pBoss > 0 ? '<span class="duel-seg is-boss" style="width:' + Math.max(2, pBoss).toFixed(1) + '%"></span>' : '') +
           (pStaff > 0 ? '<span class="duel-seg is-staff" style="width:' + Math.max(2, pStaff).toFixed(1) + '%"></span>' : '') +
         '</div>' +
         '<div class="duel-cols">' +
-          '<div class="duel-item"><div class="duel-head"><span><i class="duel-dot is-behind"></i>黑心大老板 · ' + esc(B.behind ? B.behind.nick : 'DANK1NG') + '</span><span class="mono">' + pBehind.toFixed(1) + '%</span></div><div class="duel-val">¥' + money(B.behind && B.behind.revenue) + '</div></div>' +
-          '<div class="duel-item"><div class="duel-head"><span><i class="duel-dot is-boss"></i>牛牛老板 · ' + esc(B.boss ? B.boss.nick : 'Karsamzing苏弟') + '</span><span class="mono">' + pBoss.toFixed(1) + '%</span></div><div class="duel-val">¥' + money(B.boss && B.boss.revenue) + '</div></div>' +
-          '<div class="duel-item"><div class="duel-head"><span><i class="duel-dot is-staff"></i>牛牛传媒（' + fmtInt(B.staff && B.staff.count) + '人）</span><span class="mono">' + pStaff.toFixed(1) + '%</span></div><div class="duel-val">¥' + money(B.staff && B.staff.revenue) + '</div></div>' +
+          '<div class="duel-item"><div class="duel-head"><span><i class="duel-dot is-behind"></i>黑心大老板 · ' + esc(B.behind ? B.behind.nick : 'DANK1NG') + '</span><span class="mono">' + pBehind.toFixed(1) + '%</span></div><div class="duel-val">' + (revHidden ? (fmtInt(B.behind && B.behind.chats) + ' 条') : ('¥' + money(B.behind && B.behind.revenue))) + '</div></div>' +
+          '<div class="duel-item"><div class="duel-head"><span><i class="duel-dot is-boss"></i>牛牛老板 · ' + esc(B.boss ? B.boss.nick : 'Karsamzing苏弟') + '</span><span class="mono">' + pBoss.toFixed(1) + '%</span></div><div class="duel-val">' + (revHidden ? (fmtInt(B.boss && B.boss.chats) + ' 条') : ('¥' + money(B.boss && B.boss.revenue))) + '</div></div>' +
+          '<div class="duel-item"><div class="duel-head"><span><i class="duel-dot is-staff"></i>牛牛传媒（' + fmtInt(B.staff && B.staff.count) + '人）</span><span class="mono">' + pStaff.toFixed(1) + '%</span></div><div class="duel-val">' + (revHidden ? (fmtInt(B.staff && B.staff.chats) + ' 条') : ('¥' + money(B.staff && B.staff.revenue))) + '</div></div>' +
         '</div>' +
       '</div>';
 
-      var aw1 = '<div class="dg-aw"><div class="dg-aw-top"><span class="dg-aw-idx">01 · 今日销冠</span><span class="dg-aw-badge is-hot">TOP REVENUE</span></div>' +
-        (revTop ? ('<div class="dg-aw-who">' + avatarHTML(revTop.avatar_proxy, revTop.nick, 'av-36') + '<a class="dg-aw-name" href="#/room/' + encodeURIComponent(revTop.room_id) + '">' + esc(revTop.nick) + '</a></div><div class="dg-aw-val">¥' + money(revTop.revenue) + '</div><div class="dg-aw-sub">' + esc(revTop.role || '') + ' · 弹幕 ' + fmtInt(revTop.chats) + ' 条</div>') : '<div class="dg-aw-sub">暂无记录</div>') + '</div>';
+      var aw1 = '<div class="dg-aw"><div class="dg-aw-top"><span class="dg-aw-idx">' + (revHidden ? '01 · 今日热度王' : '01 · 今日销冠') + '</span><span class="dg-aw-badge is-hot">' + (revHidden ? 'TOP HEAT' : 'TOP REVENUE') + '</span></div>' +
+        (revTop ? ('<div class="dg-aw-who">' + avatarHTML(revTop.avatar_proxy, revTop.nick, 'av-36') + '<a class="dg-aw-name" href="#/room/' + encodeURIComponent(revTop.room_id) + '">' + esc(revTop.nick) + '</a></div><div class="dg-aw-val">' + (revHidden ? (fmtInt(revTop.chats) + ' 条') : ('¥' + money(revTop.revenue))) + '</div><div class="dg-aw-sub">' + esc(revTop.role || '') + (revHidden ? (' · 热度占比 ' + num(revTop.share_pct).toFixed(1) + '%') : (' · 弹幕 ' + fmtInt(revTop.chats) + ' 条')) + '</div>') : '<div class="dg-aw-sub">暂无记录</div>') + '</div>';
 
       var aw2 = '<div class="dg-aw"><div class="dg-aw-top"><span class="dg-aw-idx">02 · 头号卷王</span><span class="dg-aw-badge">LONGEST LIVE</span></div>' +
-        (liveTop ? ('<div class="dg-aw-who">' + avatarHTML(liveTop.avatar_proxy, liveTop.nick, 'av-36') + '<a class="dg-aw-name" href="#/room/' + encodeURIComponent(liveTop.room_id) + '">' + esc(liveTop.nick) + '</a></div><div class="dg-aw-val">' + esc(fmtDur(liveTop.live_seconds)) + '</div><div class="dg-aw-sub">' + esc(liveTop.role || '') + ' · 流水 ¥' + money(liveTop.revenue) + '</div>') : '<div class="dg-aw-sub">当日暂未开播</div>') + '</div>';
+        (liveTop ? ('<div class="dg-aw-who">' + avatarHTML(liveTop.avatar_proxy, liveTop.nick, 'av-36') + '<a class="dg-aw-name" href="#/room/' + encodeURIComponent(liveTop.room_id) + '">' + esc(liveTop.nick) + '</a></div><div class="dg-aw-val">' + esc(fmtDur(liveTop.live_seconds)) + '</div><div class="dg-aw-sub">' + esc(liveTop.role || '') + (revHidden ? (' · 弹幕 ' + fmtInt(liveTop.chats) + ' 条') : (' · 流水 ¥' + money(liveTop.revenue))) + '</div>') : '<div class="dg-aw-sub">当日暂未开播</div>') + '</div>';
 
-      var aw3 = '<div class="dg-aw"><div class="dg-aw-top"><span class="dg-aw-idx">03 · 榜一大哥</span><span class="dg-aw-badge is-hot">TOP GIFTER</span></div>' +
-        (gifterTop ? ('<div class="dg-aw-who">' + avatarHTML(gifterTop.avatar, gifterTop.nick, 'av-36') + '<button type="button" class="link-btn dg-aw-name" data-action="view-user" data-uid="' + esc(gifterTop.uid) + '" data-nick="' + esc(gifterTop.nick) + '" data-avatar="' + esc(safeAvatar(gifterTop.avatar)) + '">' + esc(gifterTop.nick) + '</button></div><div class="dg-aw-val">¥' + money(gifterTop.amount) + '</div><div class="dg-aw-sub">' + (gifterTop.count ? ('全站共送礼 ' + fmtInt(gifterTop.count) + ' 次') : '历史汇总归档记录') + '</div>') : '<div class="dg-aw-sub">当日暂无打赏</div>') + '</div>';
+      var gifterClickable = gifterTop && gifterTop.uid && gifterTop.clickable !== false;
+      var gifterNameHTML = gifterTop
+        ? (gifterClickable
+            ? ('<button type="button" class="link-btn dg-aw-name" data-action="view-user" data-uid="' + esc(gifterTop.uid) + '" data-nick="' + esc(gifterTop.nick) + '" data-avatar="' + esc(safeAvatar(gifterTop.avatar)) + '">' + esc(gifterTop.nick) + verifiedDotHTML(gifterTop.verified) + '</button>')
+            : ('<span class="dg-aw-name">' + esc(gifterTop.nick || '神秘水友') + verifiedDotHTML(gifterTop.verified) + '</span>'))
+        : '';
+      var aw3 = '<div class="dg-aw"><div class="dg-aw-top"><span class="dg-aw-idx">' + (revHidden ? '03 · 今日送礼王' : '03 · 榜一大哥') + '</span><span class="dg-aw-badge is-hot">TOP GIFTER</span></div>' +
+        (gifterTop ? ('<div class="dg-aw-who">' + avatarHTML(gifterTop.avatar, gifterTop.nick, 'av-36', !!gifterTop.anonymous) + gifterNameHTML + '</div><div class="dg-aw-val">' + (revHidden ? (fmtInt(gifterTop.count || 0) + ' 次') : ('¥' + money(gifterTop.amount))) + '</div><div class="dg-aw-sub">' + (gifterTop.count ? ('全站共送礼 ' + fmtInt(gifterTop.count) + ' 次') : '历史汇总归档记录') + '</div>') : '<div class="dg-aw-sub">当日暂无打赏</div>') + '</div>';
 
+      var chatterClickable = chatterTop && chatterTop.uid && chatterTop.clickable !== false;
+      var chatterNameHTML = chatterTop
+        ? (chatterClickable
+            ? ('<button type="button" class="link-btn dg-aw-name" data-action="view-user" data-uid="' + esc(chatterTop.uid) + '" data-nick="' + esc(chatterTop.nick) + '" data-avatar="' + esc(safeAvatar(chatterTop.avatar)) + '">' + esc(chatterTop.nick) + verifiedDotHTML(chatterTop.verified) + '</button>')
+            : ('<span class="dg-aw-name">' + esc(chatterTop.nick || '神秘水友') + verifiedDotHTML(chatterTop.verified) + '</span>'))
+        : '';
       var aw4 = '<div class="dg-aw"><div class="dg-aw-top"><span class="dg-aw-idx">04 · 全站话痨王</span><span class="dg-aw-badge">TOP CHATTER</span></div>' +
-        (chatterTop ? ('<div class="dg-aw-who">' + avatarHTML(chatterTop.avatar, chatterTop.nick, 'av-36') + '<button type="button" class="link-btn dg-aw-name" data-action="view-user" data-uid="' + esc(chatterTop.uid) + '" data-nick="' + esc(chatterTop.nick) + '" data-avatar="' + esc(safeAvatar(chatterTop.avatar)) + '">' + esc(chatterTop.nick) + '</button></div><div class="dg-aw-val">' + fmtInt(chatterTop.chats) + ' 条</div><div class="dg-aw-sub">主战场：' + esc(chatterTop.top_room_nick || '全宇宙') + '</div>') : '<div class="dg-aw-sub">' + (d.source === 'rollup' ? '归档摘要不含明细话痨榜' : '暂无弹幕记录') + '</div>') + '</div>';
+        (chatterTop ? ('<div class="dg-aw-who">' + avatarHTML(chatterTop.avatar, chatterTop.nick, 'av-36', !!chatterTop.anonymous) + chatterNameHTML + '</div><div class="dg-aw-val">' + fmtInt(chatterTop.chats) + ' 条</div><div class="dg-aw-sub">主战场：' + esc(chatterTop.top_room_nick || '全宇宙') + '</div>') : '<div class="dg-aw-sub">' + (d.source === 'rollup' ? '归档摘要不含明细话痨榜' : '暂无弹幕记录') + '</div>') + '</div>';
 
-      var aw5 = '<div class="dg-aw"><div class="dg-aw-top"><span class="dg-aw-idx">05 · 最大单笔豪礼</span><span class="dg-aw-badge">BIGGEST DROP</span></div>' +
-        (giftTop ? ('<div class="dg-aw-val">¥' + money(giftTop.amount) + '</div><div class="dg-aw-name" style="font-size:13.5px">' + esc(giftTop.item_name) + ' ×' + fmtInt(giftTop.count) + '</div><div class="dg-aw-sub">' + esc(giftTop.nick) + ' 投喂给 ' + esc(giftTop.room_nick) + '（' + esc(fmtClock(giftTop.ts)) + '）</div>') : '<div class="dg-aw-sub">' + (d.source === 'rollup' ? '归档摘要不含单笔明细' : '当日暂无付费礼物') + '</div>') + '</div>';
+      var aw5 = '<div class="dg-aw"><div class="dg-aw-top"><span class="dg-aw-idx">' + (revHidden ? '05 · 高光礼物' : '05 · 最大单笔豪礼') + '</span><span class="dg-aw-badge">BIGGEST DROP</span></div>' +
+        (giftTop ? ((revHidden ? '' : ('<div class="dg-aw-val">¥' + money(giftTop.amount) + '</div>')) + '<div class="dg-aw-name" style="font-size:' + (revHidden ? '17px;font-weight:700;margin:4px 0' : '13.5px') + '">' + esc(giftTop.item_name) + ' ×' + fmtInt(giftTop.count) + '</div><div class="dg-aw-sub">' + esc(giftTop.nick || '神秘水友') + ' 投喂给 ' + esc(giftTop.room_nick) + '（' + esc(fmtClock(giftTop.ts)) + '）</div>') : '<div class="dg-aw-sub">' + (d.source === 'rollup' ? '归档摘要不含单笔明细' : '当日暂无付费礼物') + '</div>') + '</div>';
 
       var aw6 = '<div class="dg-aw"><div class="dg-aw-top"><span class="dg-aw-idx">06 · 全宇宙热词</span><span class="dg-aw-badge">HOT KEYWORDS</span></div>' +
         (kws.length ? ('<div class="hl-kws" style="margin-top:4px">' + kws.map(function (k) { return '<span class="hl-kw">#' + esc(cleanKw(k.text)) + (k.count ? ('<i>×' + fmtInt(k.count) + '</i>') : '') + '</span>'; }).join('') + '</div><div class="dg-aw-sub" style="margin-top:auto">自动提炼自全站 10 房弹幕高频词</div>') : '<div class="dg-aw-sub">暂无高频热词</div>') + '</div>';
@@ -2802,24 +3017,30 @@
               '<div class="hl-name-row" style="justify-content:space-between"><b>' + esc(ev.nick) + '</b><span class="hl-mult" style="height:21px;font-size:11px">' + num(ev.multiplier).toFixed(1) + '×</span></div>' +
               '<div class="mono" style="font-size:11px;color:var(--muted)">' + esc(fmtClock(ev.ts)) + ' · 峰值 ' + fmtInt(ev.count) + ' 条/分</div>' +
               (ev.keywords && ev.keywords.length ? '<div class="hl-kws">' + ev.keywords.slice(0, 2).map(function (k) { return '<span class="hl-kw">#' + esc(cleanKw(k.text)) + '</span>'; }).join('') + '</div>' : '') +
-              '<button type="button" class="btn btn-sm btn-ghost" style="margin-top:auto" data-action="open-replay" data-room="' + esc(ev.room_id) + '" data-ts="' + esc(String(ev.ts)) + '">回放弹幕</button>' +
+              '<button type="button" class="btn btn-sm btn-ghost" style="margin-top:auto" data-action="open-replay" data-room="' + esc(ev.room_id) + '" data-ts="' + esc(String(ev.ts)) + '" data-token="' + esc(ev.replay_token || '') + '">回放弹幕</button>' +
             '</div>';
           }).join('') + '</div></div>';
       }
 
-      var boardSec = '<div class="dg-subsec"><div class="dg-subsec-h"><span class="dg-subsec-t">10 位主播当日成绩单</span><span class="mono" style="font-size:11px;color:var(--muted)">按流水降序</span></div>' +
+      var boardSec = '<div class="dg-subsec"><div class="dg-subsec-h"><span class="dg-subsec-t">10 位主播当日成绩单</span><span class="mono" style="font-size:11px;color:var(--muted)">' + (revHidden ? '按弹幕热度降序' : '按流水降序') + '</span></div>' +
         '<div class="dg-board">' + rks.map(function (r, idx) {
+          var rightTxt = revHidden
+            ? (fmtInt(r.chats) + '条 · ' + num(r.share_pct).toFixed(1) + '%')
+            : ('¥' + money(r.revenue) + ' · ' + fmtInt(r.chats) + '条');
           return '<div class="dg-b-row"><span class="dg-b-l"><span class="mono" style="color:var(--muted);width:18px">' + pad2(idx + 1) + '</span><a class="mtx-nick" style="max-width:160px" href="#/room/' + encodeURIComponent(r.room_id) + '">' + esc(r.nick) + '</a></span>' +
-            '<span class="dg-b-r">¥' + money(r.revenue) + ' · ' + fmtInt(r.chats) + '条</span></div>';
+            '<span class="dg-b-r">' + rightTxt + '</span></div>';
         }).join('') + '</div></div>';
 
+      var firstKpiHTML = revHidden
+        ? ('<div class="dg-kpi"><span class="dg-kpi-k">全站送礼次数</span><span class="dg-kpi-v is-rev">' + fmtInt(T.gift_count) + '</span><span class="dg-kpi-s">送礼 ' + fmtInt(T.gift_users) + ' 人</span></div>')
+        : ('<div class="dg-kpi"><span class="dg-kpi-k">全宇宙总流水</span><span class="dg-kpi-v is-rev">¥' + money(T.revenue) + '</span><span class="dg-kpi-s">共 ' + fmtInt(T.gift_count) + ' 次送礼</span></div>');
       body = '<article class="dg-paper" aria-label="牛牛每日晚报">' +
         '<header class="dg-mast">' +
           '<div><div class="dg-mast-k">NIUNIU UNIVERSE DAILY · 10 STREAMERS</div><div class="dg-mast-t">牛牛每日晚报</div></div>' +
           '<div class="dg-mast-r"><span><b>' + esc(d.date) + '</b> · ' + esc(weekdayZh(d.date)) + '</span><span>' + (d.is_today ? '实时滚动版' : (d.source === 'rollup' ? '长期归档版' : '完整日结版')) + '</span></div>' +
         '</header>' +
         '<div class="dg-kpis">' +
-          '<div class="dg-kpi"><span class="dg-kpi-k">全宇宙总流水</span><span class="dg-kpi-v is-rev">¥' + money(T.revenue) + '</span><span class="dg-kpi-s">共 ' + fmtInt(T.gift_count) + ' 次送礼</span></div>' +
+          firstKpiHTML +
           '<div class="dg-kpi"><span class="dg-kpi-k">全站总弹幕</span><span class="dg-kpi-v">' + fmtInt(T.chats) + '</span><span class="dg-kpi-s">10 房实时实采</span></div>' +
           '<div class="dg-kpi"><span class="dg-kpi-k">活跃水友</span><span class="dg-kpi-v">' + fmtInt(T.active_users) + '</span><span class="dg-kpi-s">送礼 ' + fmtInt(T.gift_users) + ' 人</span></div>' +
           '<div class="dg-kpi"><span class="dg-kpi-k">开播总时长</span><span class="dg-kpi-v">' + esc((num(T.live_seconds) / 3600).toFixed(1)) + 'h</span><span class="dg-kpi-s">' + fmtInt(T.live_rooms_count) + ' / 10 位开播</span></div>' +
@@ -2919,9 +3140,12 @@
       y += 24;
 
       // 4 KPIs
+      var revHidden = !!d.revenue_hidden;
       var T = d.totals || {};
       var kpis = [
-        { k: '全宇宙总流水', v: '¥' + money(T.revenue), s: fmtInt(T.gift_count) + ' 次送礼', hot: true },
+        revHidden
+          ? { k: '全站送礼次数', v: fmtInt(T.gift_count), s: '送礼 ' + fmtInt(T.gift_users) + ' 人', hot: true }
+          : { k: '全宇宙总流水', v: '¥' + money(T.revenue), s: fmtInt(T.gift_count) + ' 次送礼', hot: true },
         { k: '全站总弹幕', v: fmtInt(T.chats), s: '10 房实时实采' },
         { k: '活跃水友', v: fmtInt(T.active_users), s: '送礼 ' + fmtInt(T.gift_users) + ' 人' },
         { k: '开播总时长', v: (num(T.live_seconds) / 3600).toFixed(1) + 'h', s: fmtInt(T.live_rooms_count) + '/10 位开播' }
@@ -2978,20 +3202,58 @@
       y += 32;
       ctx.font = '500 12px ' + mono;
       ctx.fillStyle = '#3F3F46';
-      ctx.fillText('● DANK1NG ¥' + money(B.behind && B.behind.revenue) + ' (' + pBehind.toFixed(1) + '%)', x0, y);
-      ctx.fillText('● 苏弟 ¥' + money(B.boss && B.boss.revenue) + ' (' + pBoss.toFixed(1) + '%)', x0 + 225, y);
-      ctx.fillText('● 牛牛传媒 ¥' + money(B.staff && B.staff.revenue) + ' (' + pStaff.toFixed(1) + '%)', x0 + 430, y);
+      if (revHidden) {
+        ctx.fillText('● DANK1NG ' + fmtInt(B.behind && B.behind.chats) + '条 (' + pBehind.toFixed(1) + '%)', x0, y);
+        ctx.fillText('● 苏弟 ' + fmtInt(B.boss && B.boss.chats) + '条 (' + pBoss.toFixed(1) + '%)', x0 + 225, y);
+        ctx.fillText('● 牛牛传媒 ' + fmtInt(B.staff && B.staff.chats) + '条 (' + pStaff.toFixed(1) + '%)', x0 + 430, y);
+      } else {
+        ctx.fillText('● DANK1NG ¥' + money(B.behind && B.behind.revenue) + ' (' + pBehind.toFixed(1) + '%)', x0, y);
+        ctx.fillText('● 苏弟 ¥' + money(B.boss && B.boss.revenue) + ' (' + pBoss.toFixed(1) + '%)', x0 + 225, y);
+        ctx.fillText('● 牛牛传媒 ¥' + money(B.staff && B.staff.revenue) + ' (' + pStaff.toFixed(1) + '%)', x0 + 430, y);
+      }
       y += 22;
 
       // 6 Awards (2 cols x 3 rows)
       var AW = d.awards || {};
       var cards = [
-        { idx: '01 · 今日销冠', name: AW.top_revenue ? AW.top_revenue.nick : '—', val: AW.top_revenue ? ('¥' + money(AW.top_revenue.revenue)) : '—', sub: AW.top_revenue ? ((AW.top_revenue.role || '') + ' · 弹幕 ' + fmtInt(AW.top_revenue.chats)) : '暂无数据', hot: true },
-        { idx: '02 · 头号卷王', name: AW.longest_live ? AW.longest_live.nick : '—', val: AW.longest_live ? fmtDur(AW.longest_live.live_seconds) : '—', sub: AW.longest_live ? ((AW.longest_live.role || '') + ' · 流水 ¥' + money(AW.longest_live.revenue)) : '暂未开播' },
-        { idx: '03 · 榜一大哥', name: AW.top_gifter ? AW.top_gifter.nick : '—', val: AW.top_gifter ? ('¥' + money(AW.top_gifter.amount)) : '—', sub: AW.top_gifter && AW.top_gifter.count ? ('全站送礼 ' + fmtInt(AW.top_gifter.count) + ' 次') : '当日全宇宙第一大哥', hot: true },
-        { idx: '04 · 全站话痨王', name: AW.top_chatter ? AW.top_chatter.nick : '—', val: AW.top_chatter ? (fmtInt(AW.top_chatter.chats) + ' 条') : '—', sub: AW.top_chatter ? ('主战场：' + (AW.top_chatter.top_room_nick || '全宇宙')) : '暂无统计' },
-        { idx: '05 · 最大单笔豪礼', name: AW.top_single_gift ? (AW.top_single_gift.item_name + ' ×' + fmtInt(AW.top_single_gift.count)) : '—', val: AW.top_single_gift ? ('¥' + money(AW.top_single_gift.amount)) : '—', sub: AW.top_single_gift ? (AW.top_single_gift.nick + ' 赠予 ' + AW.top_single_gift.room_nick) : '暂无记录' },
-        { idx: '06 · 全宇宙热词', name: (AW.hot_keywords && AW.hot_keywords.length) ? AW.hot_keywords.slice(0, 3).map(function (k) { return '#' + k.text; }).join(' ') : '—', val: (AW.hot_keywords && AW.hot_keywords.length) ? ('Top ' + AW.hot_keywords.length) : '—', sub: (AW.hot_keywords && AW.hot_keywords.length > 3) ? AW.hot_keywords.slice(3).map(function (k) { return '#' + k.text; }).join(' ') : '提炼自 10 房弹幕高频词' }
+        {
+          idx: revHidden ? '01 · 今日热度王' : '01 · 今日销冠',
+          name: AW.top_revenue ? AW.top_revenue.nick : '—',
+          val: AW.top_revenue ? (revHidden ? (fmtInt(AW.top_revenue.chats) + ' 条') : ('¥' + money(AW.top_revenue.revenue))) : '—',
+          sub: AW.top_revenue ? ((AW.top_revenue.role || '') + (revHidden ? (' · 热度 ' + num(AW.top_revenue.share_pct).toFixed(1) + '%') : (' · 弹幕 ' + fmtInt(AW.top_revenue.chats)))) : '暂无数据',
+          hot: true
+        },
+        {
+          idx: '02 · 头号卷王',
+          name: AW.longest_live ? AW.longest_live.nick : '—',
+          val: AW.longest_live ? fmtDur(AW.longest_live.live_seconds) : '—',
+          sub: AW.longest_live ? ((AW.longest_live.role || '') + (revHidden ? (' · 弹幕 ' + fmtInt(AW.longest_live.chats) + ' 条') : (' · 流水 ¥' + money(AW.longest_live.revenue)))) : '暂未开播'
+        },
+        {
+          idx: revHidden ? '03 · 今日送礼王' : '03 · 榜一大哥',
+          name: AW.top_gifter ? (AW.top_gifter.nick || '神秘水友') : '—',
+          val: AW.top_gifter ? (revHidden ? (fmtInt(AW.top_gifter.count || 0) + ' 次') : ('¥' + money(AW.top_gifter.amount))) : '—',
+          sub: AW.top_gifter && AW.top_gifter.count ? ('全站送礼 ' + fmtInt(AW.top_gifter.count) + ' 次') : '当日全宇宙第一送礼',
+          hot: true
+        },
+        {
+          idx: '04 · 全站话痨王',
+          name: AW.top_chatter ? (AW.top_chatter.nick || '神秘水友') : '—',
+          val: AW.top_chatter ? (fmtInt(AW.top_chatter.chats) + ' 条') : '—',
+          sub: AW.top_chatter ? ('主战场：' + (AW.top_chatter.top_room_nick || '全宇宙')) : '暂无统计'
+        },
+        {
+          idx: revHidden ? '05 · 高光礼物' : '05 · 最大单笔豪礼',
+          name: AW.top_single_gift ? (AW.top_single_gift.item_name + ' ×' + fmtInt(AW.top_single_gift.count)) : '—',
+          val: AW.top_single_gift ? (revHidden ? ('×' + fmtInt(AW.top_single_gift.count)) : ('¥' + money(AW.top_single_gift.amount))) : '—',
+          sub: AW.top_single_gift ? ((AW.top_single_gift.nick || '神秘水友') + ' 赠予 ' + AW.top_single_gift.room_nick) : '暂无记录'
+        },
+        {
+          idx: '06 · 全宇宙热词',
+          name: (AW.hot_keywords && AW.hot_keywords.length) ? AW.hot_keywords.slice(0, 3).map(function (k) { return '#' + k.text; }).join(' ') : '—',
+          val: (AW.hot_keywords && AW.hot_keywords.length) ? ('Top ' + AW.hot_keywords.length) : '—',
+          sub: (AW.hot_keywords && AW.hot_keywords.length > 3) ? AW.hot_keywords.slice(3).map(function (k) { return '#' + k.text; }).join(' ') : '提炼自 10 房弹幕高频词'
+        }
       ];
       var gap = 14;
       var cardW = (cw - gap) / 2;
@@ -3059,7 +3321,7 @@
       var rks = (d.ranking || []).slice(0, 6);
       ctx.font = '700 14px ' + sans;
       ctx.fillStyle = '#09090B';
-      ctx.fillText('当日流水 Top ' + rks.length, x0, y);
+      ctx.fillText((revHidden ? '当日弹幕热度 Top ' : '当日流水 Top ') + rks.length, x0, y);
       y += 18;
       rks.forEach(function (r, idx) {
         var col = idx % 2;
@@ -3075,7 +3337,7 @@
         ctx.textAlign = 'right';
         ctx.font = '600 12px ' + mono;
         ctx.fillStyle = '#3F3F46';
-        ctx.fillText('¥' + money(r.revenue), rx + cardW, ry);
+        ctx.fillText(revHidden ? (fmtInt(r.chats) + '条 (' + num(r.share_pct).toFixed(1) + '%)') : ('¥' + money(r.revenue)), rx + cardW, ry);
         ctx.textAlign = 'left';
       });
 
@@ -3142,8 +3404,26 @@
       '</div>' +
     '</section>';
   }
+  function pnlDirBadgeHTML(dir, roiPct) {
+    if (dir === 'profit') return '<span class="roi-badge is-pos">欧皇盈利</span>';
+    if (dir === 'loss') return '<span class="roi-badge is-neg">亏麻</span>';
+    if (dir === 'even') return '<span class="roi-badge is-even">' + (roiPct != null ? '持平' : '直刷') + '</span>';
+    return '<span class="roi-badge is-even">直刷</span>';
+  }
   function giftersRailHTML() {
     var C = state.consumers;
+    var revHidden = !canSeeRevenue(C.data);
+    var grpChoices = revHidden
+      ? [['all', '全部'], ['niuniu', '牛牛传媒']]
+      : [['all', '全部'], ['niuniu', '牛牛传媒'], ['bosses', '老板层']];
+    var sortOpts = revHidden
+      ? ('<option value="roi_desc"' + (C.sort === 'roi_desc' ? ' selected' : '') + '>回报率最高</option>' +
+         '<option value="roi_asc"' + (C.sort === 'roi_asc' ? ' selected' : '') + '>回报率最低</option>' +
+         '<option value="count"' + (C.sort === 'count' ? ' selected' : '') + '>参与次数最多</option>')
+      : ('<option value="spend"' + (C.sort === 'spend' ? ' selected' : '') + '>按总投入</option>' +
+         '<option value="output"' + (C.sort === 'output' ? ' selected' : '') + '>按总开出</option>' +
+         '<option value="profit"' + (C.sort === 'profit' ? ' selected' : '') + '>欧皇榜（正差额最高）</option>' +
+         '<option value="loss"' + (C.sort === 'loss' ? ' selected' : '') + '>非酋榜（负差额最多）</option>');
     return '<section class="rail" aria-label="牛牛欧非榜筛选"><div class="rail-in">' +
       '<div class="rail-lead"><span class="rail-lead-en mono"><i class="rail-sq" aria-hidden="true"></i>LUCK</span><span class="rail-lead-zh">筛选</span></div>' +
       '<div class="fsec fsec-time">' +
@@ -3154,7 +3434,7 @@
       '<div class="fsec fsec-grp fsec-span">' +
         '<div class="fsec-head"><span class="fsec-k">阵营</span><span class="fsec-en mono">ROSTER</span></div>' +
         '<div class="seg" role="group" aria-label="阵营">' +
-          [['all', '全部'], ['niuniu', '牛牛传媒'], ['bosses', '老板层']].map(function (g) {
+          grpChoices.map(function (g) {
             var on = C.group === g[0];
             return '<button type="button" class="seg-btn' + (on ? ' is-on' : '') + '" data-action="cs-group" data-val="' + g[0] + '" aria-pressed="' + on + '">' + g[1] + '</button>';
           }).join('') +
@@ -3162,17 +3442,15 @@
       '</div>' +
       '<div class="fsec fsec-hl-room">' +
         '<div class="fsec-head"><span class="fsec-k">排序</span><span class="fsec-en mono">SORT</span></div>' +
-        '<select id="csSortSelect" class="hl-select" aria-label="排序方式">' +
-          '<option value="spend"' + (C.sort === 'spend' ? ' selected' : '') + '>按总投入</option>' +
-          '<option value="output"' + (C.sort === 'output' ? ' selected' : '') + '>按总开出</option>' +
-          '<option value="profit"' + (C.sort === 'profit' ? ' selected' : '') + '>欧皇榜（正差额最高）</option>' +
-          '<option value="loss"' + (C.sort === 'loss' ? ' selected' : '') + '>非酋榜（负差额最多）</option>' +
-        '</select>' +
+        '<select id="csSortSelect" class="hl-select" aria-label="排序方式">' + sortOpts + '</select>' +
       '</div>' +
     '</div></section>';
   }
   function loadConsumers(force) {
     var C = state.consumers;
+    if (!canSeeRevenue(C.data) && (C.group === 'boss_behind' || C.group === 'boss_niuniu' || C.group === 'bosses')) {
+      C.group = 'all';
+    }
     var key = currentRangeQuery() + '|g=' + C.group + '|s=' + C.sort + '|p=' + C.page + '|q=' + C.q.trim();
     if (!force && C.key === key && (C.data || C.loading)) { renderConsumersContent(); return; }
     var seq = ++C.seq;
@@ -3189,9 +3467,16 @@
       .then(function (data) {
         if (seq !== C.seq) return;
         C.loading = false; C.error = ''; C.data = data;
+        if (data && (data.effective_sort || data.sort)) {
+          C.sort = data.effective_sort || data.sort;
+        }
         state.lastUpdated = Date.now();
         setProgress(false); updateClock();
-        if (state.route.name === 'gifters') renderConsumersContent();
+        if (state.route.name === 'gifters') {
+          var rh = document.getElementById('railHost');
+          if (rh) rh.innerHTML = giftersRailHTML();
+          renderConsumersContent();
+        }
       })
       .catch(function (err) {
         if (seq !== C.seq) return;
@@ -3213,6 +3498,7 @@
       return;
     }
     var d = C.data || {};
+    var revHidden = !!d.revenue_hidden;
     var S = d.summary || {};
     var P = d.pagination || { page: 1, total_pages: 1, total: 0 };
     var items = Array.isArray(d.items) ? d.items : [];
@@ -3222,30 +3508,47 @@
     var tipOut = '直刷礼物金额 + 盲盒门票即时开出的奖品总价值（主播真实入账）';
     var tipPnl = '总开出 − 总投入（直刷礼物差额为 ¥0.00，正数为欧皇盈利、负数为非酋亏损）';
 
-    var luckHTML = S.luckiest
-      ? '<a class="cs-luck-link is-pos" href="#/gifter/' + encodeURIComponent(S.luckiest.uid) + '" title="点击查看 ' + esc(S.luckiest.nick) + ' 的欧非账本">欧皇：' + esc(S.luckiest.nick) + ' (+¥' + money(S.luckiest.pnl) + ')<svg class="ni-ico ni-ico-r" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8h9"/><path d="M8.5 4l4 4-4 4"/></svg></a>'
-      : '<span class="cs-kpi-s" style="color:var(--green-text);font-weight:600;margin-top:2px">暂无欧皇记录</span>';
-    var unluckHTML = S.unluckiest
-      ? '<a class="cs-luck-link is-neg" href="#/gifter/' + encodeURIComponent(S.unluckiest.uid) + '" title="点击查看 ' + esc(S.unluckiest.nick) + ' 的欧非账本">非酋：' + esc(S.unluckiest.nick) + ' (-¥' + money(Math.abs(S.unluckiest.pnl)) + ')<svg class="ni-ico ni-ico-r" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8h9"/><path d="M8.5 4l4 4-4 4"/></svg></a>'
-      : '<span class="cs-kpi-s" style="color:var(--red-text);font-weight:600">暂无非酋记录</span>';
-    var summaryHTML = '<div class="cs-summary">' +
-      '<div class="card cs-kpi"><span class="cs-kpi-k">区间总投入<i class="cs-help" title="' + esc(tipSpend) + '">?</i></span><span class="cs-kpi-v">¥' + money(S.total_spend) + '</span><span class="cs-kpi-s">含盲盒门票 ¥' + money(S.ticket_spend) + ' · 共 ' + fmtInt(S.spender_count) + ' 位金主</span></div>' +
-      '<div class="card cs-kpi"><span class="cs-kpi-k">区间总开出<i class="cs-help" title="' + esc(tipOut) + '">?</i></span><span class="cs-kpi-v" style="color:var(--accent-text)">¥' + money(S.total_output) + '</span><span class="cs-kpi-s">含盲盒开出 ¥' + money(S.prize_output) + (S.overall_roi_pct != null ? (' · 综合爆率 ' + num(S.overall_roi_pct).toFixed(1) + '%') : '') + '</span></div>' +
-      '<div class="card cs-kpi"><span class="cs-kpi-k">全站欧非差额<i class="cs-help" title="' + esc(tipPnl) + '">?</i></span><span class="cs-kpi-v">' + fmtPnlHTML(S.total_pnl) + '</span><span class="cs-kpi-s">全站 10 房即时盲盒开奖净差额</span></div>' +
-      '<div class="card cs-kpi"><span class="cs-kpi-k">当期欧皇 & 非酋</span>' + luckHTML + unluckHTML + '</div>' +
-    '</div>';
+    function renderLuckItem(obj, prefix, cls) {
+      if (!obj) return '<span class="cs-kpi-s" style="font-weight:600;margin-top:2px">暂无' + prefix + '记录</span>';
+      var valTxt = revHidden
+        ? (obj.roi_pct != null ? ('回报率 ' + num(obj.roi_pct).toFixed(1) + '%') : (obj.pnl_direction === 'profit' ? '欧皇盈利' : '非酋亏损'))
+        : ((cls === 'is-pos' ? '+¥' : '-¥') + money(Math.abs(obj.pnl)));
+      var txt = prefix + '：' + esc(obj.nick || '神秘水友') + ' (' + valTxt + ')';
+      var canLink = Boolean(obj.clickable && obj.uid) || Boolean(obj.is_self);
+      var href = obj.is_self ? '#/me' : (canLink ? ('#/gifter/' + encodeURIComponent(obj.uid)) : '');
+      if (canLink && href) {
+        return '<a class="cs-luck-link ' + cls + '" href="' + href + '" title="点击查看账本">' + txt + '<svg class="ni-ico ni-ico-r" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8h9"/><path d="M8.5 4l4 4-4 4"/></svg></a>';
+      }
+      return '<span class="cs-luck-link ' + cls + ' is-static">' + txt + '</span>';
+    }
+    var luckHTML = renderLuckItem(S.luckiest, '欧皇', 'is-pos');
+    var unluckHTML = renderLuckItem(S.unluckiest, '非酋', 'is-neg');
+
+    var summaryHTML = revHidden
+      ? ('<div class="cs-summary">' +
+          '<div class="card cs-kpi"><span class="cs-kpi-k">参与人数</span><span class="cs-kpi-v">' + fmtInt(S.spender_count) + '</span><span class="cs-kpi-s">当前区间有互动送礼的水友总数</span></div>' +
+          '<div class="card cs-kpi"><span class="cs-kpi-k">整体盲盒回报率</span><span class="cs-kpi-v" style="color:var(--accent-text)">' + (S.overall_roi_pct != null ? (num(S.overall_roi_pct).toFixed(1) + '%') : '—') + '</span><span class="cs-kpi-s">全站盲盒开出 / 门票投入综合比例</span></div>' +
+          '<div class="card cs-kpi"><span class="cs-kpi-k">隐私与金额说明</span><span class="cs-kpi-s" style="color:var(--text-2);line-height:1.5;margin-top:4px">默认隐藏他人具体金额，绑定虎牙后可在 <a class="dc-notice-link" href="#/me">我的账本</a> 查看本人完整 ¥ 账单。</span></div>' +
+          '<div class="card cs-kpi"><span class="cs-kpi-k">当期欧皇 & 非酋</span>' + luckHTML + unluckHTML + '</div>' +
+        '</div>')
+      : ('<div class="cs-summary">' +
+          '<div class="card cs-kpi"><span class="cs-kpi-k">区间总投入<i class="cs-help" title="' + esc(tipSpend) + '">?</i></span><span class="cs-kpi-v">¥' + money(S.total_spend) + '</span><span class="cs-kpi-s">含盲盒门票 ¥' + money(S.ticket_spend) + ' · 共 ' + fmtInt(S.spender_count) + ' 位金主</span></div>' +
+          '<div class="card cs-kpi"><span class="cs-kpi-k">区间总开出<i class="cs-help" title="' + esc(tipOut) + '">?</i></span><span class="cs-kpi-v" style="color:var(--accent-text)">¥' + money(S.total_output) + '</span><span class="cs-kpi-s">含盲盒开出 ¥' + money(S.prize_output) + (S.overall_roi_pct != null ? (' · 综合爆率 ' + num(S.overall_roi_pct).toFixed(1) + '%') : '') + '</span></div>' +
+          '<div class="card cs-kpi"><span class="cs-kpi-k">全站欧非差额<i class="cs-help" title="' + esc(tipPnl) + '">?</i></span><span class="cs-kpi-v">' + fmtPnlHTML(S.total_pnl) + '</span><span class="cs-kpi-s">全站 10 房即时盲盒开奖净差额</span></div>' +
+          '<div class="card cs-kpi"><span class="cs-kpi-k">当期欧皇 & 非酋</span>' + luckHTML + unluckHTML + '</div>' +
+        '</div>');
 
     var fb = d.fallback_range || null;
     var fbBanner = fb
       ? '<div class="cs-fallback-bar">' +
-          '<span><b>「' + esc(fb.requested_label) + '」暂无「' + esc(C.q.trim()) + '」的送礼记录</b>，已自动为你展示<b>「' + esc(fb.label) + '」</b>战绩（点击卡片将直接按「' + esc(fb.label) + '」打开账本）</span>' +
+          '<span><b>「' + esc(fb.requested_label) + '」暂无「' + esc(C.q.trim()) + '」的送礼记录</b>，已自动为你展示<b>「' + esc(fb.label) + '」</b>战绩</span>' +
           '<button type="button" class="btn btn-ink btn-xs" data-action="range" data-range="' + esc(fb.key) + '">切为全局「' + esc(fb.label) + '」</button>' +
         '</div>'
       : '';
 
     var actNames = acts.map(function (a) { return a.name; }).join(' · ');
     var noteBar = '<div class="cs-note-bar">' +
-      '<span>' + (C.q.trim() ? ('搜索「<b style="color:var(--text)">' + esc(C.q.trim()) + '</b>」' + (fb ? ('在' + esc(fb.label)) : '') + '找到 ') : '共 ') + '<b class="mono" style="color:var(--text)">' + fmtInt(P.total) + '</b> 位上榜金主（第 ' + P.page + ' / ' + P.total_pages + ' 页 · 点击卡片查看各房账单与盲盒爆率）</span>' +
+      '<span>' + (C.q.trim() ? ('搜索「<b style="color:var(--text)">' + esc(C.q.trim()) + '</b>」' + (fb ? ('在' + esc(fb.label)) : '') + '找到 ') : '共 ') + '<b class="mono" style="color:var(--text)">' + fmtInt(P.total) + '</b> 位上榜水友（第 ' + P.page + ' / ' + P.total_pages + ' 页）</span>' +
       '<span class="mono" style="font-size:11px">已覆盖活动：' + esc(actNames) + '</span>' +
     '</div>';
 
@@ -3260,8 +3563,8 @@
       }
       if (hasQ) quickRangeBtns += '<button type="button" class="btn btn-ghost btn-sm" data-action="cs-clear-q">清空搜索</button>';
       gridHTML = '<div class="card empty" style="padding:40px 16px"><span class="empty-ic">' + IC.gift + '</span>' +
-        '<div class="empty-t">' + (hasQ ? ('近 30 天内未找到「' + esc(C.q.trim()) + '」的付费送礼记录') : '暂无符合条件的记录') + '</div>' +
-        '<div class="empty-s">' + (hasQ ? '若 TA 仅发过弹幕未送礼，可点右上角「搜索主播 / 水友」查弹幕记录' : '试试切换到「近7天 / 近30天」') + '</div>' +
+        '<div class="empty-t">' + (hasQ ? ('未找到「' + esc(C.q.trim()) + '」的公开记录') : '暂无符合条件的记录') + '</div>' +
+        '<div class="empty-s">' + (hasQ ? '本站已启用默认隐私保护：未开启公开档案的水友不可被他人检索' : '试试切换到「近7天 / 近30天」') + '</div>' +
         (quickRangeBtns ? '<div class="err-actions" style="margin-top:14px">' + quickRangeBtns + '</div>' : '') +
       '</div>';
     } else {
@@ -3269,27 +3572,44 @@
       gridHTML = '<div class="cs-grid">' + items.map(function (u, i) {
         var rk = baseIdx + i + 1;
         var rkCls = rk === 1 ? ' is-p1' : (rk <= 3 ? ' is-p2' : '');
+        var isSelf = !!u.is_self;
+        var canClick = isSelf || (Boolean(u.clickable) && Boolean(u.uid));
+        var href = isSelf ? '#/me' : (canClick ? ('#/gifter/' + encodeURIComponent(u.uid)) : '');
         var rmChips = (u.rooms || []).map(function (rm) {
-          return '<span class="uf-rm">' + esc(rm.nick) + ' ¥' + money(rm.spend) + '</span>';
+          return '<span class="uf-rm">' + esc(rm.nick) + (!revHidden && rm.spend != null ? (' ¥' + money(rm.spend)) : '') + '</span>';
         }).join('');
-        var roiBadge = u.roi_pct != null ? '<span class="role-tag" style="margin-left:auto">爆率 ' + num(u.roi_pct).toFixed(1) + '%</span>' : '';
-        var fbAttr = fb ? (' data-action="cs-open-card" data-uid="' + esc(u.uid) + '" data-fb-range="' + esc(fb.key) + '"') : '';
-        return '<a class="card cs-card" href="#/gifter/' + encodeURIComponent(u.uid) + '"' + fbAttr + '>' +
-          '<div class="cs-card-top">' +
-            '<span class="cs-rank' + rkCls + '">' + pad2(rk) + '</span>' +
-            avatarHTML(u.avatar, u.nick, 'av-44') +
-            '<div class="cs-who">' +
-              '<div class="cs-nick" title="' + esc(u.nick) + '">' + esc(u.nick) + '</div>' +
-              (rmChips ? '<div class="uf-rooms">' + rmChips + '</div>' : '') +
-            '</div>' +
-            roiBadge +
-          '</div>' +
-          '<div class="cs-metrics">' +
+        var roiBadge = u.roi_pct != null ? '<span class="role-tag" style="margin-left:auto">回报率 ' + num(u.roi_pct).toFixed(1) + '%</span>' : '';
+        var selfTag = isSelf ? '<span class="self-tag">我自己</span>' : '';
+        var metricsHTML;
+        if (revHidden && !isSelf) {
+          metricsHTML = '<div class="cs-metrics">' +
+            '<div class="cs-m"><span class="cs-m-k">欧非状态</span><span class="cs-m-v">' + pnlDirBadgeHTML(u.pnl_direction, u.roi_pct) + '</span></div>' +
+            '<div class="cs-m"><span class="cs-m-k">盲盒回报率</span><span class="cs-m-v">' + (u.roi_pct != null ? (num(u.roi_pct).toFixed(1) + '%') : '—') + '</span></div>' +
+            '<div class="cs-m"><span class="cs-m-k">参与次数</span><span class="cs-m-v">' + fmtInt(u.count || 0) + ' 次</span></div>' +
+          '</div>';
+        } else {
+          metricsHTML = '<div class="cs-metrics">' +
             '<div class="cs-m"><span class="cs-m-k">总投入<i class="cs-help" title="' + esc(tipSpend) + '">?</i></span><span class="cs-m-v">¥' + money(u.spend) + '</span></div>' +
             '<div class="cs-m"><span class="cs-m-k">总开出<i class="cs-help" title="' + esc(tipOut) + '">?</i></span><span class="cs-m-v">¥' + money(u.output) + '</span></div>' +
             '<div class="cs-m"><span class="cs-m-k">欧非差额<i class="cs-help" title="' + esc(tipPnl) + '">?</i></span><span class="cs-m-v">' + fmtPnlHTML(u.pnl) + '</span></div>' +
-          '</div>' +
-        '</a>';
+          '</div>';
+        }
+        var cardInner =
+          '<div class="cs-card-top">' +
+            '<span class="cs-rank' + rkCls + '">' + pad2(rk) + '</span>' +
+            avatarHTML(u.avatar, u.nick, 'av-44', !!u.anonymous) +
+            '<div class="cs-who">' +
+              '<div class="cs-nick" title="' + esc(u.nick) + '">' + esc(u.nick) + verifiedDotHTML(u.verified) + selfTag + '</div>' +
+              (rmChips ? '<div class="uf-rooms">' + rmChips + '</div>' : '') +
+            '</div>' +
+            roiBadge +
+          '</div>' + metricsHTML;
+        var cardCls = 'card cs-card cs-row' + (isSelf ? ' is-self' : '') + (canClick ? '' : ' is-static');
+        if (canClick && href) {
+          var fbAttr = (!isSelf && fb) ? (' data-action="cs-open-card" data-uid="' + esc(u.uid) + '" data-fb-range="' + esc(fb.key) + '"') : '';
+          return '<a class="' + cardCls + '" href="' + href + '"' + fbAttr + '>' + cardInner + '</a>';
+        }
+        return '<div class="' + cardCls + '">' + cardInner + '</div>';
       }).join('') + '</div>';
     }
 
@@ -3336,19 +3656,26 @@
     var key = uid + '|' + currentRangeQuery() + '|g=' + D.group + '|s=' + D.sort;
     if (!force && D.key === key && (D.data || D.loading)) { renderConsumerDetailContent(); return; }
     var seq = ++D.seq;
-    D.uid = uid; D.key = key; D.loading = true; D.error = '';
+    D.uid = uid; D.key = key; D.loading = true; D.error = ''; D.errorCode = '';
     setProgress(true);
     renderConsumerDetailContent();
     var url = 'api/consumer/' + encodeURIComponent(uid) + '?' + currentRangeQuery() + '&group=' + encodeURIComponent(D.group) + '&sort=' + encodeURIComponent(D.sort);
     fetch(url, { cache: 'no-store', headers: { Accept: 'application/json' } })
       .then(function (r) {
+        if (r.status === 403) {
+          return r.json().catch(function () { return {}; }).then(function (j) {
+            var e = new Error(j.error || '该水友未开启个人档案公开展示');
+            e.code = j.code || 'PRIVACY_PROTECTED';
+            throw e;
+          });
+        }
         if (r.status === 404) throw new Error('未找到该大哥记录');
         if (!r.ok) throw new Error('HTTP ' + r.status);
         return r.json();
       })
       .then(function (data) {
         if (seq !== D.seq) return;
-        D.loading = false; D.error = ''; D.data = data;
+        D.loading = false; D.error = ''; D.errorCode = ''; D.data = data;
         document.title = (data.nick || uid) + ' · 欧非账本';
         state.lastUpdated = Date.now();
         setProgress(false); updateClock();
@@ -3356,7 +3683,9 @@
       })
       .catch(function (err) {
         if (seq !== D.seq) return;
-        D.loading = false; D.error = (err && err.message) ? err.message : '网络错误';
+        D.loading = false;
+        D.error = (err && err.message) ? err.message : '网络错误';
+        D.errorCode = (err && err.code) || '';
         setProgress(false);
         if (state.route.name === 'gifter') renderConsumerDetailContent();
       });
@@ -3375,6 +3704,10 @@
       return;
     }
     if (D.error) {
+      if (D.errorCode === 'PRIVACY_PROTECTED') {
+        content.innerHTML = '<div style="margin-top:14px">' + privacy403CardHTML(false) + '</div>';
+        return;
+      }
       content.innerHTML = '<div class="card err-state" style="margin-top:14px"><span class="empty-ic">' + IC.alert + '</span><div class="err-t">账本加载失败</div><div class="err-s">' + esc(D.error) + '</div><div class="err-actions"><button type="button" class="btn btn-ink btn-sm" data-action="reload-cd">重试</button><a class="btn btn-ghost btn-sm" href="#/gifters">返回牛牛欧非榜</a></div></div>';
       return;
     }
@@ -3597,6 +3930,11 @@
     }
     fetch(url, { cache: 'no-store', headers: { Accept: 'application/json' } })
       .then(function (res) {
+        if (res.status === 403) {
+          return res.json().catch(function () { return {}; }).then(function (j) {
+            return { __status: 403, code: j.code || 'PRIVACY_PROTECTED', error: j.error || '该水友未开启个人档案公开展示' };
+          });
+        }
         if (res.status === 404) return { __status: 404 };
         if (!res.ok) { var e = new Error('HTTP ' + res.status); e.status = res.status; throw e; }
         return res.json();
@@ -3604,8 +3942,10 @@
       .then(function (data) {
         if (seq !== m.seq || !m.open) return;
         m.loading = false; m.loadingMoreChats = false; m.loadingMoreGifts = false;
-        if (data && data.__status === 404) {
-          if (!appendKind) { m.error = 'notfound'; m.data = null; }
+        if (data && data.__status === 403) {
+          if (!appendKind) { m.error = data.error || '隐私保护'; m.errorCode = data.code || 'PRIVACY_PROTECTED'; m.data = null; }
+        } else if (data && data.__status === 404) {
+          if (!appendKind) { m.error = 'notfound'; m.errorCode = ''; m.data = null; }
         } else if (appendKind === 'chats' && m.data) {
           m.data.chats = (m.data.chats || []).concat(data.chats || []);
           m.data.has_more_chats = !!data.has_more_chats;
@@ -3615,7 +3955,7 @@
           m.data.has_more_gifts = !!data.has_more_gifts;
           m.data.next_gift_before = data.next_gift_before || null;
         } else {
-          m.error = null; m.data = data;
+          m.error = null; m.errorCode = ''; m.data = data;
         }
         renderModal(false);
       })
@@ -3713,6 +4053,8 @@
         '<div class="um-skel-rows" aria-hidden="true"><span class="sk"></span><span class="sk"></span><span class="sk"></span><span class="sk"></span></div>' +
         '<span class="sr-only" role="status">加载中…</span>' +
       '</div>';
+    } else if (m.errorCode === 'PRIVACY_PROTECTED') {
+      body = '<div class="um-body">' + privacy403CardHTML(true) + '</div>';
     } else if (m.error === 'notfound') {
       body = '<div class="um-body"><div class="um-state"><span class="empty-ic">' + IC.inbox + '</span><div class="um-state-t">暂无记录</div><div class="um-state-s">该用户在此时间范围内没有送礼或弹幕记录，可点上方「全部」扩大范围</div></div></div>';
     } else if (m.error) {
@@ -3834,6 +4176,7 @@
         C.hasMore = !!(res && res.has_more);
         C.nextBeforeId = (res && res.next_before_id) || null;
         C.engine = (res && res.engine) || '';
+        C.optInOnly = !!(res && res.opt_in_only);
         renderChatModal(false);
       })
       .catch(function (err) {
@@ -3864,14 +4207,18 @@
     } else if (C.error) {
       body = '<div class="um-body"><div class="um-empty">检索失败：' + esc(C.error) + '</div></div>';
     } else if (!C.items.length) {
-      body = '<div class="um-body"><div class="um-empty" style="padding:28px 12px">当前时间范围未找到包含「' + esc(C.q.trim()) + '」的弹幕，可切换「近30天」或「全部」</div></div>';
+      var cmEmpty = C.optInOnly
+        ? '本站已启用默认隐私保护：仅检索已开启公开档案或本人的弹幕'
+        : ('当前时间范围未找到包含「' + C.q.trim() + '」的弹幕，可切换「近30天」或「全部」');
+      body = '<div class="um-body"><div class="um-empty" style="padding:28px 12px">' + esc(cmEmpty) + '</div></div>';
     } else {
-      var engTxt = C.engine === 'fts5' ? 'FTS5 索引' : '快速扫描';
+      var engTxt = (C.engine === 'pg_trgm' || C.engine === 'fts5') ? (C.engine === 'pg_trgm' ? 'PG 三元组索引' : 'FTS5 索引') : '快速扫描';
       var list = '<ul class="um-list">' + C.items.map(function (c) {
         var rTag = c.room_nick ? '<span class="um-room">' + esc(c.room_nick) + '</span>' : '';
-        var uBtn = c.uid
-          ? '<button type="button" class="link-btn" style="font-size:12px;margin-right:6px" data-action="view-user" data-uid="' + esc(c.uid) + '" data-nick="' + esc(c.nick) + '" data-avatar="' + esc(safeAvatar(c.avatar)) + '" data-room="" data-range="' + esc(C.range) + '">' + esc(c.nick || '匿名') + '</button>'
-          : '<span style="color:var(--muted);margin-right:6px">' + esc(c.nick || '匿名') + '</span>';
+        var canClick = Boolean(c.uid) && c.clickable !== false;
+        var uBtn = canClick
+          ? '<button type="button" class="link-btn" style="font-size:12px;margin-right:6px" data-action="view-user" data-uid="' + esc(c.uid) + '" data-nick="' + esc(c.nick) + '" data-avatar="' + esc(safeAvatar(c.avatar)) + '" data-room="" data-range="' + esc(C.range) + '">' + esc(c.nick || '神秘水友') + verifiedDotHTML(c.verified) + '</button>'
+          : '<span style="color:var(--muted);margin-right:6px">' + esc(c.nick || '神秘水友') + verifiedDotHTML(c.verified) + '</span>';
         return '<li><span class="um-time">' + esc(fmtMDHM(c.ts)) + '</span><span class="um-detail">' + uBtn + highlightHTML(c.content || '', C.q.trim()) + rTag + '</span></li>';
       }).join('') + '</ul>';
       body = '<div class="um-body">' +
@@ -3947,7 +4294,434 @@
       loadConsumerDetail(state.route.uid, true);
     } else if (state.route.name === 'digest') {
       loadDigest(state.digest.date || fmtYMD(new Date()), false);
+    } else if (state.route.name === 'me') {
+      renderMeContent();
+      var mUser = state.memberAuth && state.memberAuth.member;
+      if (state.memberAuth && state.memberAuth.logged_in && mUser && mUser.huya_uid) {
+        loadMeLedger(false);
+      }
     }
+  }
+
+  /* ============================================================
+     Personal Ledger & Privacy Center (#/me)
+     ============================================================ */
+  function stopMeBindTimers() {
+    var B = state.me.bind;
+    if (B.pollTimer) { clearInterval(B.pollTimer); B.pollTimer = null; }
+    if (B.countdownTimer) { clearInterval(B.countdownTimer); B.countdownTimer = null; }
+    B.polling = false;
+  }
+  function mePreviewText(vis, profPub) {
+    var lbTxt = vis === 'public'
+      ? '完整公开虎牙昵称与头像'
+      : (vis === 'masked' ? '显示脱敏昵称（如 欧***神）' : '匿名占位（神秘水友 #名次）');
+    var srTxt = profPub ? '允许他人检索并查看档案' : '仅自己可见，他人不可检索';
+    return '榜单展示：' + lbTxt + ' · 检索与档案：' + srTxt;
+  }
+  function startMeBind() {
+    var B = state.me.bind;
+    if (B.loading) return;
+    stopMeBindTimers();
+    B.loading = true; B.msg = ''; B.msgTone = '';
+    renderMeContent();
+    fetch('api/member/huya/bind/start', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({})
+    })
+      .then(function (r) { return r.json().then(function (j) { return { status: r.status, body: j }; }); })
+      .then(function (res) {
+        B.loading = false;
+        if (res.status >= 400 || !res.body || !res.body.code_text) {
+          B.msg = (res.body && res.body.error) || ('生成口令失败 (HTTP ' + res.status + ')');
+          B.msgTone = 'err';
+          renderMeContent();
+          return;
+        }
+        B.code = res.body.code || '';
+        B.codeText = res.body.code_text || ('牛牛认证 ' + B.code);
+        B.expiresAt = num(res.body.expires_at) || (Date.now() + 300000);
+        B.rooms = Array.isArray(res.body.rooms) ? res.body.rooms : [];
+        B.collectorDegraded = !!res.body.collector_degraded;
+        B.msg = '已生成 6 位认证口令，请前往任意直播间发送整条弹幕后等待自动核验。';
+        B.msgTone = 'info';
+        B.pollCount = 0;
+        B.polling = true;
+        B.countdownTimer = setInterval(function () {
+          var el = document.getElementById('meBindCountdown');
+          if (!el) return;
+          var left = Math.max(0, Math.ceil((B.expiresAt - Date.now()) / 1000));
+          var mm = Math.floor(left / 60), ss = left % 60;
+          el.textContent = left > 0 ? (pad2(mm) + ':' + pad2(ss)) : '已过期';
+          if (left <= 0) {
+            stopMeBindTimers();
+            B.msg = '认证口令已过期，请重新生成。';
+            B.msgTone = 'warn';
+            if (state.route.name === 'me') renderMeContent();
+          }
+        }, 1000);
+        B.pollTimer = setInterval(function () {
+          if (state.route.name !== 'me' || B.pollCount >= 20) {
+            stopMeBindTimers();
+            if (state.route.name === 'me') renderMeContent();
+            return;
+          }
+          B.pollCount++;
+          verifyMeBind(true);
+        }, 3000);
+        renderMeContent();
+      })
+      .catch(function (err) {
+        B.loading = false;
+        B.msg = '网络错误：' + ((err && err.message) || '请稍后重试');
+        B.msgTone = 'err';
+        renderMeContent();
+      });
+  }
+  function verifyMeBind(silent) {
+    var B = state.me.bind;
+    if (B.verifying) return;
+    B.verifying = true;
+    if (!silent) { B.msg = '正在核验弹幕…'; B.msgTone = 'info'; renderMeContent(); }
+    fetch('api/member/huya/bind/verify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({})
+    })
+      .then(function (r) { return r.json().then(function (j) { return { status: r.status, body: j }; }); })
+      .then(function (res) {
+        B.verifying = false;
+        var j = res.body || {};
+        if (res.status === 409) {
+          stopMeBindTimers();
+          B.msg = j.error || '该虎牙账号已被其他水友绑定。';
+          B.msgTone = 'err';
+          if (state.route.name === 'me') renderMeContent();
+          return;
+        }
+        if (res.status >= 400) {
+          if (!silent) {
+            B.msg = j.error || ('核验失败 (HTTP ' + res.status + ')');
+            B.msgTone = 'err';
+            if (state.route.name === 'me') renderMeContent();
+          }
+          return;
+        }
+        if (j.status === 'bound') {
+          stopMeBindTimers();
+          B.code = ''; B.codeText = ''; B.msg = '绑定成功！正在加载你的专属账本…'; B.msgTone = 'ok';
+          if (window.NNMemberUI && window.NNMemberUI.refresh) {
+            Promise.resolve(window.NNMemberUI.refresh()).then(function () {
+              state.me.key = '';
+              loadMeLedger(true);
+            });
+          } else {
+            state.me.key = '';
+            loadMeLedger(true);
+          }
+          return;
+        }
+        if (j.status === 'expired') {
+          stopMeBindTimers();
+          B.msg = '口令已过期，请点击重新生成 6 位认证口令。';
+          B.msgTone = 'warn';
+          if (state.route.name === 'me') renderMeContent();
+          return;
+        }
+        // status === 'pending' (HTTP 200)
+        if (!silent) {
+          B.msg = '暂未检测到该认证弹幕，虎牙弹幕入库通常需 3–15 秒，请稍候再试。';
+          B.msgTone = 'info';
+          if (state.route.name === 'me') renderMeContent();
+        } else {
+          var stEl = document.getElementById('meBindPollStatus');
+          if (stEl) stEl.textContent = '自动检测中（第 ' + B.pollCount + ' / 20 次）· 等待弹幕入库…';
+        }
+      })
+      .catch(function () {
+        B.verifying = false;
+        if (!silent) {
+          B.msg = '核验请求失败，请检查网络后重试。';
+          B.msgTone = 'err';
+          if (state.route.name === 'me') renderMeContent();
+        }
+      });
+  }
+  function unbindMeHuya() {
+    var pw = window.prompt('请输入当前水友账号密码以确认解绑虎牙：');
+    if (!pw) return;
+    fetch('api/member/huya/unbind', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ password: pw })
+    })
+      .then(function (r) { return r.json().then(function (j) { return { status: r.status, body: j }; }); })
+      .then(function (res) {
+        if (res.status >= 400 || !res.body || !res.body.ok) {
+          window.alert((res.body && res.body.error) || '解绑失败，请确认密码是否正确。');
+          return;
+        }
+        state.me.data = null; state.me.key = '';
+        if (window.NNMemberUI && window.NNMemberUI.refresh) window.NNMemberUI.refresh();
+        else renderMeContent();
+      })
+      .catch(function () { window.alert('网络错误，解绑失败。'); });
+  }
+  function saveMePrivacy(nextVis, nextProfPub) {
+    var P = state.me.privacy;
+    if (P.saving) return;
+    P.saving = true; P.msg = '正在保存隐私设置…'; P.msgTone = 'info';
+    renderMeContent();
+    fetch('api/member/privacy', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ leaderboard_visibility: nextVis, profile_public: nextProfPub ? 1 : 0 })
+    })
+      .then(function (r) { return r.json().then(function (j) { return { status: r.status, body: j }; }); })
+      .then(function (res) {
+        P.saving = false;
+        if (res.status >= 400 || !res.body || !res.body.ok) {
+          P.msg = (res.body && res.body.error) || '保存失败，请稍后重试';
+          P.msgTone = 'err';
+          renderMeContent();
+          return;
+        }
+        if (state.memberAuth && state.memberAuth.member) {
+          state.memberAuth.member.leaderboard_visibility = nextVis;
+          state.memberAuth.member.profile_public = nextProfPub ? 1 : 0;
+        }
+        P.msg = '隐私设置已实时生效！';
+        P.msgTone = 'ok';
+        renderMeContent();
+        if (window.NNMemberUI && window.NNMemberUI.refresh) window.NNMemberUI.refresh();
+      })
+      .catch(function () {
+        P.saving = false;
+        P.msg = '网络错误，保存失败';
+        P.msgTone = 'err';
+        renderMeContent();
+      });
+  }
+  function loadMeLedger(force) {
+    var M = state.me;
+    var key = 'me|' + M.range;
+    if (!force && M.key === key && (M.data || M.loading)) { renderMeContent(); return; }
+    var seq = ++M.seq;
+    M.key = key; M.loading = true; M.error = '';
+    setProgress(true);
+    renderMeContent();
+    fetch('api/member/ledger?range=' + encodeURIComponent(M.range), { cache: 'no-store', headers: { Accept: 'application/json' } })
+      .then(function (r) {
+        if (r.status === 401 || r.status === 400) return r.json().catch(function () { return {}; }).then(function (j) { var e = new Error(j.error || '请先登录并绑定虎牙'); e.status = r.status; throw e; });
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return r.json();
+      })
+      .then(function (data) {
+        if (seq !== M.seq) return;
+        M.loading = false; M.error = ''; M.data = data;
+        setProgress(false);
+        if (state.route.name === 'me') renderMeContent();
+      })
+      .catch(function (err) {
+        if (seq !== M.seq) return;
+        M.loading = false; M.error = (err && err.message) ? err.message : '加载账本失败';
+        setProgress(false);
+        if (state.route.name === 'me') renderMeContent();
+      });
+  }
+  function renderMeContent() {
+    var content = document.getElementById('content');
+    if (!content || state.route.name !== 'me') return;
+    var auth = state.memberAuth || {};
+    var member = auth.member || null;
+    if (!auth.logged_in || !member) {
+      content.innerHTML =
+        '<section class="card me-auth-card">' +
+          '<div class="p403-ic" aria-hidden="true">' + IC.user + '</div>' +
+          '<h2 class="me-auth-t">登录后查看你的专属数据账本</h2>' +
+          '<p class="me-auth-s">零手机号注册，无需短信验证。绑定虎牙后即可私密查看近 30 天跨房弹幕、送礼、盲盒回报率与实付盈亏，并自主控制是否在公共榜单与检索中公开。</p>' +
+          '<div class="me-auth-acts">' +
+            '<button type="button" class="btn btn-ink" data-action="open-member-login">登录 / 注册水友账号</button>' +
+            '<button type="button" class="btn btn-ghost" data-action="open-member-reset">用虎牙弹幕找回密码</button>' +
+          '</div>' +
+        '</section>';
+      return;
+    }
+    if (!member.huya_uid) {
+      var B = state.me.bind;
+      var roomsHTML = (B.rooms || []).map(function (rm) {
+        var isLive = rm.live_status === 'ON';
+        return '<a class="me-room-card' + (isLive ? ' is-live' : '') + '" href="https://www.huya.com/' + encodeURIComponent(rm.room_id) + '" target="_blank" rel="noopener noreferrer">' +
+          '<span class="me-room-dot' + (isLive ? ' is-live' : '') + '" aria-hidden="true"></span>' +
+          '<span class="me-room-name">' + esc(rm.nick || rm.room_id) + '</span>' +
+          '<span class="me-room-st">' + (isLive ? '直播中' : '可发送') + ' ↗</span>' +
+        '</a>';
+      }).join('');
+      var leftSec = B.expiresAt ? Math.max(0, Math.ceil((B.expiresAt - Date.now()) / 1000)) : 0;
+      var leftStr = pad2(Math.floor(leftSec / 60)) + ':' + pad2(leftSec % 60);
+      content.innerHTML =
+        '<section class="card me-bind-card">' +
+          '<div class="me-bind-head">' +
+            '<div><h2 class="me-sec-t">第一步：绑定你的虎牙账号</h2>' +
+            '<p class="me-sec-s">当前账号：<strong class="mono">' + esc(member.username) + '</strong> · 无需密码与手机号，只需在任意牛牛直播间发送一条 6 位认证弹幕。</p></div>' +
+            '<button type="button" class="btn btn-ghost btn-sm" data-action="open-member-delete">注销账号</button>' +
+          '</div>' +
+          (B.collectorDegraded ? '<div class="me-warn-bar">提示：实时采集服务当前有短暂延迟，认证弹幕可能需要稍久才能入库。</div>' : '') +
+          (B.msg ? '<div class="me-msg is-' + esc(B.msgTone || 'info') + '">' + esc(B.msg) + '</div>' : '') +
+          (!B.codeText
+            ? '<div class="me-bind-cta"><button type="button" class="btn btn-ink" data-action="me-bind-start"' + (B.loading ? ' disabled' : '') + '>' + (B.loading ? '正在生成…' : '生成 6 位认证口令') + '</button></div>'
+            : '<div class="me-code-panel">' +
+                '<div class="me-code-box">' +
+                  '<span class="me-code-txt mono" id="meBindCodeText">' + esc(B.codeText) + '</span>' +
+                  '<button type="button" class="btn btn-sm btn-ghost" data-action="me-bind-copy">复制口令</button>' +
+                '</div>' +
+                '<div class="me-code-meta mono">有效倒计时：<strong id="meBindCountdown">' + leftStr + '</strong>' + (B.polling ? ' · <span id="meBindPollStatus">自动检测中…</span>' : '') + '</div>' +
+                (roomsHTML ? '<div class="me-room-label">选择任意直播间发送整条弹幕（绿点为当前开播）：</div><div class="me-room-grid">' + roomsHTML + '</div>' : '') +
+                '<div class="me-bind-acts">' +
+                  '<button type="button" class="btn btn-ink" data-action="me-bind-verify"' + (B.verifying ? ' disabled' : '') + '>' + (B.verifying ? '正在核验…' : '我已发送弹幕，立即验证') + '</button>' +
+                  '<button type="button" class="btn btn-ghost btn-sm" data-action="me-bind-start"' + (B.loading ? ' disabled' : '') + '>重新生成口令</button>' +
+                '</div>' +
+              '</div>') +
+        '</section>';
+      return;
+    }
+
+    // Bound state: Header + Privacy Panel + 30-day Personal Ledger
+    var vis = member.leaderboard_visibility || 'anonymous';
+    var profPub = !!num(member.profile_public);
+    var P = state.me.privacy;
+    var visBtns = [
+      ['anonymous', '匿名占位（默认）'],
+      ['masked', '脱敏展示'],
+      ['public', '完整公开']
+    ].map(function (v) {
+      return '<button type="button" class="me-seg-btn' + (vis === v[0] ? ' is-on' : '') + '" data-action="me-vis" data-val="' + v[0] + '"' + (P.saving ? ' disabled' : '') + '>' + v[1] + '</button>';
+    }).join('');
+    var boundDate = member.bound_at ? fmtDTShort(member.bound_at) : '已认证';
+
+    var heroHTML =
+      '<section class="card me-hero">' +
+        '<div class="me-hero-who">' +
+          avatarHTML(member.huya_avatar, member.huya_nick || member.username, 'av-64') +
+          '<div class="me-hero-id">' +
+            '<div class="me-hero-name">' + esc(member.huya_nick || member.username) + verifiedDotHTML(true) + '</div>' +
+            '<div class="me-hero-sub mono">虎牙 UID ' + esc(member.huya_uid) + ' · 账号 ' + esc(member.username) + ' · 绑定于 ' + esc(boundDate) + '</div>' +
+          '</div>' +
+        '</div>' +
+        '<div class="me-hero-acts">' +
+          '<button type="button" class="btn btn-ghost btn-sm" data-action="me-unbind">解绑虎牙</button>' +
+          '<button type="button" class="btn btn-ghost btn-sm" data-action="open-member-delete">注销账号</button>' +
+        '</div>' +
+      '</section>';
+
+    var privacyHTML =
+      '<section class="card me-privacy-card">' +
+        '<div class="me-privacy-head">' +
+          '<div><h2 class="me-sec-t">实时隐私与公开控制</h2><p class="me-sec-s">所有变更立即生效，并同步更新全站榜单、搜索与实时互动流。</p></div>' +
+          (P.msg ? '<span class="me-msg-inline is-' + esc(P.msgTone || 'info') + '">' + esc(P.msg) + '</span>' : '') +
+        '</div>' +
+        '<div class="me-privacy-grid">' +
+          '<div class="me-priv-item">' +
+            '<div class="me-priv-k">榜单展示方式</div>' +
+            '<div class="me-seg" role="group" aria-label="榜单展示方式">' + visBtns + '</div>' +
+          '</div>' +
+          '<div class="me-priv-item">' +
+            '<div class="me-priv-k">允许他人检索与查看个人档案</div>' +
+            '<button type="button" class="me-switch' + (profPub ? ' is-on' : '') + '" role="switch" aria-checked="' + (profPub ? 'true' : 'false') + '" data-action="me-profile-toggle"' + (P.saving ? ' disabled' : '') + '>' +
+              '<span class="me-switch-knob"></span>' +
+              '<span class="me-switch-txt">' + (profPub ? '已开启：允许水友检索与查看' : '已关闭（默认）：仅自己可见') + '</span>' +
+            '</button>' +
+          '</div>' +
+        '</div>' +
+        '<div class="me-preview-card"><span class="me-preview-tag">陌生人视角实时预览</span><span>' + esc(mePreviewText(vis, profPub)) + '</span></div>' +
+      '</section>';
+
+    var M = state.me;
+    var rangeBtns = MODAL_RANGES.map(function (r) {
+      return '<button type="button" class="seg-btn' + (M.range === r[0] ? ' is-on' : '') + '" data-action="me-range" data-range="' + r[0] + '">' + r[1] + '</button>';
+    }).join('');
+
+    var ledgerBody = '';
+    if (M.loading && !M.data) {
+      ledgerBody = '<div class="card" style="padding:36px 16px"><div class="pal-note" style="justify-content:center"><i class="spin" aria-hidden="true"></i>正在拉取你的专属 30 天账本…</div></div>';
+    } else if (M.error) {
+      ledgerBody = '<div class="card err-state"><span class="empty-ic">' + IC.alert + '</span><div class="err-t">账本加载失败</div><div class="err-s">' + esc(M.error) + '</div><div class="err-actions"><button type="button" class="btn btn-ink btn-sm" data-action="reload-me">重试</button></div></div>';
+    } else if (M.data) {
+      var ud = M.data.user_detail || {};
+      var cd = M.data.consumer_detail || {};
+      var ust = ud.stats || {};
+      var cst = cd.summary || {};
+      var gifts = Array.isArray(ud.gifts) ? ud.gifts : [];
+      var chats = Array.isArray(ud.chats) ? ud.chats : [];
+      var rooms = Array.isArray(cd.rooms) ? cd.rooms : [];
+      var rois = Array.isArray(cd.ticket_roi) ? cd.ticket_roi : [];
+      var hasAny = num(ust.chat_count) > 0 || num(ust.gift_count) > 0 || num(cst.spend) > 0 || chats.length > 0 || gifts.length > 0;
+      if (!hasAny) {
+        ledgerBody = '<div class="card empty" style="padding:40px 18px"><span class="empty-ic">' + IC.inbox + '</span><div class="empty-t">所选时间范围内暂无互动记录</div><div class="empty-s">你在 10 间牛牛直播间的弹幕、送礼与盲盒记录会自动汇总到这里；可试试切换到「近30天」或「全部」。</div></div>';
+      } else {
+        var kpisHTML =
+          '<div class="me-kpis">' +
+            '<div class="card cs-kpi"><span class="cs-kpi-k">弹幕数量</span><span class="cs-kpi-v">' + fmtInt(ust.chat_count) + '</span><span class="cs-kpi-s">活跃 ' + fmtInt(cst.room_count || (ud.rooms || []).length) + ' 个房间</span></div>' +
+            '<div class="card cs-kpi"><span class="cs-kpi-k">实付总投入</span><span class="cs-kpi-v">¥' + money(cst.spend != null ? cst.spend : ust.spend) + '</span><span class="cs-kpi-s">含盲盒门票 ¥' + money(cst.ticket_spend) + '</span></div>' +
+            '<div class="card cs-kpi"><span class="cs-kpi-k">开出总产出</span><span class="cs-kpi-v" style="color:var(--accent-text)">¥' + money(cst.output != null ? cst.output : ust.amount) + '</span><span class="cs-kpi-s">含盲盒开出 ¥' + money(cst.prize_output) + '</span></div>' +
+            '<div class="card cs-kpi"><span class="cs-kpi-k">净盈亏 / 回报率</span><span class="cs-kpi-v">' + fmtPnlHTML(cst.pnl) + '</span><span class="cs-kpi-s">盲盒回报率 ' + (cst.roi_pct != null ? (num(cst.roi_pct).toFixed(1) + '%') : '—') + '</span></div>' +
+          '</div>';
+        var dnaHTML = userDnaCardHTML(ud);
+        var tab = M.tab || 'rooms';
+        var tabBtns = [
+          ['rooms', '跨房账单 (' + rooms.length + ')'],
+          ['roi', '盲盒回报率 (' + rois.length + ')'],
+          ['gifts', '最近送礼 (' + gifts.length + ')'],
+          ['chats', '最近弹幕 (' + chats.length + ')']
+        ].map(function (t) {
+          return '<button type="button" class="rk-mode' + (tab === t[0] ? ' is-on' : '') + '" data-action="me-tab" data-tab="' + t[0] + '">' + t[1] + '</button>';
+        }).join('');
+        var tabBody = '';
+        if (tab === 'rooms') {
+          tabBody = rooms.length
+            ? ('<div class="table-scroll"><table class="tbl tbl-rank"><thead><tr><th>主播</th><th class="ta-r">投入</th><th class="ta-r">产出</th><th class="ta-r">盈亏</th></tr></thead><tbody>' +
+               rooms.map(function (rm) {
+                 return '<tr><td><a class="mtx-nick" href="#/room/' + encodeURIComponent(rm.room_id) + '">' + esc(rm.nick || rm.room_id) + '</a></td>' +
+                   '<td class="ta-r mono">¥' + money(rm.spend) + '</td>' +
+                   '<td class="ta-r mono">¥' + money(rm.output) + '</td>' +
+                   '<td class="ta-r">' + fmtPnlHTML(rm.pnl) + '</td></tr>';
+               }).join('') + '</tbody></table></div>')
+            : panelEmpty(IC.gift, '暂无跨房送礼', '当前时间范围内暂无送礼账单');
+        } else if (tab === 'roi') {
+          tabBody = rois.length
+            ? ('<div class="table-scroll"><table class="tbl tbl-rank"><thead><tr><th>活动门票</th><th class="ta-r">次数</th><th class="ta-r">投入</th><th class="ta-r">开出</th><th class="ta-r">回报率</th></tr></thead><tbody>' +
+               rois.map(function (rt) {
+                 return '<tr><td>' + esc(rt.name || rt.activity || '盲盒') + '</td>' +
+                   '<td class="ta-r mono">' + fmtInt(rt.count) + '</td>' +
+                   '<td class="ta-r mono">¥' + money(rt.spend) + '</td>' +
+                   '<td class="ta-r mono">¥' + money(rt.output) + '</td>' +
+                   '<td class="ta-r mono">' + (rt.roi_pct != null ? (num(rt.roi_pct).toFixed(1) + '%') : '—') + '</td></tr>';
+               }).join('') + '</tbody></table></div>')
+            : panelEmpty(IC.gift, '暂无盲盒记录', '当前时间范围内暂无盲盒开奖数据');
+        } else if (tab === 'gifts') {
+          tabBody = gifts.length
+            ? ('<ul class="um-list">' + gifts.map(function (gft) {
+                var isT = gft.kind === 'ticket';
+                return '<li><span class="um-time">' + esc(fmtMDHM(gft.ts)) + '</span><span class="um-detail">' + esc(gft.item_name || '礼物') + '<i>×' + fmtInt(gft.count) + '</i>' + (gft.room_nick ? ('<span class="um-room">' + esc(gft.room_nick) + '</span>') : '') + '</span><span class="um-amt' + (isT ? ' is-ticket' : '') + '">¥' + money(gft.amount) + '</span></li>';
+              }).join('') + '</ul>')
+            : panelEmpty(IC.gift, '暂无送礼明细', '当前时间范围内暂无送礼记录');
+        } else {
+          tabBody = chats.length
+            ? ('<ul class="um-list">' + chats.map(function (c) {
+                return '<li><span class="um-time">' + esc(fmtMDHM(c.ts)) + '</span><span class="um-detail">' + esc(c.content || '') + (c.room_nick ? ('<span class="um-room">' + esc(c.room_nick) + '</span>') : '') + '</span></li>';
+              }).join('') + '</ul>')
+            : panelEmpty(IC.message, '暂无弹幕记录', '当前时间范围内暂无弹幕记录');
+        }
+        ledgerBody = kpisHTML +
+          (dnaHTML ? ('<div class="card" style="padding:14px 16px;margin-top:12px">' + dnaHTML + '</div>') : '') +
+          '<section class="card cd-panel" style="margin-top:12px"><div class="cd-bar"><div class="rk-modes">' + tabBtns + '</div></div><div style="padding:6px 0">' + tabBody + '</div></section>';
+      }
+    }
+
+    content.innerHTML = heroHTML + privacyHTML +
+      '<div class="sec-head" style="margin-top:18px"><div class="sec-left"><span class="sec-idx mono">[ME]</span><h2>我的近 30 天个人账本</h2><span class="sec-en mono">PERSONAL LEDGER</span></div><div class="seg">' + rangeBtns + '</div></div>' +
+      ledgerBody;
   }
   function onRouteChange() {
     var r = parseHash();
@@ -3999,6 +4773,7 @@
       case 'set-status': setStatus(actEl.dataset.val || 'all'); break;
       case 'set-ov-tab': {
         var md0 = actEl.dataset.mode || 'rank';
+        if (md0 === 'gifters' && !(state.memberAuth && state.memberAuth.is_super_admin)) md0 = 'rank';
         if (state.overviewTab !== md0) {
           state.overviewTab = md0;
           renderContent();
@@ -4059,6 +4834,7 @@
       }
       case 'pk-metric': {
         var pm = actEl.dataset.metric === 'chats' ? 'chats' : 'revenue';
+        if (pm === 'revenue' && !canSeeRevenue(state.arena.pk.data)) pm = 'chats';
         if (state.arena.pkMetric !== pm) {
           state.arena.pkMetric = pm;
           renderArenaContent();
@@ -4217,7 +4993,50 @@
         break;
       }
       case 'reload-cd': loadConsumerDetail(state.route.uid, true); break;
-      case 'open-replay': openReplayModal(actEl.dataset.room || '', actEl.dataset.ts || 0); break;
+      case 'open-replay': openReplayModal(actEl.dataset.room || '', actEl.dataset.ts || 0, actEl.dataset.token || ''); break;
+      case 'open-member-login': if (window.NNMemberUI && window.NNMemberUI.openModal) window.NNMemberUI.openModal('login'); break;
+      case 'open-member-reset': if (window.NNMemberUI && window.NNMemberUI.openModal) window.NNMemberUI.openModal('reset'); break;
+      case 'open-member-delete': if (window.NNMemberUI && window.NNMemberUI.openModal) window.NNMemberUI.openModal('delete'); break;
+      case 'me-bind-start': startMeBind(); break;
+      case 'me-bind-verify': verifyMeBind(false); break;
+      case 'me-bind-copy': {
+        var txt = state.me.bind.codeText || '';
+        if (txt && navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(txt).then(function () {
+            state.me.bind.msg = '已复制口令：' + txt;
+            state.me.bind.msgTone = 'ok';
+            renderMeContent();
+          }).catch(function () {});
+        }
+        break;
+      }
+      case 'me-unbind': unbindMeHuya(); break;
+      case 'me-vis': {
+        var nv = actEl.dataset.val || 'anonymous';
+        var curProf = !!(state.memberAuth && state.memberAuth.member && num(state.memberAuth.member.profile_public));
+        saveMePrivacy(nv, curProf);
+        break;
+      }
+      case 'me-profile-toggle': {
+        var curVis = (state.memberAuth && state.memberAuth.member && state.memberAuth.member.leaderboard_visibility) || 'anonymous';
+        var nextProf = !(state.memberAuth && state.memberAuth.member && num(state.memberAuth.member.profile_public));
+        saveMePrivacy(curVis, nextProf);
+        break;
+      }
+      case 'me-range': {
+        var mr = actEl.dataset.range || '30d';
+        if (state.me.range !== mr) {
+          state.me.range = mr;
+          loadMeLedger(true);
+        }
+        break;
+      }
+      case 'me-tab': {
+        state.me.tab = actEl.dataset.tab || 'rooms';
+        renderMeContent();
+        break;
+      }
+      case 'reload-me': loadMeLedger(true); break;
       case 'close-replay': closeReplayModal(); break;
       case 'replay-win': {
         var wsec = Number(actEl.dataset.sec) || 60;
@@ -4501,6 +5320,16 @@
 
     state.route = { name: '__init__' };
     onRouteChange();
+
+    window.addEventListener('nn-member-change', function (e) {
+      if (e && e.detail) handleMemberAuthChange(e.detail);
+    });
+    if (window.NNMemberUI && typeof window.NNMemberUI.init === 'function') {
+      window.NNMemberUI.init({
+        mount: '#memberNavSlot',
+        onAuthChange: handleMemberAuthChange
+      });
+    }
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);

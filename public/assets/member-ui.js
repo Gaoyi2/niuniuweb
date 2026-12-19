@@ -1,0 +1,885 @@
+(function () {
+  'use strict';
+
+  if (window.NNMemberUI) return;
+
+  var CSS_ID = 'nn-member-ui-css';
+  var DIALOG_ID = 'nnMemberDialog';
+
+  var _state = {
+    loaded: false,
+    logged_in: false,
+    member: null,
+    is_super_admin: false,
+    is_admin: false,
+    revenue_policy: null,
+  };
+  var _mountSel = '#memberNavSlot';
+  var _onAuthChange = null;
+  var _activeTab = 'login';
+  var _dropdownOpen = false;
+  var _captcha = null;
+  var _resetSession = null;
+  var _prefillUsername = '';
+  var _busy = false;
+  var _globalBound = false;
+
+  function esc(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function injectStyles() {
+    if (document.getElementById(CSS_ID)) return;
+    var style = document.createElement('style');
+    style.id = CSS_ID;
+    style.textContent = [
+      '.tb-member-slot{position:relative;display:inline-flex;align-items:center;flex-shrink:0}',
+      '.nnm-trigger{display:inline-flex;align-items:center;gap:6px;height:34px;padding:0 12px;border-radius:999px;border:1px solid rgba(15,23,42,.12);background:#FFFFFF;color:#111827;font-size:12.5px;font-weight:600;line-height:1;cursor:pointer;white-space:nowrap;transition:background .15s,border-color .15s,box-shadow .15s}',
+      '.nnm-trigger:hover{background:#F8FAFC;border-color:rgba(15,23,42,.22)}',
+      '.nnm-trigger:focus-visible{outline:2px solid #FF6A1A;outline-offset:2px}',
+      '.nnm-trigger.is-logged{padding-right:10px}',
+      '.nnm-dot{width:7px;height:7px;border-radius:50%;background:#10B981;flex-shrink:0;box-shadow:0 0 0 2px rgba(16,185,129,.18)}',
+      '.nnm-dot.is-unverified{background:#94A3B8;box-shadow:none}',
+      '.nnm-name{max-width:108px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+      '.nnm-caret{width:12px;height:12px;color:#64748B;flex-shrink:0;transition:transform .15s}',
+      '.nnm-trigger[aria-expanded="true"] .nnm-caret{transform:rotate(180deg)}',
+      '.nnm-menu{position:absolute;top:calc(100% + 8px);right:0;min-width:210px;padding:6px;border-radius:14px;border:1px solid rgba(15,23,42,.12);background:#FFFFFF;box-shadow:0 16px 40px rgba(15,23,42,.12),0 2px 8px rgba(15,23,42,.06);z-index:1200;display:flex;flex-direction:column;gap:2px}',
+      '.nnm-menu[hidden]{display:none}',
+      '.nnm-menu-head{padding:8px 10px 6px;border-bottom:1px solid rgba(15,23,42,.08);margin-bottom:4px}',
+      '.nnm-menu-title{font-size:13px;font-weight:700;color:#111827;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+      '.nnm-menu-sub{font-size:11px;color:#64748B;margin-top:2px;display:flex;align-items:center;gap:5px}',
+      '.nnm-menu-item{display:flex;align-items:center;justify-content:space-between;width:100%;padding:8px 10px;border:0;border-radius:9px;background:transparent;color:#111827;font-size:12.5px;font-weight:500;text-align:left;text-decoration:none;cursor:pointer;transition:background .12s,color .12s}',
+      '.nnm-menu-item:hover{background:#F1F5F9}',
+      '.nnm-menu-item.is-danger{color:#DC2626}',
+      '.nnm-menu-item.is-danger:hover{background:#FEF2F2}',
+      '.nnm-menu-sep{height:1px;background:rgba(15,23,42,.08);margin:4px 6px}',
+      '.nnm-overlay{position:fixed;inset:0;background:rgba(15,23,42,.42);backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);z-index:1400;display:flex;align-items:center;justify-content:center;padding:16px}',
+      '.nnm-overlay[hidden]{display:none}',
+      '.nnm-card{width:100%;max-width:430px;max-height:calc(100vh - 32px);overflow:auto;background:#FFFFFF;color:#111827;border:1px solid rgba(15,23,42,.12);border-radius:18px;box-shadow:0 24px 60px rgba(15,23,42,.2);padding:20px;font-family:inherit;position:relative}',
+      '.nnm-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px}',
+      '.nnm-title{font-size:17px;font-weight:700;letter-spacing:-.01em;margin:0;color:#111827}',
+      '.nnm-close{width:30px;height:30px;border-radius:999px;border:1px solid rgba(15,23,42,.12);background:#FFFFFF;color:#475569;font-size:15px;line-height:1;display:inline-flex;align-items:center;justify-content:center;cursor:pointer}',
+      '.nnm-close:hover{background:#F1F5F9;color:#111827}',
+      '.nnm-tabs{display:flex;gap:4px;padding:3px;border-radius:10px;background:#F1F5F9;margin-bottom:16px}',
+      '.nnm-tab{flex:1;height:32px;border:0;border-radius:8px;background:transparent;color:#475569;font-size:12.5px;font-weight:600;cursor:pointer;transition:background .12s,color .12s,box-shadow .12s}',
+      '.nnm-tab.is-active{background:#FFFFFF;color:#111827;box-shadow:0 1px 2px rgba(15,23,42,.08)}',
+      '.nnm-form{display:flex;flex-direction:column;gap:12px}',
+      '.nnm-field{display:flex;flex-direction:column;gap:5px}',
+      '.nnm-label{font-size:12px;font-weight:600;color:#334155}',
+      '.nnm-input{width:100%;height:38px;padding:0 12px;border-radius:10px;border:1px solid rgba(15,23,42,.16);background:#FFFFFF;color:#111827;font-size:13.5px;outline:none;box-sizing:border-box;transition:border-color .15s,box-shadow .15s}',
+      '.nnm-input:focus{border-color:#FF6A1A;box-shadow:0 0 0 3px rgba(255,106,26,.14)}',
+      '.nnm-captcha-row{display:flex;align-items:center;gap:8px}',
+      '.nnm-captcha-q{flex-shrink:0;min-width:108px;height:38px;padding:0 10px;border-radius:10px;border:1px solid rgba(15,23,42,.12);background:#F8FAFC;color:#111827;font-size:13px;font-weight:700;font-variant-numeric:tabular-nums;display:inline-flex;align-items:center;justify-content:center;user-select:none}',
+      '.nnm-captcha-refresh{height:38px;padding:0 10px;border-radius:10px;border:1px solid rgba(15,23,42,.12);background:#FFFFFF;color:#475569;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap}',
+      '.nnm-captcha-refresh:hover{background:#F8FAFC;color:#111827}',
+      '.nnm-note{font-size:12px;line-height:1.5;color:#475569;background:#F8FAFC;border:1px solid rgba(15,23,42,.08);border-radius:10px;padding:9px 11px}',
+      '.nnm-warn{font-size:12px;line-height:1.5;color:#92400E;background:#FFFBEB;border:1px solid rgba(217,119,6,.28);border-radius:10px;padding:9px 11px}',
+      '.nnm-danger-box{font-size:12px;line-height:1.55;color:#991B1B;background:#FEF2F2;border:1px solid rgba(220,38,38,.25);border-radius:10px;padding:10px 12px}',
+      '.nnm-msg{font-size:12.5px;line-height:1.45;padding:8px 10px;border-radius:9px;display:none}',
+      '.nnm-msg.is-show{display:block}',
+      '.nnm-msg.is-err{background:#FEF2F2;color:#B91C1C;border:1px solid rgba(220,38,38,.22)}',
+      '.nnm-msg.is-ok{background:#ECFDF5;color:#047857;border:1px solid rgba(16,185,129,.25)}',
+      '.nnm-msg.is-info{background:#EFF6FF;color:#1D4ED8;border:1px solid rgba(37,99,235,.2)}',
+      '.nnm-submit{width:100%;height:40px;border:0;border-radius:10px;background:#FF6A1A;color:#FFFFFF;font-size:13.5px;font-weight:700;cursor:pointer;transition:background .15s,opacity .15s}',
+      '.nnm-submit:hover{background:#EA580C}',
+      '.nnm-submit:disabled{opacity:.6;cursor:not-allowed}',
+      '.nnm-submit.is-danger{background:#DC2626}',
+      '.nnm-submit.is-danger:hover{background:#B91C1C}',
+      '.nnm-btn-ghost{height:36px;padding:0 12px;border-radius:9px;border:1px solid rgba(15,23,42,.14);background:#FFFFFF;color:#111827;font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap}',
+      '.nnm-btn-ghost:hover{background:#F8FAFC}',
+      '.nnm-code-box{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;border-radius:11px;border:1px dashed rgba(255,106,26,.55);background:#FFF7ED}',
+      '.nnm-code-txt{font-size:15px;font-weight:800;letter-spacing:.03em;color:#C2410C;font-variant-numeric:tabular-nums}',
+      '.nnm-rooms{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}',
+      '.nnm-room-link{display:inline-flex;align-items:center;gap:4px;padding:5px 9px;border-radius:999px;border:1px solid rgba(15,23,42,.12);background:#FFFFFF;color:#111827;font-size:11.5px;font-weight:600;text-decoration:none}',
+      '.nnm-room-link:hover{border-color:#FF6A1A;color:#EA580C}',
+      '.nnm-foot-links{display:flex;align-items:center;justify-content:space-between;font-size:12px;color:#64748B;margin-top:2px}',
+      '.nnm-link{border:0;background:transparent;padding:0;color:#FF6A1A;font-size:12px;font-weight:600;cursor:pointer;text-decoration:none}',
+      '.nnm-link:hover{text-decoration:underline}',
+      '.wall-verified-badge{display:inline-flex;align-items:center;gap:2px;margin-left:5px;padding:1px 6px;border-radius:999px;background:#ECFDF5;color:#047857;border:1px solid rgba(16,185,129,.28);font-size:10.5px;font-weight:700;line-height:1.4;vertical-align:middle;white-space:nowrap}',
+      '@media (max-width:760px){.nnm-trigger{height:32px;padding:0 9px;font-size:12px}.nnm-name{max-width:72px}.nnm-card{padding:16px;border-radius:16px}.nnm-menu{right:-4px;min-width:196px}}',
+    ].join('\n');
+    document.head.appendChild(style);
+  }
+
+  function displayName(member) {
+    if (!member) return '';
+    return member.huya_nick || member.display_name || member.username || '水友';
+  }
+
+  function emitChange() {
+    var detail = getState();
+    try {
+      window.dispatchEvent(new CustomEvent('nn-member-change', { detail: detail }));
+    } catch (e) {}
+    if (typeof _onAuthChange === 'function') {
+      try {
+        _onAuthChange(detail);
+      } catch (e) {}
+    }
+  }
+
+  function apiGet(url) {
+    return fetch(url, {
+      method: 'GET',
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers: { Accept: 'application/json' },
+    }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (j) {
+        return { ok: r.ok, status: r.status, data: j };
+      });
+    });
+  }
+
+  function apiPost(url, body) {
+    return fetch(url, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify(body || {}),
+    }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (j) {
+        return { ok: r.ok, status: r.status, data: j };
+      });
+    });
+  }
+
+  function getState() {
+    return {
+      loaded: _state.loaded,
+      logged_in: !!_state.logged_in,
+      member: _state.member ? Object.assign({}, _state.member) : null,
+      is_super_admin: !!_state.is_super_admin,
+      is_admin: !!_state.is_admin,
+      revenue_policy: _state.revenue_policy || null,
+    };
+  }
+
+  function getMountEl() {
+    if (!_mountSel) return null;
+    if (typeof _mountSel === 'string') return document.querySelector(_mountSel);
+    return _mountSel;
+  }
+
+  function renderNav() {
+    var mount = getMountEl();
+    if (!mount) return;
+
+    if (!_state.logged_in || !_state.member) {
+      _dropdownOpen = false;
+      mount.innerHTML =
+        '<button type="button" class="nnm-trigger" id="nnmLoginBtn" aria-label="打开水友登录窗口">' +
+          '水友登录' +
+        '</button>';
+      var loginBtn = mount.querySelector('#nnmLoginBtn');
+      if (loginBtn) {
+        loginBtn.addEventListener('click', function () {
+          openModal('login');
+        });
+      }
+      return;
+    }
+
+    var m = _state.member;
+    var name = displayName(m);
+    var verified = !!m.huya_uid;
+    var dotCls = verified ? 'nnm-dot' : 'nnm-dot is-unverified';
+    var subText = verified
+      ? ('已绑虎牙 UID ' + esc(m.huya_uid))
+      : '未绑定虎牙账号';
+
+    mount.innerHTML =
+      '<button type="button" class="nnm-trigger is-logged" id="nnmUserBtn" aria-haspopup="menu" aria-expanded="' + (_dropdownOpen ? 'true' : 'false') + '">' +
+        '<span class="' + dotCls + '" aria-hidden="true"></span>' +
+        '<span class="nnm-name">' + esc(name) + '</span>' +
+        '<svg class="nnm-caret" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>' +
+      '</button>' +
+      '<div class="nnm-menu" id="nnmUserMenu" role="menu"' + (_dropdownOpen ? '' : ' hidden') + '>' +
+        '<div class="nnm-menu-head">' +
+          '<div class="nnm-menu-title">' + esc(name) + '</div>' +
+          '<div class="nnm-menu-sub"><span class="' + dotCls + '" aria-hidden="true"></span><span>' + subText + '</span></div>' +
+        '</div>' +
+        '<a class="nnm-menu-item" role="menuitem" href="/data#/me" id="nnmGoMe">我的数据账本 &amp; 隐私</a>' +
+        '<button type="button" class="nnm-menu-item" role="menuitem" id="nnmGoPwd">修改密码</button>' +
+        '<button type="button" class="nnm-menu-item is-danger" role="menuitem" id="nnmGoDel">注销账号</button>' +
+        '<div class="nnm-menu-sep" role="separator"></div>' +
+        '<button type="button" class="nnm-menu-item" role="menuitem" id="nnmLogoutBtn">退出登录</button>' +
+      '</div>';
+
+    var userBtn = mount.querySelector('#nnmUserBtn');
+    var userMenu = mount.querySelector('#nnmUserMenu');
+    var goMe = mount.querySelector('#nnmGoMe');
+    var goPwd = mount.querySelector('#nnmGoPwd');
+    var goDel = mount.querySelector('#nnmGoDel');
+    var logoutBtn = mount.querySelector('#nnmLogoutBtn');
+
+    if (userBtn) {
+      userBtn.addEventListener('click', function (e) {
+        e.stopPropagation();
+        _dropdownOpen = !_dropdownOpen;
+        userBtn.setAttribute('aria-expanded', _dropdownOpen ? 'true' : 'false');
+        if (userMenu) userMenu.hidden = !_dropdownOpen;
+      });
+    }
+    if (goMe) {
+      goMe.addEventListener('click', function () {
+        _dropdownOpen = false;
+        if (userMenu) userMenu.hidden = true;
+        if (userBtn) userBtn.setAttribute('aria-expanded', 'false');
+      });
+    }
+    if (goPwd) {
+      goPwd.addEventListener('click', function () {
+        closeDropdown();
+        openModal('password');
+      });
+    }
+    if (goDel) {
+      goDel.addEventListener('click', function () {
+        closeDropdown();
+        openModal('delete');
+      });
+    }
+    if (logoutBtn) {
+      logoutBtn.addEventListener('click', function () {
+        closeDropdown();
+        logoutBtn.disabled = true;
+        apiPost('/api/member/logout', {}).finally(function () {
+          refresh();
+        });
+      });
+    }
+  }
+
+  function closeDropdown() {
+    _dropdownOpen = false;
+    var mount = getMountEl();
+    if (!mount) return;
+    var userBtn = mount.querySelector('#nnmUserBtn');
+    var userMenu = mount.querySelector('#nnmUserMenu');
+    if (userBtn) userBtn.setAttribute('aria-expanded', 'false');
+    if (userMenu) userMenu.hidden = true;
+  }
+
+  function ensureDialog() {
+    var dlg = document.getElementById(DIALOG_ID);
+    if (dlg) return dlg;
+    dlg = document.createElement('div');
+    dlg.id = DIALOG_ID;
+    dlg.className = 'nnm-overlay';
+    dlg.hidden = true;
+    dlg.setAttribute('role', 'dialog');
+    dlg.setAttribute('aria-modal', 'true');
+    dlg.setAttribute('aria-labelledby', 'nnmDialogTitle');
+    dlg.addEventListener('click', function (e) {
+      if (e.target === dlg) closeModal();
+    });
+    document.body.appendChild(dlg);
+    return dlg;
+  }
+
+  function closeModal() {
+    var dlg = document.getElementById(DIALOG_ID);
+    if (!dlg) return;
+    dlg.hidden = true;
+    _busy = false;
+  }
+
+  function setMsg(kind, text) {
+    var el = document.getElementById('nnmMsg');
+    if (!el) return;
+    if (!text) {
+      el.className = 'nnm-msg';
+      el.textContent = '';
+      return;
+    }
+    el.className = 'nnm-msg is-show is-' + (kind || 'info');
+    el.textContent = text;
+  }
+
+  function loadCaptcha() {
+    var qEl = document.getElementById('nnmCaptchaQ');
+    if (qEl) qEl.textContent = '加载中…';
+    return apiGet('/api/member/captcha').then(function (res) {
+      if (res.ok && res.data) {
+        _captcha = res.data;
+        if (qEl) qEl.textContent = res.data.question || '请重试';
+      } else {
+        _captcha = null;
+        if (qEl) qEl.textContent = '获取失败';
+      }
+      return _captcha;
+    }).catch(function () {
+      _captcha = null;
+      if (qEl) qEl.textContent = '获取失败';
+      return null;
+    });
+  }
+
+  function copyText(text, btn) {
+    if (!text) return;
+    var done = function () {
+      if (!btn) return;
+      var old = btn.textContent;
+      btn.textContent = '已复制';
+      setTimeout(function () { btn.textContent = old; }, 1600);
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done).catch(function () {
+        fallbackCopy(text, done);
+      });
+    } else {
+      fallbackCopy(text, done);
+    }
+  }
+
+  function fallbackCopy(text, cb) {
+    try {
+      var ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.left = '-9999px';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+      if (cb) cb();
+    } catch (e) {}
+  }
+
+  function renderDialog() {
+    var dlg = ensureDialog();
+    var isAccountMode = (_activeTab === 'password' || _activeTab === 'delete');
+    var titleMap = {
+      login: '水友登录',
+      register: '注册水友账号',
+      reset: '弹幕找回密码',
+      password: '修改密码',
+      delete: '注销账号',
+    };
+    var title = titleMap[_activeTab] || '水友账号';
+
+    var tabsHtml = isAccountMode
+      ? ''
+      : (
+        '<div class="nnm-tabs" role="tablist">' +
+          '<button type="button" class="nnm-tab' + (_activeTab === 'login' ? ' is-active' : '') + '" data-tab="login" role="tab">登录</button>' +
+          '<button type="button" class="nnm-tab' + (_activeTab === 'register' ? ' is-active' : '') + '" data-tab="register" role="tab">注册</button>' +
+          '<button type="button" class="nnm-tab' + (_activeTab === 'reset' ? ' is-active' : '') + '" data-tab="reset" role="tab">找回密码</button>' +
+        '</div>'
+      );
+
+    var bodyHtml = '';
+
+    if (_activeTab === 'login') {
+      bodyHtml =
+        '<form class="nnm-form" id="nnmLoginForm" autocomplete="on">' +
+          '<div class="nnm-field">' +
+            '<label class="nnm-label" for="nnmLoginUser">用户名</label>' +
+            '<input class="nnm-input" id="nnmLoginUser" name="username" type="text" maxlength="24" autocomplete="username" placeholder="请输入用户名" value="' + esc(_prefillUsername) + '" required>' +
+          '</div>' +
+          '<div class="nnm-field">' +
+            '<label class="nnm-label" for="nnmLoginPass">密码</label>' +
+            '<input class="nnm-input" id="nnmLoginPass" name="password" type="password" maxlength="72" autocomplete="current-password" placeholder="请输入密码" required>' +
+          '</div>' +
+          '<div class="nnm-msg" id="nnmMsg" aria-live="polite"></div>' +
+          '<button type="submit" class="nnm-submit" id="nnmSubmitBtn">登录</button>' +
+          '<div class="nnm-foot-links">' +
+            '<button type="button" class="nnm-link" data-switch="reset">忘记密码？发弹幕找回</button>' +
+            '<button type="button" class="nnm-link" data-switch="register">没有账号？去注册</button>' +
+          '</div>' +
+        '</form>';
+    } else if (_activeTab === 'register') {
+      bodyHtml =
+        '<form class="nnm-form" id="nnmRegForm" autocomplete="off">' +
+          '<div class="nnm-note">本站不收集手机号，请牢记用户名；绑定虎牙后支持发弹幕自助找回密码。</div>' +
+          '<div class="nnm-field">' +
+            '<label class="nnm-label" for="nnmRegUser">用户名（3–24 位）</label>' +
+            '<input class="nnm-input" id="nnmRegUser" name="username" type="text" minlength="3" maxlength="24" autocomplete="username" placeholder="字母 / 数字 / 下划线 / 中文" required>' +
+          '</div>' +
+          '<div class="nnm-field">' +
+            '<label class="nnm-label" for="nnmRegPass">密码（6–72 位）</label>' +
+            '<input class="nnm-input" id="nnmRegPass" name="password" type="password" minlength="6" maxlength="72" autocomplete="new-password" placeholder="至少 6 位密码" required>' +
+          '</div>' +
+          '<div class="nnm-field">' +
+            '<label class="nnm-label" for="nnmRegNick">显示昵称（选填）</label>' +
+            '<input class="nnm-input" id="nnmRegNick" name="display_name" type="text" maxlength="24" placeholder="留空默认使用用户名">' +
+          '</div>' +
+          '<div class="nnm-field">' +
+            '<label class="nnm-label" for="nnmRegCap">人机验证</label>' +
+            '<div class="nnm-captcha-row">' +
+              '<span class="nnm-captcha-q" id="nnmCaptchaQ">' + esc(_captcha && _captcha.question ? _captcha.question : '加载中…') + '</span>' +
+              '<input class="nnm-input" id="nnmRegCap" type="text" inputmode="numeric" maxlength="6" placeholder="输入答案" required>' +
+              '<button type="button" class="nnm-captcha-refresh" id="nnmCapRefresh">换一题</button>' +
+            '</div>' +
+          '</div>' +
+          '<input type="text" name="website" tabindex="-1" autocomplete="off" style="position:absolute;left:-9999px;opacity:0">' +
+          '<div class="nnm-msg" id="nnmMsg" aria-live="polite"></div>' +
+          '<button type="submit" class="nnm-submit" id="nnmSubmitBtn">注册并登录</button>' +
+        '</form>';
+    } else if (_activeTab === 'reset') {
+      if (!_resetSession) {
+        bodyHtml =
+          '<form class="nnm-form" id="nnmResetStartForm">' +
+            '<div class="nnm-note">输入已绑定虎牙的<b>用户名</b>或<b>虎牙 UID</b>，系统会生成一条 6 位验证口令，在任意牛牛直播间发送该弹幕即可自助重置密码。</div>' +
+            '<div class="nnm-field">' +
+              '<label class="nnm-label" for="nnmResetIdent">用户名或已绑虎牙 UID</label>' +
+              '<input class="nnm-input" id="nnmResetIdent" type="text" maxlength="40" placeholder="例如：niuniu_fan 或 123456789" required>' +
+            '</div>' +
+            '<div class="nnm-msg" id="nnmMsg" aria-live="polite"></div>' +
+            '<button type="submit" class="nnm-submit" id="nnmSubmitBtn">获取改密弹幕口令</button>' +
+          '</form>';
+      } else {
+        var rooms = Array.isArray(_resetSession.recommended_rooms) ? _resetSession.recommended_rooms : [];
+        var roomsHtml = rooms.length
+          ? '<div class="nnm-rooms">' + rooms.map(function (rm) {
+              var rid = typeof rm === 'string' ? rm : (rm.room_id || rm.id || '');
+              var rname = typeof rm === 'string' ? ('房间 ' + rm) : (rm.name || ('房间 ' + rid));
+              if (!rid) return '';
+              return '<a class="nnm-room-link" href="https://www.huya.com/' + esc(rid) + '" target="_blank" rel="noopener noreferrer">前往 ' + esc(rname) + ' ↗</a>';
+            }).join('') + '</div>'
+          : '';
+        bodyHtml =
+          '<form class="nnm-form" id="nnmResetConfirmForm">' +
+            (_resetSession.collector_degraded
+              ? '<div class="nnm-warn">弹幕采集当前可能存在延迟或波动，发送弹幕后若未立刻识别，请稍等几秒再点击确认。</div>'
+              : '') +
+            '<div class="nnm-field">' +
+              '<span class="nnm-label">第 1 步：前往任意直播间发送以下完整弹幕</span>' +
+              '<div class="nnm-code-box">' +
+                '<span class="nnm-code-txt" id="nnmResetCodeTxt">' + esc(_resetSession.code_text || '') + '</span>' +
+                '<button type="button" class="nnm-btn-ghost" id="nnmCopyCodeBtn">复制口令</button>' +
+              '</div>' +
+              roomsHtml +
+            '</div>' +
+            '<div class="nnm-field">' +
+              '<label class="nnm-label" for="nnmResetNewPass">第 2 步：设置新密码（6–72 位）</label>' +
+              '<input class="nnm-input" id="nnmResetNewPass" type="password" minlength="6" maxlength="72" autocomplete="new-password" placeholder="输入新的登录密码" required>' +
+            '</div>' +
+            '<div class="nnm-msg" id="nnmMsg" aria-live="polite"></div>' +
+            '<button type="submit" class="nnm-submit" id="nnmSubmitBtn">我已发送弹幕，立即重置</button>' +
+            '<div class="nnm-foot-links">' +
+              '<button type="button" class="nnm-link" id="nnmResetAgain">重新生成口令</button>' +
+              '<button type="button" class="nnm-link" data-switch="login">返回登录</button>' +
+            '</div>' +
+          '</form>';
+      }
+    } else if (_activeTab === 'password') {
+      bodyHtml =
+        '<form class="nnm-form" id="nnmPwdForm">' +
+          '<div class="nnm-field">' +
+            '<label class="nnm-label" for="nnmOldPwd">当前密码</label>' +
+            '<input class="nnm-input" id="nnmOldPwd" type="password" maxlength="72" autocomplete="current-password" placeholder="输入当前密码" required>' +
+          '</div>' +
+          '<div class="nnm-field">' +
+            '<label class="nnm-label" for="nnmNewPwd">新密码（6–72 位）</label>' +
+            '<input class="nnm-input" id="nnmNewPwd" type="password" minlength="6" maxlength="72" autocomplete="new-password" placeholder="输入新密码" required>' +
+          '</div>' +
+          '<div class="nnm-msg" id="nnmMsg" aria-live="polite"></div>' +
+          '<button type="submit" class="nnm-submit" id="nnmSubmitBtn">保存新密码</button>' +
+        '</form>';
+    } else if (_activeTab === 'delete') {
+      bodyHtml =
+        '<form class="nnm-form" id="nnmDelForm">' +
+          '<div class="nnm-danger-box">警告：注销后，你的会员记录与所有登录会话将被<b>永久删除</b>，已绑定的虎牙 UID 将自动恢复为默认私密状态，此操作不可撤销。</div>' +
+          '<div class="nnm-field">' +
+            '<label class="nnm-label" for="nnmDelPwd">请输入当前密码确认注销</label>' +
+            '<input class="nnm-input" id="nnmDelPwd" type="password" maxlength="72" autocomplete="current-password" placeholder="确认当前密码" required>' +
+          '</div>' +
+          '<div class="nnm-msg" id="nnmMsg" aria-live="polite"></div>' +
+          '<button type="submit" class="nnm-submit is-danger" id="nnmSubmitBtn">确认永久注销账号</button>' +
+        '</form>';
+    }
+
+    dlg.innerHTML =
+      '<div class="nnm-card">' +
+        '<div class="nnm-head">' +
+          '<h3 class="nnm-title" id="nnmDialogTitle">' + esc(title) + '</h3>' +
+          '<button type="button" class="nnm-close" id="nnmCloseBtn" aria-label="关闭弹窗">✕</button>' +
+        '</div>' +
+        tabsHtml +
+        bodyHtml +
+      '</div>';
+
+    bindDialogEvents(dlg);
+    dlg.hidden = false;
+
+    if (_activeTab === 'register' && !_captcha) {
+      loadCaptcha();
+    }
+  }
+
+  function bindDialogEvents(dlg) {
+    var closeBtn = dlg.querySelector('#nnmCloseBtn');
+    if (closeBtn) closeBtn.addEventListener('click', closeModal);
+
+    var tabs = dlg.querySelectorAll('[data-tab]');
+    for (var i = 0; i < tabs.length; i++) {
+      tabs[i].addEventListener('click', function () {
+        var t = this.getAttribute('data-tab');
+        if (!t || t === _activeTab) return;
+        _activeTab = t;
+        renderDialog();
+      });
+    }
+
+    var switches = dlg.querySelectorAll('[data-switch]');
+    for (var j = 0; j < switches.length; j++) {
+      switches[j].addEventListener('click', function () {
+        var t = this.getAttribute('data-switch');
+        if (!t) return;
+        _activeTab = t;
+        renderDialog();
+      });
+    }
+
+    var loginForm = dlg.querySelector('#nnmLoginForm');
+    if (loginForm) {
+      loginForm.addEventListener('submit', function (e) {
+        e.preventDefault();
+        if (_busy) return;
+        var username = (dlg.querySelector('#nnmLoginUser').value || '').trim();
+        var password = dlg.querySelector('#nnmLoginPass').value || '';
+        if (!username || !password) {
+          setMsg('err', '请填写用户名和密码');
+          return;
+        }
+        var btn = dlg.querySelector('#nnmSubmitBtn');
+        _busy = true;
+        if (btn) btn.disabled = true;
+        setMsg('', '');
+        apiPost('/api/member/login', { username: username, password: password })
+          .then(function (res) {
+            _busy = false;
+            if (btn) btn.disabled = false;
+            if (!res.ok) {
+              setMsg('err', (res.data && res.data.error) || '登录失败，请检查用户名和密码');
+              return;
+            }
+            _prefillUsername = '';
+            closeModal();
+            refresh();
+          })
+          .catch(function () {
+            _busy = false;
+            if (btn) btn.disabled = false;
+            setMsg('err', '网络异常，请稍后重试');
+          });
+      });
+    }
+
+    var capRefresh = dlg.querySelector('#nnmCapRefresh');
+    if (capRefresh) {
+      capRefresh.addEventListener('click', function () {
+        loadCaptcha();
+      });
+    }
+
+    var regForm = dlg.querySelector('#nnmRegForm');
+    if (regForm) {
+      regForm.addEventListener('submit', function (e) {
+        e.preventDefault();
+        if (_busy) return;
+        var username = (dlg.querySelector('#nnmRegUser').value || '').trim();
+        var password = dlg.querySelector('#nnmRegPass').value || '';
+        var display_name = (dlg.querySelector('#nnmRegNick').value || '').trim();
+        var captcha_answer = (dlg.querySelector('#nnmRegCap').value || '').trim();
+        var websiteInput = regForm.querySelector('input[name="website"]');
+        var website = websiteInput ? websiteInput.value : '';
+        if (username.length < 3 || username.length > 24) {
+          setMsg('err', '用户名长度需在 3–24 个字符之间');
+          return;
+        }
+        if (password.length < 6 || password.length > 72) {
+          setMsg('err', '密码长度需在 6–72 位之间');
+          return;
+        }
+        if (!_captcha || !_captcha.token || !captcha_answer) {
+          setMsg('err', '请先完成人机验证');
+          return;
+        }
+        var btn = dlg.querySelector('#nnmSubmitBtn');
+        _busy = true;
+        if (btn) btn.disabled = true;
+        setMsg('', '');
+        apiPost('/api/member/register', {
+          username: username,
+          password: password,
+          display_name: display_name,
+          captcha_token: _captcha.token,
+          captcha_answer: captcha_answer,
+          website: website,
+        }).then(function (res) {
+          _busy = false;
+          if (btn) btn.disabled = false;
+          if (!res.ok) {
+            setMsg('err', (res.data && res.data.error) || '注册失败，请检查输入信息');
+            loadCaptcha();
+            var capInp = dlg.querySelector('#nnmRegCap');
+            if (capInp) capInp.value = '';
+            return;
+          }
+          _captcha = null;
+          closeModal();
+          refresh();
+        }).catch(function () {
+          _busy = false;
+          if (btn) btn.disabled = false;
+          setMsg('err', '网络异常，请稍后重试');
+        });
+      });
+    }
+
+    var resetStartForm = dlg.querySelector('#nnmResetStartForm');
+    if (resetStartForm) {
+      resetStartForm.addEventListener('submit', function (e) {
+        e.preventDefault();
+        if (_busy) return;
+        var identifier = (dlg.querySelector('#nnmResetIdent').value || '').trim();
+        if (!identifier) {
+          setMsg('err', '请输入用户名或已绑虎牙 UID');
+          return;
+        }
+        var btn = dlg.querySelector('#nnmSubmitBtn');
+        _busy = true;
+        if (btn) btn.disabled = true;
+        setMsg('', '');
+        apiPost('/api/member/password/reset/start', { identifier: identifier })
+          .then(function (res) {
+            _busy = false;
+            if (btn) btn.disabled = false;
+            if (!res.ok) {
+              setMsg('err', (res.data && res.data.error) || '发起找回失败，请确认账号是否已绑定虎牙');
+              return;
+            }
+            _resetSession = res.data || null;
+            renderDialog();
+          })
+          .catch(function () {
+            _busy = false;
+            if (btn) btn.disabled = false;
+            setMsg('err', '网络异常，请稍后重试');
+          });
+      });
+    }
+
+    var copyBtn = dlg.querySelector('#nnmCopyCodeBtn');
+    if (copyBtn) {
+      copyBtn.addEventListener('click', function () {
+        copyText(_resetSession && _resetSession.code_text ? _resetSession.code_text : '', copyBtn);
+      });
+    }
+
+    var resetAgain = dlg.querySelector('#nnmResetAgain');
+    if (resetAgain) {
+      resetAgain.addEventListener('click', function () {
+        _resetSession = null;
+        renderDialog();
+      });
+    }
+
+    var resetConfirmForm = dlg.querySelector('#nnmResetConfirmForm');
+    if (resetConfirmForm) {
+      resetConfirmForm.addEventListener('submit', function (e) {
+        e.preventDefault();
+        if (_busy) return;
+        var new_password = dlg.querySelector('#nnmResetNewPass').value || '';
+        if (new_password.length < 6 || new_password.length > 72) {
+          setMsg('err', '新密码长度需在 6–72 位之间');
+          return;
+        }
+        var btn = dlg.querySelector('#nnmSubmitBtn');
+        _busy = true;
+        if (btn) btn.disabled = true;
+        setMsg('', '');
+        apiPost('/api/member/password/reset/confirm', {
+          token: _resetSession && (_resetSession.token || _resetSession.reset_token || _resetSession.session_token),
+          code: _resetSession && _resetSession.code,
+          new_password: new_password,
+        }).then(function (res) {
+          _busy = false;
+          if (btn) btn.disabled = false;
+          var d = res.data || {};
+          if (!res.ok) {
+            setMsg('err', d.error || '重置失败，请稍后重试');
+            return;
+          }
+          if (d.status === 'pending') {
+            setMsg('info', d.message || '尚未检测到改密弹幕，请发送后等待几秒再试');
+            return;
+          }
+          if (d.status === 'expired') {
+            setMsg('err', d.message || '口令已过期，请重新获取口令');
+            return;
+          }
+          if (d.status === 'reset' || d.ok) {
+            var recUser = d.username || '';
+            _resetSession = null;
+            _prefillUsername = recUser;
+            _activeTab = 'login';
+            renderDialog();
+            setMsg('ok', recUser ? ('密码已重置！已为你填入用户名：' + recUser) : '密码已重置，请使用新密码登录');
+          } else {
+            setMsg('info', d.message || '正在等待弹幕确认，请稍后重试');
+          }
+        }).catch(function () {
+          _busy = false;
+          if (btn) btn.disabled = false;
+          setMsg('err', '网络异常，请稍后重试');
+        });
+      });
+    }
+
+    var pwdForm = dlg.querySelector('#nnmPwdForm');
+    if (pwdForm) {
+      pwdForm.addEventListener('submit', function (e) {
+        e.preventDefault();
+        if (_busy) return;
+        var old_password = dlg.querySelector('#nnmOldPwd').value || '';
+        var new_password = dlg.querySelector('#nnmNewPwd').value || '';
+        if (!old_password || new_password.length < 6 || new_password.length > 72) {
+          setMsg('err', '请输入当前密码，且新密码长度为 6–72 位');
+          return;
+        }
+        var btn = dlg.querySelector('#nnmSubmitBtn');
+        _busy = true;
+        if (btn) btn.disabled = true;
+        setMsg('', '');
+        apiPost('/api/member/password', {
+          old_password: old_password,
+          new_password: new_password,
+        }).then(function (res) {
+          _busy = false;
+          if (btn) btn.disabled = false;
+          if (!res.ok) {
+            setMsg('err', (res.data && res.data.error) || '修改密码失败');
+            return;
+          }
+          dlg.querySelector('#nnmOldPwd').value = '';
+          dlg.querySelector('#nnmNewPwd').value = '';
+          setMsg('ok', (res.data && res.data.message) || '密码修改成功');
+        }).catch(function () {
+          _busy = false;
+          if (btn) btn.disabled = false;
+          setMsg('err', '网络异常，请稍后重试');
+        });
+      });
+    }
+
+    var delForm = dlg.querySelector('#nnmDelForm');
+    if (delForm) {
+      delForm.addEventListener('submit', function (e) {
+        e.preventDefault();
+        if (_busy) return;
+        var password = dlg.querySelector('#nnmDelPwd').value || '';
+        if (!password) {
+          setMsg('err', '请输入当前密码以确认注销');
+          return;
+        }
+        var btn = dlg.querySelector('#nnmSubmitBtn');
+        _busy = true;
+        if (btn) btn.disabled = true;
+        setMsg('', '');
+        apiPost('/api/member/delete', { password: password })
+          .then(function (res) {
+            _busy = false;
+            if (btn) btn.disabled = false;
+            if (!res.ok) {
+              setMsg('err', (res.data && res.data.error) || '注销失败，请检查密码');
+              return;
+            }
+            closeModal();
+            refresh();
+          })
+          .catch(function () {
+            _busy = false;
+            if (btn) btn.disabled = false;
+            setMsg('err', '网络异常，请稍后重试');
+          });
+      });
+    }
+  }
+
+  function openModal(tab) {
+    injectStyles();
+    var allowed = { login: 1, register: 1, reset: 1, password: 1, delete: 1 };
+    _activeTab = allowed[tab] ? tab : 'login';
+    if ((_activeTab === 'password' || _activeTab === 'delete') && !_state.logged_in) {
+      _activeTab = 'login';
+    }
+    if (_activeTab === 'register' && !_captcha) {
+      // renderDialog will trigger loadCaptcha()
+    }
+    closeDropdown();
+    renderDialog();
+  }
+
+  function refresh() {
+    return apiGet('/api/member/me')
+      .then(function (res) {
+        var d = res.data || {};
+        _state = {
+          loaded: true,
+          logged_in: !!d.logged_in,
+          member: d.member || null,
+          is_super_admin: !!d.is_super_admin,
+          is_admin: !!d.is_admin,
+          revenue_policy: d.revenue_policy || null,
+        };
+        renderNav();
+        emitChange();
+        return getState();
+      })
+      .catch(function () {
+        _state.loaded = true;
+        renderNav();
+        return getState();
+      });
+  }
+
+  function bindGlobalListeners() {
+    if (_globalBound) return;
+    _globalBound = true;
+    document.addEventListener('click', function (e) {
+      if (!_dropdownOpen) return;
+      var mount = getMountEl();
+      if (mount && !mount.contains(e.target)) {
+        closeDropdown();
+      }
+    });
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') {
+        var dlg = document.getElementById(DIALOG_ID);
+        if (dlg && !dlg.hidden) {
+          closeModal();
+        } else if (_dropdownOpen) {
+          closeDropdown();
+        }
+      }
+    });
+  }
+
+  function init(opts) {
+    injectStyles();
+    bindGlobalListeners();
+    if (opts && opts.mount) _mountSel = opts.mount;
+    if (opts && typeof opts.onAuthChange === 'function') _onAuthChange = opts.onAuthChange;
+    renderNav();
+    return refresh();
+  }
+
+  window.NNMemberUI = {
+    init: init,
+    openModal: openModal,
+    refresh: refresh,
+    getState: getState,
+  };
+})();

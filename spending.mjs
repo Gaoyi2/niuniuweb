@@ -438,62 +438,238 @@ export function maskUid(uid) {
 }
 
 export function sliceConsumersBase(base, opts = {}) {
-  const q = String(opts.q || '').trim().toLowerCase();
+  const isSuperAdmin = Boolean(opts.isSuperAdmin);
+  const effectiveCanSeeRevenue = Boolean(isSuperAdmin || opts.canSeeRevenue);
+  const selfHuyaUid = String(opts.selfHuyaUid || '').trim();
+  const memberPrivacyMap = opts.memberPrivacyMap instanceof Map ? opts.memberPrivacyMap : null;
   const hidden = opts.hiddenUids && opts.hiddenUids.size ? opts.hiddenUids : null;
-  let visibleBase = hidden ? base.list.filter((u) => !hidden.has(u.uid)) : base.list;
+  const q = String(opts.q || '').trim().toLowerCase();
+
+  // 1. hidden_uids 优先级：非超管始终剔除；超管保留并附带 is_hidden 标记
+  const visibleBase = (!isSuperAdmin && hidden)
+    ? base.list.filter((u) => !hidden.has(u.uid))
+    : base.list;
+
+  // 2. 搜索过滤：非超管仅匹配自己或 public 用户（UID 仅当 public && profile_public 时可搜）
   let list = q
-    ? visibleBase.filter((u) => u._nickLower.includes(q) || u._uidLower.includes(q))
+    ? visibleBase.filter((u) => {
+        if (isSuperAdmin) {
+          return u._nickLower.includes(q) || u._uidLower.includes(q);
+        }
+        const isSelf = Boolean(selfHuyaUid && u.uid === selfHuyaUid);
+        if (isSelf) {
+          return u._nickLower.includes(q) || u._uidLower.includes(q);
+        }
+        const pref = memberPrivacyMap ? memberPrivacyMap.get(u.uid) : null;
+        if (!pref || pref.leaderboard_visibility !== 'public') {
+          return false;
+        }
+        if (u._nickLower.includes(q)) return true;
+        if (pref.profile_public && u._uidLower.includes(q)) return true;
+        return false;
+      })
     : visibleBase.slice();
 
-  const sort = String(opts.sort || 'spend');
-  if (sort === 'output') {
+  // 3. 排序：无收入权限时（方案 A）强制收敛到 roi_desc / roi_asc / count
+  const requestedSort = String(opts.sort || '').trim();
+  const revenueSorts = ['spend', 'output', 'profit', 'loss', 'roi_desc', 'roi_asc', 'count'];
+  const publicSorts = ['roi_desc', 'roi_asc', 'count'];
+  const effectiveSort = effectiveCanSeeRevenue
+    ? (revenueSorts.includes(requestedSort) ? requestedSort : 'spend')
+    : (publicSorts.includes(requestedSort) ? requestedSort : 'roi_desc');
+
+  const sortRoiDesc = (a, b) => {
+    const aHas = a.roi_pct != null;
+    const bHas = b.roi_pct != null;
+    if (aHas && bHas) return (b.roi_pct - a.roi_pct) || (b.count - a.count);
+    if (aHas !== bHas) return aHas ? -1 : 1;
+    return b.count - a.count;
+  };
+  const sortRoiAsc = (a, b) => {
+    const aHas = a.roi_pct != null;
+    const bHas = b.roi_pct != null;
+    if (aHas && bHas) return (a.roi_pct - b.roi_pct) || (b.count - a.count);
+    if (aHas !== bHas) return aHas ? -1 : 1;
+    return b.count - a.count;
+  };
+
+  if (effectiveSort === 'output') {
     list.sort((a, b) => (b._outputFen - a._outputFen) || (b._spendFen - a._spendFen));
-  } else if (sort === 'profit') {
+  } else if (effectiveSort === 'profit') {
     list.sort((a, b) => (b._pnlFen - a._pnlFen) || (b._outputFen - a._outputFen));
-  } else if (sort === 'loss') {
+  } else if (effectiveSort === 'loss') {
     list.sort((a, b) => (a._pnlFen - b._pnlFen) || (b._spendFen - a._spendFen));
+  } else if (effectiveSort === 'roi_desc') {
+    list.sort(sortRoiDesc);
+  } else if (effectiveSort === 'roi_asc') {
+    list.sort(sortRoiAsc);
+  } else if (effectiveSort === 'count') {
+    list.sort((a, b) => (b.count - a.count) || ((b.roi_pct ?? -1) - (a.roi_pct ?? -1)));
   } else {
     list.sort((a, b) => (b._spendFen - a._spendFen) || (b._outputFen - a._outputFen));
   }
 
-  const maskSummaryUser = (u) => (u ? { ...u, nick: maskConsumerNick(u.nick), uid_masked: maskUid(u.uid) } : null);
-  let summary = {
-    ...base.summary,
-    luckiest: maskSummaryUser(base.summary.luckiest),
-    unluckiest: maskSummaryUser(base.summary.unluckiest),
+  // 4 & 5. 6 态隐私投影 + 方案 A 金额脱敏
+  const projectRow = (u, rank, isSingleAward = false) => {
+    if (!u) return null;
+    const isSelf = Boolean(selfHuyaUid && u.uid === selfHuyaUid);
+    const pref = memberPrivacyMap ? memberPrivacyMap.get(u.uid) : null;
+    const pnlDirection = u.ticket_spend > 0
+      ? (u._pnlFen > 0 ? 'profit' : (u._pnlFen < 0 ? 'loss' : 'even'))
+      : 'direct';
+
+    let identity;
+    if (isSuperAdmin) {
+      identity = {
+        uid: u.uid,
+        uid_masked: maskUid(u.uid),
+        nick: u.nick,
+        avatar: u.avatar,
+        anonymous: false,
+        clickable: true,
+        is_self: isSelf,
+        verified: Boolean(pref),
+        is_hidden: Boolean(hidden && hidden.has(u.uid)),
+      };
+    } else if (isSelf) {
+      identity = {
+        uid: u.uid,
+        uid_masked: maskUid(u.uid),
+        nick: u.nick,
+        avatar: u.avatar,
+        anonymous: false,
+        clickable: true,
+        is_self: true,
+        verified: true,
+      };
+    } else if (!pref || pref.leaderboard_visibility === 'anonymous') {
+      identity = {
+        uid: null,
+        uid_masked: null,
+        nick: isSingleAward ? '神秘水友' : `神秘水友 #${rank}`,
+        avatar: '',
+        anonymous: true,
+        clickable: false,
+        is_self: false,
+        verified: false,
+      };
+    } else if (pref.leaderboard_visibility === 'masked') {
+      const clickable = Boolean(pref.profile_public);
+      identity = {
+        uid: clickable ? u.uid : null,
+        uid_masked: null,
+        nick: maskConsumerNick(u.nick),
+        avatar: '',
+        anonymous: false,
+        clickable,
+        is_self: false,
+        verified: true,
+      };
+    } else if (pref.leaderboard_visibility === 'public') {
+      const clickable = Boolean(pref.profile_public);
+      identity = {
+        uid: clickable ? u.uid : null,
+        uid_masked: null,
+        nick: u.nick,
+        avatar: u.avatar,
+        anonymous: false,
+        clickable,
+        is_self: false,
+        verified: true,
+      };
+    } else {
+      identity = {
+        uid: null,
+        uid_masked: null,
+        nick: isSingleAward ? '神秘水友' : `神秘水友 #${rank}`,
+        avatar: '',
+        anonymous: true,
+        clickable: false,
+        is_self: false,
+        verified: false,
+      };
+    }
+
+    const showRmb = effectiveCanSeeRevenue || isSelf;
+    const financials = showRmb
+      ? {
+          spend: u.spend,
+          output: u.output,
+          pnl: u.pnl,
+          ticket_spend: u.ticket_spend,
+          prize_output: u.prize_output,
+          rooms: u.rooms,
+        }
+      : {
+          spend: null,
+          output: null,
+          pnl: null,
+          ticket_spend: null,
+          prize_output: null,
+          rooms: (u.rooms || []).map((rm) => ({ room_id: rm.room_id, nick: rm.nick })),
+        };
+
+    return {
+      rank: isSingleAward ? null : rank,
+      ...identity,
+      ...financials,
+      roi_pct: u.roi_pct,
+      pnl_direction: pnlDirection,
+      count: u.count,
+      room_count: u.room_count,
+    };
   };
-  if (hidden && ((base.summary.luckiest && hidden.has(base.summary.luckiest.uid)) || (base.summary.unluckiest && hidden.has(base.summary.unluckiest.uid)))) {
-    let luckiest = null;
-    let unluckiest = null;
+
+  // 6. 从 visibleBase 重算 luckiest / unluckiest
+  let luckiest = null;
+  let unluckiest = null;
+  if (effectiveCanSeeRevenue) {
     for (const u of visibleBase) {
-      if (u.ticket_spend > 0) {
-        if (!luckiest || u._pnlFen > luckiest._pnlFen) luckiest = u;
-        if (!unluckiest || u._pnlFen < unluckiest._pnlFen) unluckiest = u;
+      if (u._pnlFen > 0 && (!luckiest || u._pnlFen > luckiest._pnlFen)) luckiest = u;
+      if (u._pnlFen < 0 && (!unluckiest || u._pnlFen < unluckiest._pnlFen)) unluckiest = u;
+    }
+  } else {
+    for (const u of visibleBase) {
+      if (u.ticket_spend > 0 && u.roi_pct != null) {
+        if (!luckiest || u.roi_pct > luckiest.roi_pct || (u.roi_pct === luckiest.roi_pct && u.count > luckiest.count)) {
+          luckiest = u;
+        }
+        if (!unluckiest || u.roi_pct < unluckiest.roi_pct || (u.roi_pct === unluckiest.roi_pct && u.count > unluckiest.count)) {
+          unluckiest = u;
+        }
       }
     }
-    summary = {
-      ...summary,
-      spender_count: visibleBase.length,
-      luckiest: luckiest ? { uid: luckiest.uid, uid_masked: maskUid(luckiest.uid), nick: maskConsumerNick(luckiest.nick), avatar: luckiest.avatar, pnl: luckiest.pnl, roi_pct: luckiest.roi_pct } : null,
-      unluckiest: unluckiest ? { uid: unluckiest.uid, uid_masked: maskUid(unluckiest.uid), nick: maskConsumerNick(unluckiest.nick), avatar: unluckiest.avatar, pnl: unluckiest.pnl, roi_pct: unluckiest.roi_pct } : null,
-    };
   }
+
+  const summary = effectiveCanSeeRevenue
+    ? {
+        ...base.summary,
+        spender_count: (!isSuperAdmin && hidden) ? visibleBase.length : base.summary.spender_count,
+        luckiest: projectRow(luckiest, null, true),
+        unluckiest: projectRow(unluckiest, null, true),
+      }
+    : {
+        total_spend: null,
+        total_output: null,
+        total_pnl: null,
+        ticket_spend: null,
+        prize_output: null,
+        overall_roi_pct: base.summary.overall_roi_pct,
+        spender_count: visibleBase.length,
+        luckiest: projectRow(luckiest, null, true),
+        unluckiest: projectRow(unluckiest, null, true),
+      };
 
   const total = list.length;
   const pageSize = Math.max(1, Math.min(100, Number(opts.pageSize) || 50));
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const page = Math.max(1, Math.min(totalPages, Number(opts.page) || 1));
   const startIdx = (page - 1) * pageSize;
-  const items = list.slice(startIdx, startIdx + pageSize).map((u) => {
-    const { _spendFen, _outputFen, _pnlFen, _nickLower, _uidLower, ...clean } = u;
-    return {
-      ...clean,
-      nick: maskConsumerNick(clean.nick),
-      uid_masked: maskUid(clean.uid),
-    };
-  });
+  const items = list.slice(startIdx, startIdx + pageSize).map((u, idx) => projectRow(u, startIdx + idx + 1, false));
 
   return {
+    revenue_hidden: !effectiveCanSeeRevenue,
+    effective_sort: effectiveSort,
     summary,
     pagination: { page, page_size: pageSize, total, total_pages: totalPages },
     catalog_activities: base.catalog_activities,

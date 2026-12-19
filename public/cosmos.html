@@ -14,7 +14,7 @@
 <script>
 (function () {
   var h = location.hash || '';
-  if (/^#\/(room|highlights|arena|gifters|gifter|digest)\b/.test(h)) {
+  if (/^#\/(room|highlights|arena|gifters|gifter|digest|me)\b/.test(h)) {
     location.replace('/data' + h);
     return;
   }
@@ -55,6 +55,7 @@
     <button type="button" class="mob-search-btn" id="mobCmdBtn" aria-label="快捷搜索主播或页面">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
     </button>
+    <div id="memberNavSlot" class="tb-member-slot"></div>
     <a class="btn btn-cta" href="/data">数据大盘<svg class="ni-ico ni-ico-ur" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.8 11.2L11.2 4.8"/><path d="M5.8 4.8h5.4v5.4"/></svg></a>
   </div>
 </header>
@@ -424,6 +425,7 @@
   <div class="cmd-list" id="cmdList"></div>
 </dialog>
 
+<script defer src="/assets/member-ui.js?v=__V_MEMBER_UI_JS__"></script>
 <script defer src="/assets/cosmos.js?v=__V_COSMOS_JS__"></script>
 </body>
 </html>

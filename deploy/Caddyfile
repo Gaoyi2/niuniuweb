@@ -28,7 +28,9 @@
         file_server
     }
     handle {
-        reverse_proxy api:3210
+        reverse_proxy api:3210 {
+            header_up X-Real-IP {remote_host}
+        }
     }
 
     log {

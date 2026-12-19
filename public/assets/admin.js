@@ -11,13 +11,20 @@
   var state = {
     admin: null,
     stars: [],
-    tab: 'pending', // 'pending' | 'content' | 'users'
+    tab: 'pending', // 'pending' | 'content' | 'privacy' | 'users'
     selectedStar: '',
     pending: { total: 0, notes: [], memes: [], clips: [], gallery: [] },
     starDetail: null,
     createKind: 'clip', // 'clip' | 'gallery' | 'meme'
     users: [],
     logs: [],
+    privacyPolicy: 'admin_only',
+    privacyStats: { total_members: 0, bound_members: 0, public_profiles: 0, disabled_members: 0 },
+    members: [],
+    membersPagination: { page: 1, limit: 30, total: 0, total_pages: 1 },
+    membersQuery: '',
+    membersBound: 'all',
+    membersPage: 1,
   };
 
   var toastTimer = null;
@@ -72,7 +79,12 @@
     });
   }
   async function api(url, opts) {
-    var r = await fetch(url, opts || { cache: 'no-store' });
+    var reqOpts = opts ? Object.assign({}, opts) : { cache: 'no-store' };
+    if (String(reqOpts.method || 'GET').toUpperCase() === 'POST') {
+      reqOpts.headers = Object.assign({ 'Content-Type': 'application/json' }, reqOpts.headers || {});
+      if (reqOpts.body == null) reqOpts.body = '{}';
+    }
+    var r = await fetch(url, reqOpts);
     var j = await r.json().catch(function () { return {}; });
     if (!r.ok) throw new Error(j.error || ('请求失败 ' + r.status));
     return j;
@@ -242,22 +254,25 @@
       '</div></div>';
     }
 
-    var hiddenUids = Array.isArray(P.hidden_uids) ? P.hidden_uids : [];
-    blocks += '<div class="a-card"><h2>水友隐私隐藏名单（全站隐藏弹幕检索、个人页与欧非榜） <span>' + hiddenUids.length + '</span></h2>' +
-      '<form id="hideUidForm" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">' +
-        '<input class="a-inp" name="uid" required placeholder="输入虎牙数字 UID" style="max-width:200px">' +
-        '<input class="a-inp" name="reason" placeholder="备注原因（默认：本人隐私隐藏申请）" style="flex:1;min-width:180px">' +
-        '<button type="submit" class="a-btn a-btn-primary a-btn-sm">加入隐私隐藏</button>' +
-      '</form>' +
-      (hiddenUids.length
-        ? '<div class="a-list">' + hiddenUids.map(function (h) {
-            return '<div class="a-item"><div class="a-item-main">' +
-              '<div class="a-item-head"><span class="a-chip is-hot">UID ' + esc(h.uid) + '</span>' + (h.nick ? '<b>' + esc(h.nick) + '</b>' : '') + '<span>操作人 ' + esc(h.added_by) + ' · ' + fmtTime(h.created_at) + '</span></div>' +
-              '<div class="a-item-sub">' + esc(h.reason || '本人隐私隐藏申请') + '</div>' +
-            '</div><div class="a-item-acts"><button type="button" class="a-btn a-btn-soft a-btn-sm" data-unhide-uid="' + esc(h.uid) + '">取消隐藏</button></div></div>';
-          }).join('') + '</div>'
-        : '<div class="a-empty">暂无隐私隐藏记录。收到水友不愿公开展示的申请时，在此填入其虎牙 UID 即可全站隐藏。</div>') +
-    '</div>';
+    var isSuper = Boolean(state.admin && state.admin.role === 'super_admin');
+    if (isSuper) {
+      var hiddenUids = Array.isArray(P.hidden_uids) ? P.hidden_uids : [];
+      blocks += '<div class="a-card"><h2>水友隐私隐藏名单（全站隐藏弹幕检索、个人页与欧非榜） <span>' + hiddenUids.length + '</span></h2>' +
+        '<form id="hideUidForm" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">' +
+          '<input class="a-inp" name="uid" required placeholder="输入虎牙数字 UID" style="max-width:200px">' +
+          '<input class="a-inp" name="reason" placeholder="备注原因（默认：本人隐私隐藏申请）" style="flex:1;min-width:180px">' +
+          '<button type="submit" class="a-btn a-btn-primary a-btn-sm">加入隐私隐藏</button>' +
+        '</form>' +
+        (hiddenUids.length
+          ? '<div class="a-list">' + hiddenUids.map(function (h) {
+              return '<div class="a-item"><div class="a-item-main">' +
+                '<div class="a-item-head"><span class="a-chip is-hot">UID ' + esc(h.uid) + '</span>' + (h.nick ? '<b>' + esc(h.nick) + '</b>' : '') + '<span>操作人 ' + esc(h.added_by) + ' · ' + fmtTime(h.created_at) + '</span></div>' +
+                '<div class="a-item-sub">' + esc(h.reason || '本人隐私隐藏申请') + '</div>' +
+              '</div><div class="a-item-acts"><button type="button" class="a-btn a-btn-soft a-btn-sm" data-unhide-uid="' + esc(h.uid) + '">取消隐藏</button></div></div>';
+            }).join('') + '</div>'
+          : '<div class="a-empty">暂无隐私隐藏记录。收到水友不愿公开展示的申请时，在此填入其虎牙 UID 即可全站隐藏。</div>') +
+      '</div>';
+    }
 
     var bili = P.bili_sync || {};
     var biliHist = Array.isArray(bili.history) ? bili.history : [];
@@ -495,6 +510,101 @@
     '</div></div>';
   }
 
+  function renderPrivacyTab() {
+    var policy = state.privacyPolicy === 'bound_members' ? 'bound_members' : 'admin_only';
+    var st = state.privacyStats || {};
+    var pg = state.membersPagination || { page: 1, limit: 30, total: 0, total_pages: 1 };
+    var lbLabel = { anonymous: '匿名隐藏', masked: '脱敏昵称', public: '公开昵称' };
+    var policyLabel = policy === 'bound_members' ? '方案 B：仅已绑虎牙水友可见流水' : '方案 C：严格无流水（默认）';
+
+    var rowsHtml = state.members.length
+      ? state.members.map(function (m) {
+          var boundText = m.huya_uid
+            ? ('<b>' + esc(m.huya_nick || '虎牙水友') + '</b><div style="font-size:12px;color:var(--muted)">UID ' + esc(m.huya_uid) + '</div>')
+            : '<span style="color:var(--muted)">未绑定</span>';
+          var privHtml =
+            '<span class="a-chip">' + esc(lbLabel[m.leaderboard_visibility] || '匿名隐藏') + '</span> ' +
+            '<span class="a-chip' + (m.profile_public ? ' is-hot' : '') + '">' + (m.profile_public ? '档案公开' : '档案私密') + '</span>';
+          var statusHtml = m.disabled
+            ? '<span class="a-chip" style="color:var(--danger)">已停用</span>'
+            : '<span class="a-chip is-hot">正常</span>';
+          var actsHtml =
+            '<button type="button" class="a-btn ' + (m.disabled ? 'a-btn-ok' : 'a-btn-danger') + ' a-btn-sm" data-member-toggle="' + m.id + '|' + (m.disabled ? '0' : '1') + '">' + (m.disabled ? '恢复启用' : '停用') + '</button>' +
+            (m.huya_uid ? ' <button type="button" class="a-btn a-btn-soft a-btn-sm" data-member-unbind="' + m.id + '|' + esc(m.huya_uid) + '">强制解绑虎牙</button>' : '');
+          return '<tr style="border-bottom:1px solid var(--line, #e5e7eb)">' +
+            '<td style="padding:10px 8px;white-space:nowrap">#' + esc(m.id) + '</td>' +
+            '<td style="padding:10px 8px"><b>' + esc(m.display_name || m.username) + '</b><div style="font-size:12px;color:var(--muted)">@' + esc(m.username) + '</div></td>' +
+            '<td style="padding:10px 8px">' + boundText + '</td>' +
+            '<td style="padding:10px 8px;white-space:nowrap">' + privHtml + '</td>' +
+            '<td style="padding:10px 8px;white-space:nowrap">' + statusHtml + '</td>' +
+            '<td style="padding:10px 8px;font-size:12px;color:var(--muted);white-space:nowrap">注册：' + fmtTime(m.created_at) + '<br>登录：' + fmtTime(m.last_login_at) + '</td>' +
+            '<td style="padding:10px 8px;white-space:nowrap">' + actsHtml + '</td>' +
+          '</tr>';
+        }).join('')
+      : '<tr><td colspan="7" style="padding:20px;text-align:center;color:var(--muted)">暂无符合条件的水友账号</td></tr>';
+
+    return '' +
+      '<div class="a-card">' +
+        '<h2>全站流水隐私策略开关 <span>当前：' + esc(policyLabel) + '</span></h2>' +
+        '<div style="margin-bottom:12px;padding:10px 12px;border-radius:10px;background:#FFF7ED;color:#9A3412;font-size:13px;line-height:1.5">' +
+          '切换为方案 B 仅向已绑定虎牙的水友开放主播流水字段，不会放宽个人档案、搜索与榜单的默认 Opt-In 隐私限制。' +
+        '</div>' +
+        '<form id="privacyPolicyForm" style="display:flex;flex-direction:column;gap:10px">' +
+          '<label class="a-chk" style="display:flex;align-items:center;gap:8px;cursor:pointer;padding:10px 12px;border:1px solid ' + (policy === 'admin_only' ? 'var(--accent, #f97316)' : 'var(--line, #e5e7eb)') + ';border-radius:10px">' +
+            '<input type="radio" name="policy" value="admin_only"' + (policy === 'admin_only' ? ' checked' : '') + '>' +
+            '<span><b>方案 C · 严格无流水（默认）</b> — 仅管理员可见主播流水字段，水友及访客均不可见。</span>' +
+          '</label>' +
+          '<label class="a-chk" style="display:flex;align-items:center;gap:8px;cursor:pointer;padding:10px 12px;border:1px solid ' + (policy === 'bound_members' ? 'var(--accent, #f97316)' : 'var(--line, #e5e7eb)') + ';border-radius:10px">' +
+            '<input type="radio" name="policy" value="bound_members"' + (policy === 'bound_members' ? ' checked' : '') + '>' +
+            '<span><b>方案 B · 仅已绑虎牙水友可见流水</b> — 已绑定虎牙账号且未停用的水友可见主播流水字段。</span>' +
+          '</label>' +
+          '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:4px">' +
+            '<button type="submit" class="a-btn a-btn-primary a-btn-sm">保存并应用隐私策略</button>' +
+          '</div>' +
+        '</form>' +
+      '</div>' +
+      '<div class="a-card">' +
+        '<h2>水友账号巡检与管理 <span>共 ' + esc(pg.total || 0) + ' 个匹配账号</span></h2>' +
+        '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-bottom:14px">' +
+          '<div style="padding:10px 12px;border-radius:10px;background:var(--bg-soft, #f8fafc);border:1px solid var(--line, #e5e7eb)"><div style="font-size:12px;color:var(--muted)">注册水友总数</div><strong style="font-size:20px">' + esc(st.total_members || 0) + '</strong></div>' +
+          '<div style="padding:10px 12px;border-radius:10px;background:var(--bg-soft, #f8fafc);border:1px solid var(--line, #e5e7eb)"><div style="font-size:12px;color:var(--muted)">已绑虎牙人数</div><strong style="font-size:20px">' + esc(st.bound_members || 0) + '</strong></div>' +
+          '<div style="padding:10px 12px;border-radius:10px;background:var(--bg-soft, #f8fafc);border:1px solid var(--line, #e5e7eb)"><div style="font-size:12px;color:var(--muted)">主动公开档案数</div><strong style="font-size:20px">' + esc(st.public_profiles || 0) + '</strong></div>' +
+          '<div style="padding:10px 12px;border-radius:10px;background:var(--bg-soft, #f8fafc);border:1px solid var(--line, #e5e7eb)"><div style="font-size:12px;color:var(--muted)">已停用账号数</div><strong style="font-size:20px">' + esc(st.disabled_members || 0) + '</strong></div>' +
+        '</div>' +
+        '<form id="memberSearchForm" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;align-items:center">' +
+          '<input class="a-inp" name="q" value="' + esc(state.membersQuery) + '" placeholder="搜索用户名 / 昵称 / 虎牙 UID / 虎牙昵称" style="flex:1;min-width:220px">' +
+          '<select class="a-inp" name="bound" style="width:auto;min-width:130px">' +
+            '<option value="all"' + (state.membersBound === 'all' ? ' selected' : '') + '>全部绑定状态</option>' +
+            '<option value="yes"' + (state.membersBound === 'yes' ? ' selected' : '') + '>已绑虎牙</option>' +
+            '<option value="no"' + (state.membersBound === 'no' ? ' selected' : '') + '>未绑虎牙</option>' +
+          '</select>' +
+          '<button type="submit" class="a-btn a-btn-primary a-btn-sm">筛选</button>' +
+          ((state.membersQuery || state.membersBound !== 'all') ? '<button type="button" class="a-btn a-btn-soft a-btn-sm" id="btnMemberSearchReset">重置</button>' : '') +
+        '</form>' +
+        '<div style="overflow-x:auto">' +
+          '<table style="width:100%;border-collapse:collapse;font-size:13px;text-align:left">' +
+            '<thead><tr style="border-bottom:2px solid var(--line, #e5e7eb);color:var(--muted)">' +
+              '<th style="padding:8px">ID</th>' +
+              '<th style="padding:8px">用户名 / 昵称</th>' +
+              '<th style="padding:8px">绑定虎牙</th>' +
+              '<th style="padding:8px">隐私状态</th>' +
+              '<th style="padding:8px">状态</th>' +
+              '<th style="padding:8px">注册 / 最近登录</th>' +
+              '<th style="padding:8px">操作</th>' +
+            '</tr></thead>' +
+            '<tbody>' + rowsHtml + '</tbody>' +
+          '</table>' +
+        '</div>' +
+        '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:12px;font-size:12.5px;color:var(--muted)">' +
+          '<span>第 ' + esc(pg.page || 1) + ' / ' + esc(pg.total_pages || 1) + ' 页（共 ' + esc(pg.total || 0) + ' 条）</span>' +
+          '<div style="display:flex;gap:6px">' +
+            '<button type="button" class="a-btn a-btn-soft a-btn-sm" data-member-page="' + Math.max(1, (pg.page || 1) - 1) + '"' + ((pg.page || 1) <= 1 ? ' disabled' : '') + '>上一页</button>' +
+            '<button type="button" class="a-btn a-btn-soft a-btn-sm" data-member-page="' + Math.min(pg.total_pages || 1, (pg.page || 1) + 1) + '"' + ((pg.page || 1) >= (pg.total_pages || 1) ? ' disabled' : '') + '>下一页</button>' +
+          '</div>' +
+        '</div>' +
+      '</div>';
+  }
+
   function renderApp() {
     var isSuper = state.admin.role === 'super_admin';
     root.innerHTML =
@@ -516,9 +626,16 @@
         '<div class="a-tabs">' +
           '<button type="button" class="a-tab' + (state.tab === 'pending' ? ' is-on' : '') + '" data-tab="pending">投稿巡检与下架' + (state.pending.total ? '<span class="a-badge">' + state.pending.total + '</span>' : '') + '</button>' +
           '<button type="button" class="a-tab' + (state.tab === 'content' ? ' is-on' : '') + '" data-tab="content">主播内容管理</button>' +
+          (isSuper ? '<button type="button" class="a-tab' + (state.tab === 'privacy' ? ' is-on' : '') + '" data-tab="privacy">隐私与水友</button>' : '') +
           (isSuper ? '<button type="button" class="a-tab' + (state.tab === 'users' ? ' is-on' : '') + '" data-tab="users">水友管理员账号</button>' : '') +
         '</div>' +
-        (state.tab === 'pending' ? renderPendingTab() : (state.tab === 'content' ? renderContentTab() : renderUsersTab())) +
+        (state.tab === 'pending'
+          ? renderPendingTab()
+          : (state.tab === 'content'
+              ? renderContentTab()
+              : (state.tab === 'privacy' && isSuper
+                  ? renderPrivacyTab()
+                  : (state.tab === 'users' && isSuper ? renderUsersTab() : renderPendingTab())))) +
       '</main>';
 
     bindEvents();
@@ -540,6 +657,19 @@
       if (state.tab === 'content' && state.selectedStar) {
         state.starDetail = await api('/api/admin/star/' + encodeURIComponent(state.selectedStar));
       }
+      if (state.tab === 'privacy' && state.admin.role === 'super_admin') {
+        var qs = 'q=' + encodeURIComponent(state.membersQuery || '') +
+          '&bound=' + encodeURIComponent(state.membersBound || 'all') +
+          '&page=' + encodeURIComponent(String(state.membersPage || 1));
+        var prPair = await Promise.all([
+          api('/api/admin/privacy/policy'),
+          api('/api/admin/members?' + qs),
+        ]);
+        state.privacyPolicy = (prPair[0] && prPair[0].policy) || 'admin_only';
+        state.privacyStats = (prPair[1] && prPair[1].stats) || (prPair[0] && prPair[0].stats) || state.privacyStats;
+        state.members = (prPair[1] && prPair[1].items) || [];
+        state.membersPagination = (prPair[1] && prPair[1].pagination) || { page: 1, limit: 30, total: 0, total_pages: 1 };
+      }
       if (state.tab === 'users' && state.admin.role === 'super_admin') {
         var uRes = await api('/api/admin/users');
         state.users = uRes.users || [];
@@ -555,13 +685,17 @@
     if (bPw && pwDialog) bPw.onclick = function () { pwDialog.showModal(); };
     var bOut = document.getElementById('btnLogout');
     if (bOut) bOut.onclick = async function () {
-      await fetch('/api/admin/logout', { method: 'POST' });
+      await fetch('/api/admin/logout', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+      });
       state.admin = null;
       renderLogin('');
     };
 
     var huf = document.getElementById('hideUidForm');
-    if (huf) {
+    if (huf && state.admin && state.admin.role === 'super_admin') {
       huf.onsubmit = async function (e) {
         e.preventDefault();
         var fd = new FormData(huf);
@@ -814,6 +948,53 @@
       };
     }
 
+    var ppf = document.getElementById('privacyPolicyForm');
+    if (ppf && state.admin && state.admin.role === 'super_admin') {
+      ppf.onsubmit = async function (e) {
+        e.preventDefault();
+        var fd = new FormData(ppf);
+        var nextPolicy = String(fd.get('policy') || 'admin_only');
+        if (nextPolicy === state.privacyPolicy) {
+          toast('当前已是该策略');
+          return;
+        }
+        var label = nextPolicy === 'bound_members'
+          ? '方案 B（仅已绑虎牙水友可见流水）'
+          : '方案 C（严格无流水[默认]）';
+        if (!confirm('确认将全站流水隐私策略切换为「' + label + '」吗？')) return;
+        try {
+          await api('/api/admin/privacy/policy', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ policy: nextPolicy }),
+          });
+          toast('已切换为 ' + label);
+          await refreshAll();
+        } catch (err) { toast(err.message); }
+      };
+    }
+
+    var msf = document.getElementById('memberSearchForm');
+    if (msf && state.admin && state.admin.role === 'super_admin') {
+      msf.onsubmit = async function (e) {
+        e.preventDefault();
+        var fd = new FormData(msf);
+        state.membersQuery = String(fd.get('q') || '').trim();
+        state.membersBound = String(fd.get('bound') || 'all');
+        state.membersPage = 1;
+        await refreshAll();
+      };
+      var msReset = document.getElementById('btnMemberSearchReset');
+      if (msReset) {
+        msReset.onclick = async function () {
+          state.membersQuery = '';
+          state.membersBound = 'all';
+          state.membersPage = 1;
+          await refreshAll();
+        };
+      }
+    }
+
     var naf = document.getElementById('newAdminForm');
     if (naf) {
       naf.onsubmit = async function (e) {
@@ -881,7 +1062,7 @@
       }
 
       var unhide = e.target.closest('[data-unhide-uid]');
-      if (unhide) {
+      if (unhide && state.admin && state.admin.role === 'super_admin') {
         var targetUid = unhide.getAttribute('data-unhide-uid');
         try {
           await api('/api/admin/privacy/hidden-uids/remove', {
@@ -910,11 +1091,67 @@
         return;
       }
 
+      var mPage = e.target.closest('[data-member-page]');
+      if (mPage && state.admin && state.admin.role === 'super_admin') {
+        if (mPage.disabled) return;
+        var nextPage = Number(mPage.getAttribute('data-member-page') || 1);
+        if (nextPage > 0 && nextPage !== state.membersPage) {
+          state.membersPage = nextPage;
+          await refreshAll();
+        }
+        return;
+      }
+
+      var mToggle = e.target.closest('[data-member-toggle]');
+      if (mToggle && state.admin && state.admin.role === 'super_admin') {
+        var mtp = mToggle.getAttribute('data-member-toggle').split('|');
+        var nextDis = mtp[1] === '1';
+        if (!confirm(nextDis ? '确认停用该水友账号吗？停用后对方将无法登录。' : '确认恢复启用该水友账号吗？')) return;
+        mToggle.disabled = true;
+        try {
+          await api('/api/admin/members/' + encodeURIComponent(mtp[0]), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ disabled: nextDis }),
+          });
+          toast(nextDis ? '已停用水友账号' : '已恢复启用水友账号');
+          await refreshAll();
+        } catch (err) {
+          mToggle.disabled = false;
+          toast(err.message);
+        }
+        return;
+      }
+
+      var mUnbind = e.target.closest('[data-member-unbind]');
+      if (mUnbind && state.admin && state.admin.role === 'super_admin') {
+        var mup = mUnbind.getAttribute('data-member-unbind').split('|');
+        if (!confirm('确认强制解绑该水友账号的虎牙 UID ' + (mup[1] || '') + ' 吗？解绑后其榜单展示与档案公开状态将重置为默认隐私。')) return;
+        mUnbind.disabled = true;
+        try {
+          await api('/api/admin/members/' + encodeURIComponent(mup[0]), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ force_unbind_huya: true }),
+          });
+          toast('已强制解绑虎牙 UID ' + (mup[1] || ''));
+          await refreshAll();
+        } catch (err) {
+          mUnbind.disabled = false;
+          toast(err.message);
+        }
+        return;
+      }
+
       var cleanBtn = e.target.closest('#btnCleanupUploads');
       if (cleanBtn) {
         cleanBtn.disabled = true;
         try {
-          var cr = await api('/api/admin/uploads/cleanup', { method: 'POST' });
+          var cr = await api('/api/admin/uploads/cleanup', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: '{}',
+          });
           toast('已扫描 ' + (cr.scanned || 0) + ' 个文件，清理孤儿图片 ' + (cr.removed || 0) + ' 个（释放 ' + Math.round((cr.freed_bytes || 0) / 1024) + ' KB）');
         } catch (err) { toast(err.message); }
         finally { cleanBtn.disabled = false; }

@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 
 const __cosmosDir = path.dirname(fileURLToPath(import.meta.url));
 const cardCfgCache = new Map();
@@ -251,25 +252,117 @@ export const STAR_BY_ROOM = new Map(STAR_ROSTER.map((s) => [s.room_id, s]));
 const MAX_JSON_BODY = 12 * 1024 * 1024; // 12MB（支持最大 8MB 图片 base64 上传）
 const MAX_UPLOAD_BYTES = 8 * 1024 * 1024;
 const SESSION_TTL_MS = 14 * 24 * 3600 * 1000;
+const MEMBER_SESSION_TTL_MS = 30 * 24 * 3600 * 1000;
+const HUYA_CODE_TTL_MS = 5 * 60 * 1000;
+const HUYA_RESET_COOLDOWN_MS = 60 * 1000;
+const PRIVACY_CACHE_TTL_MS = 15 * 1000;
+const CAPTCHA_MAX = 5000;
+const CAPTCHA_TTL_MS = 5 * 60 * 1000;
+const MAX_SCRYPT_CONCURRENCY = 4;
+const MAX_SCRYPT_QUEUE = 16;
+const scryptAsync = promisify(crypto.scrypt);
+let scryptActive = 0;
+const scryptQueue = [];
 
-function hashPassword(plain) {
-  const salt = crypto.randomBytes(16).toString('hex');
-  const derived = crypto.scryptSync(String(plain), salt, 64).toString('hex');
-  return `scrypt$${salt}$${derived}`;
+function withScryptSlot(fn) {
+  return new Promise((resolve, reject) => {
+    const run = async () => {
+      scryptActive++;
+      try {
+        resolve(await fn());
+      } catch (e) {
+        reject(e);
+      } finally {
+        scryptActive--;
+        const next = scryptQueue.shift();
+        if (next) next();
+      }
+    };
+    if (scryptActive < MAX_SCRYPT_CONCURRENCY) {
+      run();
+    } else if (scryptQueue.length < MAX_SCRYPT_QUEUE) {
+      scryptQueue.push(run);
+    } else {
+      const err = new Error('SCRYPT_BUSY');
+      err.code = 'SCRYPT_BUSY';
+      reject(err);
+    }
+  });
 }
 
-function verifyPassword(plain, stored) {
+async function hashPassword(plain) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = await withScryptSlot(() => scryptAsync(String(plain), salt, 64));
+  return `scrypt$${salt}$${derived.toString('hex')}`;
+}
+
+async function verifyPassword(plain, stored) {
   const parts = String(stored || '').split('$');
   if (parts.length !== 3 || parts[0] !== 'scrypt') return false;
   const [, salt, hex] = parts;
+  let derived;
   try {
-    const derived = crypto.scryptSync(String(plain), salt, 64);
+    derived = await withScryptSlot(() => scryptAsync(String(plain), salt, 64));
+  } catch (e) {
+    if (e && e.code === 'SCRYPT_BUSY') throw e;
+    return false;
+  }
+  try {
     const target = Buffer.from(hex, 'hex');
     if (derived.length !== target.length) return false;
     return crypto.timingSafeEqual(derived, target);
   } catch {
     return false;
   }
+}
+
+const RESERVED_USER_PREFIXES = ['admin', 'root', 'system', 'super_admin', '官方', '管理员', '神秘水友'];
+const MEMBER_USERNAME_RE = /^[\u4e00-\u9fa5a-zA-Z0-9_]{3,24}$/;
+const MEMBER_CTRL_RE = /[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g;
+
+function normalizeMemberUsername(raw) {
+  const normalized = String(raw == null ? '' : raw).normalize('NFKC').replace(MEMBER_CTRL_RE, '').trim();
+  const len = Array.from(normalized).length;
+  if (len < 3 || len > 24 || !MEMBER_USERNAME_RE.test(normalized)) {
+    return { ok: false, error: '用户名须为 3–24 位中英文、数字或下划线' };
+  }
+  const lower = normalized.toLowerCase();
+  for (const prefix of RESERVED_USER_PREFIXES) {
+    if (lower.startsWith(prefix.toLowerCase())) {
+      return { ok: false, error: '该用户名为系统保留前缀，请更换其他名称' };
+    }
+  }
+  return { ok: true, username: normalized, username_lower: lower };
+}
+
+function validateMemberPassword(raw) {
+  const pw = String(raw == null ? '' : raw);
+  if (pw.length < 6 || pw.length > 72) {
+    return { ok: false, error: '密码长度须为 6–72 位字符' };
+  }
+  return { ok: true, password: pw };
+}
+
+function sanitizeMember(row) {
+  if (!row) return null;
+  const huyaUid = row.huya_uid ? String(row.huya_uid) : null;
+  const lbVis = ['anonymous', 'masked', 'public'].includes(String(row.leaderboard_visibility))
+    ? String(row.leaderboard_visibility)
+    : 'anonymous';
+  return {
+    id: Number(row.id),
+    username: String(row.username),
+    display_name: String(row.display_name || row.username),
+    huya_uid: huyaUid,
+    huya_nick: String(row.huya_nick || ''),
+    huya_avatar: String(row.huya_avatar || ''),
+    bound: Boolean(huyaUid),
+    bound_at: Number(row.bound_at) || 0,
+    leaderboard_visibility: lbVis,
+    profile_public: Number(row.profile_public) === 1,
+    created_at: Number(row.created_at) || 0,
+    last_login_at: Number(row.last_login_at) || 0,
+  };
 }
 
 function detectImageType(buf) {
@@ -360,9 +453,63 @@ function parseCookies(req) {
     if (idx <= 0) continue;
     const k = part.slice(0, idx).trim();
     const v = part.slice(idx + 1).trim();
-    if (k) out[k] = decodeURIComponent(v);
+    if (!k) continue;
+    try {
+      out[k] = decodeURIComponent(v);
+    } catch {
+      out[k] = v;
+    }
   }
   return out;
+}
+
+function isHttpsReq(req) {
+  const proto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
+  return proto === 'https' || Boolean(req.socket && req.socket.encrypted);
+}
+
+function buildCookie(name, val, maxAgeSec, req, pathStr = '/') {
+  const sec = isHttpsReq(req) ? '; Secure' : '';
+  return `${name}=${encodeURIComponent(String(val == null ? '' : val))}; Path=${pathStr}; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSec}${sec}`;
+}
+
+function extractUrlHost(raw) {
+  try {
+    return new URL(String(raw || '')).host.toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
+function verifySameOriginPost(req, res, sendJson) {
+  const reqHost = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim().toLowerCase();
+  const ct = String(req.headers['content-type'] || '').toLowerCase();
+  const origin = String(req.headers.origin || '').trim();
+  const referer = String(req.headers.referer || '').trim();
+  const hasBody = Number(req.headers['content-length'] || 0) > 0;
+
+  if (origin) {
+    const originHost = extractUrlHost(origin);
+    if (!originHost || !reqHost || originHost !== reqHost) {
+      sendJson(res, 403, { error: '非法跨站请求' });
+      return false;
+    }
+  } else if (referer) {
+    const refHost = extractUrlHost(referer);
+    if (!refHost || !reqHost || refHost !== reqHost) {
+      sendJson(res, 403, { error: '非法跨站请求' });
+      return false;
+    }
+  } else if (!ct.includes('application/json')) {
+    sendJson(res, 403, { error: '非法跨站请求' });
+    return false;
+  }
+
+  if (hasBody && !ct.includes('application/json')) {
+    sendJson(res, 403, { error: '非法跨站请求' });
+    return false;
+  }
+  return true;
 }
 
 function readJsonBody(req, maxBytes = MAX_JSON_BODY) {
@@ -403,7 +550,14 @@ function detectPlatform(urlStr) {
   return 'other';
 }
 
-export async function createCosmosService({ db, dataDir, log, getLiveOverviewToday, getLivePulse, getUserChatCountInRoom, checkRateLimit, getClientIp, onHiddenUidsChange }) {
+export async function createCosmosService({ db, dataDir, log, getLiveOverviewToday, getLivePulse, getUserChatCountInRoom, checkRateLimit, getClientIp, onHiddenUidsChange, onPrivacyStateChange }) {
+  const notifyPrivacyChange = (opts = {}) => {
+    if (typeof onPrivacyStateChange === 'function') {
+      onPrivacyStateChange(opts);
+    } else if (typeof onHiddenUidsChange === 'function') {
+      onHiddenUidsChange(opts);
+    }
+  };
   const uploadsDir = path.join(dataDir, 'uploads');
   fs.mkdirSync(dataDir, { recursive: true });
   fs.mkdirSync(uploadsDir, { recursive: true });
@@ -651,7 +805,7 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
     await db.qRun(
       `INSERT INTO admin_users (username, display_name, password_hash, role, allowed_stars, disabled, created_at)
        VALUES (?, ?, ?, 'super_admin', '["*"]', 0, ?)`,
-      initUser, '牛牛宇宙总站长', hashPassword(initPass), now
+      initUser, '牛牛宇宙总站长', await hashPassword(initPass), now
     );
     const credFile = path.join(dataDir, '.cosmos_init_admin.txt');
     try {
@@ -659,6 +813,15 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
     } catch {}
     log(`[cosmos] initialized super_admin account "${initUser}" (credentials saved to ${credFile})`);
   }
+
+  // 2.5 幂等初始化隐私策略与高光回放 HMAC 密钥
+  await db.qRun(
+    "INSERT INTO meta (key, value) VALUES ('privacy_revenue_policy', 'admin_only') ON CONFLICT(key) DO NOTHING"
+  );
+  await db.qRun(
+    "INSERT INTO meta (key, value) VALUES ('replay_hmac_secret', ?) ON CONFLICT(key) DO NOTHING",
+    crypto.randomBytes(32).toString('hex')
+  );
 
   // 3. 首发示例应援留言（仅当 wall_notes 为空时写入 3 条欢迎语，避免空页冷启动）
   const noteCountRow = await db.qGet('SELECT COUNT(*) AS c FROM wall_notes');
@@ -715,6 +878,224 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
     };
   }
 
+  async function getMemberFromReq(req) {
+    const cookies = parseCookies(req);
+    const token = String(cookies.nn_member_sid || '').trim();
+    if (!token || token.length < 20) return null;
+    const row = await db.qGet(
+      `SELECT s.token, s.expires_at,
+              u.id, u.username, u.username_lower, u.display_name,
+              u.huya_uid, u.huya_nick, u.huya_avatar, u.bound_at,
+              u.leaderboard_visibility, u.profile_public, u.disabled,
+              u.created_at, u.last_login_at, u.updated_at
+       FROM member_sessions s
+       JOIN member_users u ON u.id = s.member_id
+       WHERE s.token = ?`,
+      token
+    );
+    if (!row) return null;
+    if (Number(row.disabled) || Number(row.expires_at) < Date.now()) {
+      return null;
+    }
+    return {
+      id: Number(row.id),
+      username: String(row.username),
+      username_lower: String(row.username_lower || row.username.toLowerCase()),
+      display_name: String(row.display_name || row.username),
+      huya_uid: row.huya_uid ? String(row.huya_uid) : null,
+      huya_nick: String(row.huya_nick || ''),
+      huya_avatar: String(row.huya_avatar || ''),
+      bound_at: Number(row.bound_at) || 0,
+      leaderboard_visibility: ['anonymous', 'masked', 'public'].includes(String(row.leaderboard_visibility))
+        ? String(row.leaderboard_visibility)
+        : 'anonymous',
+      profile_public: Number(row.profile_public) === 1 ? 1 : 0,
+      created_at: Number(row.created_at) || 0,
+      last_login_at: Number(row.last_login_at) || 0,
+      updated_at: Number(row.updated_at) || 0,
+      token: String(row.token),
+    };
+  }
+
+  let policyCache = { val: null, at: 0 };
+  let policyInFlight = null;
+  async function getRevenuePolicy() {
+    const nowMs = Date.now();
+    if (policyCache.val && (nowMs - policyCache.at) < PRIVACY_CACHE_TTL_MS) {
+      return policyCache.val;
+    }
+    if (!policyInFlight) {
+      policyInFlight = db.qGet("SELECT value FROM meta WHERE key = 'privacy_revenue_policy'")
+        .then((row) => {
+          const val = (row && row.value === 'bound_members') ? 'bound_members' : 'admin_only';
+          policyCache = { val, at: Date.now() };
+          return val;
+        })
+        .catch(() => policyCache.val || 'admin_only')
+        .finally(() => { policyInFlight = null; });
+    }
+    return policyInFlight;
+  }
+
+  let privacyMapCache = { map: null, at: 0 };
+  let privacyMapInFlight = null;
+  async function getMemberPrivacyMap() {
+    const nowMs = Date.now();
+    if (privacyMapCache.map && (nowMs - privacyMapCache.at) < PRIVACY_CACHE_TTL_MS) {
+      return privacyMapCache.map;
+    }
+    if (!privacyMapInFlight) {
+      privacyMapInFlight = db.qAll(
+        `SELECT id, username, display_name, huya_uid, huya_nick, huya_avatar, leaderboard_visibility, profile_public
+         FROM member_users
+         WHERE huya_uid IS NOT NULL AND disabled = 0`
+      )
+        .then((rows) => {
+          const map = new Map();
+          for (const r of rows) {
+            if (!r.huya_uid) continue;
+            const uid = String(r.huya_uid);
+            map.set(uid, {
+              id: Number(r.id),
+              username: String(r.username),
+              display_name: String(r.display_name || r.username),
+              huya_uid: uid,
+              huya_nick: String(r.huya_nick || ''),
+              huya_avatar: String(r.huya_avatar || ''),
+              leaderboard_visibility: ['anonymous', 'masked', 'public'].includes(String(r.leaderboard_visibility))
+                ? String(r.leaderboard_visibility)
+                : 'anonymous',
+              profile_public: Number(r.profile_public) === 1,
+            });
+          }
+          privacyMapCache = { map, at: Date.now() };
+          return map;
+        })
+        .catch(() => privacyMapCache.map || new Map())
+        .finally(() => { privacyMapInFlight = null; });
+    }
+    return privacyMapInFlight;
+  }
+
+  let replayHmacSecretCache = '';
+  async function getReplayHmacSecret() {
+    if (replayHmacSecretCache) return replayHmacSecretCache;
+    try {
+      const row = await db.qGet("SELECT value FROM meta WHERE key = 'replay_hmac_secret'");
+      if (row && row.value) {
+        replayHmacSecretCache = String(row.value);
+        return replayHmacSecretCache;
+      }
+      const created = crypto.randomBytes(32).toString('hex');
+      await db.qRun(
+        "INSERT INTO meta (key, value) VALUES ('replay_hmac_secret', ?) ON CONFLICT(key) DO NOTHING",
+        created
+      );
+      const reread = await db.qGet("SELECT value FROM meta WHERE key = 'replay_hmac_secret'");
+      replayHmacSecretCache = String((reread && reread.value) || created);
+      return replayHmacSecretCache;
+    } catch {
+      if (!replayHmacSecretCache) replayHmacSecretCache = crypto.randomBytes(32).toString('hex');
+      return replayHmacSecretCache;
+    }
+  }
+
+  function invalidatePrivacyState(opts = {}) {
+    policyCache = { val: null, at: 0 };
+    privacyMapCache = { map: null, at: 0 };
+    if (opts.clearHome) invalidateHomeCache();
+    notifyPrivacyChange(opts);
+  }
+
+  // ---------- 内存算术验证码（上限 5000，5 分钟 TTL） ----------
+  const captchaStore = new Map();
+  function cleanupExpiredCaptchas(nowMs = Date.now()) {
+    for (const [k, v] of captchaStore.entries()) {
+      if (!v || v.expires_at < nowMs) captchaStore.delete(k);
+    }
+  }
+  function createCaptcha() {
+    const nowMs = Date.now();
+    if (captchaStore.size >= CAPTCHA_MAX) {
+      cleanupExpiredCaptchas(nowMs);
+      if (captchaStore.size >= CAPTCHA_MAX) {
+        const dropCount = Math.max(1, captchaStore.size - CAPTCHA_MAX + 1);
+        let dropped = 0;
+        for (const k of captchaStore.keys()) {
+          captchaStore.delete(k);
+          if (++dropped >= dropCount) break;
+        }
+      }
+    }
+    const isAdd = crypto.randomInt(0, 2) === 0;
+    let a = crypto.randomInt(2, 20);
+    let b = crypto.randomInt(1, 15);
+    if (!isAdd && b >= a) {
+      const tmp = a;
+      a = b + crypto.randomInt(1, 8);
+      b = tmp;
+    }
+    const answer = isAdd ? a + b : a - b;
+    const question = isAdd ? `${a} + ${b} = ?` : `${a} - ${b} = ?`;
+    const captchaId = crypto.randomBytes(16).toString('hex');
+    captchaStore.set(captchaId, { answer, expires_at: nowMs + CAPTCHA_TTL_MS });
+    return { captcha_id: captchaId, question };
+  }
+  function consumeCaptcha(captchaId, userAnswer) {
+    const id = String(captchaId || '').trim();
+    if (!id) return false;
+    const entry = captchaStore.get(id);
+    if (!entry) return false;
+    captchaStore.delete(id);
+    if (entry.expires_at < Date.now()) return false;
+    const parsed = Number.parseInt(String(userAnswer == null ? '' : userAnswer).trim(), 10);
+    return Number.isFinite(parsed) && parsed === entry.answer;
+  }
+
+  async function getBindRoomsAndHealth() {
+    const [roomRows, hbRow] = await Promise.all([
+      db.qAll('SELECT room_id, nick, live_status, category FROM rooms'),
+      db.qGet("SELECT value FROM meta WHERE key = 'collector_heartbeat'").catch(() => null),
+    ]);
+    const rooms = roomRows
+      .map((r) => {
+        const rid = String(r.room_id);
+        const st = STAR_BY_ROOM.get(rid);
+        return {
+          room_id: rid,
+          slug: st ? st.slug : '',
+          nick: String(r.nick || (st && st.name) || rid),
+          live_status: String(r.live_status || 'OFF'),
+          category: String(r.category || (st && st.category) || ''),
+          huya_url: `https://www.huya.com/${encodeURIComponent(rid)}`,
+        };
+      })
+      .sort((a, b) => {
+        const la = a.live_status === 'ON' ? 1 : 0;
+        const lb = b.live_status === 'ON' ? 1 : 0;
+        if (lb !== la) return lb - la;
+        return a.room_id.localeCompare(b.room_id);
+      });
+    const hbRaw = hbRow && hbRow.value ? Number(hbRow.value) : 0;
+    const hbMs = hbRaw > 0 ? (hbRaw < 1e12 ? hbRaw * 1000 : hbRaw) : 0;
+    const collectorDegraded = hbMs > 0 ? (Date.now() - hbMs) > 120 * 1000 : false;
+    return { rooms, collector_degraded: collectorDegraded };
+  }
+
+  const memberCleanTimer = setInterval(async () => {
+    const nowMs = Date.now();
+    try {
+      await db.qRun('DELETE FROM member_sessions WHERE expires_at < ?', nowMs);
+      await db.qRun(
+        'DELETE FROM member_huya_codes WHERE (expires_at < ? OR used_at > 0) AND created_at < ?',
+        nowMs,
+        nowMs - 24 * 3600 * 1000
+      );
+      cleanupExpiredCaptchas(nowMs);
+    } catch {}
+  }, 15 * 60 * 1000);
+  memberCleanTimer.unref();
+
   function canManageStar(admin, slug) {
     if (!admin) return false;
     if (admin.role === 'super_admin') return true;
@@ -737,7 +1118,7 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
     return { url: `/uploads/${fname}`, bytes: buf.length, ct: info.ct };
   }
 
-  function serializeStarProfile(row, liveRoom, totalRevForShare = 0) {
+  function serializeStarProfile(row, liveRoom, totalWeightForShare = 0, shareMetric = 'chats') {
     const roster = STAR_BY_SLUG.get(row.slug) || {};
     const lr = liveRoom || null;
     const isCore = Number(row.is_core) === 1;
@@ -749,8 +1130,10 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
     const parsedNotices = safeJsonParse(row.notices_json, null);
     const parsedPersona = safeJsonParse(row.persona_json, null);
     const parsedMilestones = safeJsonParse(row.milestones_json, null);
-    const rev = lr ? (Number(lr.revenue) || 0) : 0;
-    const sharePct = totalRevForShare > 0 ? Math.round((rev / totalRevForShare) * 1000) / 10 : 0;
+    const weight = lr
+      ? (shareMetric === 'active_users' ? (Number(lr.active_users) || 0) : (Number(lr.chats) || 0))
+      : 0;
+    const sharePct = totalWeightForShare > 0 ? Math.round((weight / totalWeightForShare) * 1000) / 10 : 0;
     return {
       slug: row.slug,
       room_id: row.room_id,
@@ -836,18 +1219,18 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
       db.qAll("SELECT star_slug, COUNT(*) AS c FROM wall_notes WHERE status='approved' GROUP BY star_slug"),
       db.qAll(`
         SELECT id, star_slug, title, platform, url, cover_url, duration, tags, featured, author_nick,
-               bvid, description, play_count, pub_ts, source, created_at
+               bvid, description, play_count, pub_ts, source, member_verified, created_at
         FROM clips WHERE status = 'approved'
         ORDER BY featured DESC, COALESCE(NULLIF(pub_ts, 0), created_at) DESC, play_count DESC LIMIT 360
       `),
       db.qGet("SELECT COUNT(*) AS c FROM clips WHERE status = 'approved'"),
       db.qAll(`
-        SELECT id, star_slug, kind, title, image_url, aspect, tags, author_nick, downloads, likes, created_at
+        SELECT id, star_slug, kind, title, image_url, aspect, tags, author_nick, downloads, likes, member_verified, created_at
         FROM gallery_items WHERE status = 'approved'
         ORDER BY created_at DESC LIMIT 9
       `),
       db.qAll(`
-        SELECT id, star_slug, nick, huya_uid, content, pinned, likes, created_at
+        SELECT id, star_slug, nick, content, pinned, likes, member_verified, created_at
         FROM wall_notes WHERE status = 'approved'
         ORDER BY pinned DESC, created_at DESC LIMIT 12
       `),
@@ -863,14 +1246,18 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
       }
     }
 
-    let sumRevAll = 0;
+    let sumChatsAll = 0;
+    let sumActiveAll = 0;
     for (const row of rows) {
       const lr = byRoom.get(String(row.room_id));
-      sumRevAll += lr ? (Number(lr.revenue) || 0) : 0;
+      sumChatsAll += lr ? (Number(lr.chats) || 0) : 0;
+      sumActiveAll += lr ? (Number(lr.active_users) || 0) : 0;
     }
+    const shareMetric = sumChatsAll > 0 ? 'chats' : 'active_users';
+    const sumShareAll = sumChatsAll > 0 ? sumChatsAll : sumActiveAll;
 
     const stars = rows.map((row) => ({
-      ...serializeStarProfile(row, byRoom.get(String(row.room_id)), sumRevAll),
+      ...serializeStarProfile(row, byRoom.get(String(row.room_id)), sumShareAll, shareMetric),
       counts: countMap.get(row.slug) || { memes: 0, clips: 0, gallery: 0, notes: 0 },
     }));
 
@@ -889,65 +1276,73 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
     const latestNotes = latestNotesRaw.map((r) => ({ ...r, star: starNameMap.get(r.star_slug) || null }));
 
     const T = (overview && overview.totals) || {};
-    const topRoomRaw = (overview && Array.isArray(overview.rooms) && overview.rooms.length && Number(overview.rooms[0].revenue) > 0)
-      ? overview.rooms[0]
-      : null;
+    let topRoomRaw = null;
+    let topRoomWeight = 0;
+    if (overview && Array.isArray(overview.rooms)) {
+      for (const r of overview.rooms) {
+        const w = shareMetric === 'active_users' ? (Number(r.active_users) || 0) : (Number(r.chats) || 0);
+        if (w > topRoomWeight) {
+          topRoomWeight = w;
+          topRoomRaw = r;
+        }
+      }
+    }
     const topRoom = topRoomRaw
       ? {
           nick: topRoomRaw.nick,
-          share_pct: sumRevAll > 0 ? Math.round((Number(topRoomRaw.revenue) / sumRevAll) * 1000) / 10 : 0,
+          share_pct: sumShareAll > 0 ? Math.round((topRoomWeight / sumShareAll) * 1000) / 10 : 0,
           slug: (STAR_BY_ROOM.get(String(topRoomRaw.room_id)) || {}).slug || '',
         }
       : null;
 
-    // 老板 vs 牛牛全员实时热度占比战报（仅对外输出相对占比与直播时长，不输出具体金额）
-    let revBehind = 0;
-    let revBoss = 0;
-    let revStaff = 0;
-    let topStaffRev = 0;
+    // 老板 vs 牛牛全员实时弹幕热度占比战报（按今日弹幕量，0 弹幕时回退活跃人数，彻底不暴露流水比例）
+    let weightBehind = 0;
+    let weightBoss = 0;
+    let weightStaff = 0;
+    let topStaffWeight = 0;
     const duelBehind = { slug: 'dank1ng', name: 'DANK1NG', role: '黑心大老板', pct: 0, chats: 0, live: 0, live_seconds: 0 };
     const duelBoss = { slug: 'sudi', name: 'Karsamzing苏弟', role: '牛牛老板', pct: 0, chats: 0, live: 0, live_seconds: 0 };
     const duelStaff = { pct: 0, chats: 0, live: 0, live_seconds: 0, count: 0, top: null };
     for (const row of rows) {
       const lr = byRoom.get(String(row.room_id));
-      const rev = lr ? (Number(lr.revenue) || 0) : 0;
       const chats = lr ? (Number(lr.chats) || 0) : 0;
+      const weight = lr ? (shareMetric === 'active_users' ? (Number(lr.active_users) || 0) : chats) : 0;
       const liveSec = lr ? (Number(lr.live_seconds) || 0) : 0;
       const isLive = lr && lr.live_status === 'ON' ? 1 : 0;
       if (row.slug === 'dank1ng') {
-        revBehind = rev; duelBehind.chats = chats; duelBehind.live = isLive; duelBehind.live_seconds = liveSec;
+        weightBehind = weight; duelBehind.chats = chats; duelBehind.live = isLive; duelBehind.live_seconds = liveSec;
       } else if (row.slug === 'sudi') {
-        revBoss = rev; duelBoss.chats = chats; duelBoss.live = isLive; duelBoss.live_seconds = liveSec;
+        weightBoss = weight; duelBoss.chats = chats; duelBoss.live = isLive; duelBoss.live_seconds = liveSec;
       } else {
-        revStaff += rev; duelStaff.chats += chats; duelStaff.live += isLive; duelStaff.live_seconds += liveSec; duelStaff.count++;
-        if (rev > topStaffRev) {
-          topStaffRev = rev;
+        weightStaff += weight; duelStaff.chats += chats; duelStaff.live += isLive; duelStaff.live_seconds += liveSec; duelStaff.count++;
+        if (weight > topStaffWeight) {
+          topStaffWeight = weight;
           duelStaff.top = {
             slug: row.slug,
             name: row.name.replace(/【牛牛】/g, ''),
-            pct: sumRevAll > 0 ? Math.round((rev / sumRevAll) * 1000) / 10 : 0,
+            pct: sumShareAll > 0 ? Math.round((weight / sumShareAll) * 1000) / 10 : 0,
           };
         }
       }
     }
-    const duelTotal = revBehind + revBoss + revStaff;
+    const duelTotal = weightBehind + weightBoss + weightStaff;
     if (duelTotal > 0) {
-      duelBehind.pct = Math.round((revBehind / duelTotal) * 1000) / 10;
-      duelBoss.pct = Math.round((revBoss / duelTotal) * 1000) / 10;
+      duelBehind.pct = Math.round((weightBehind / duelTotal) * 1000) / 10;
+      duelBoss.pct = Math.round((weightBoss / duelTotal) * 1000) / 10;
       duelStaff.pct = Math.max(0, Math.round((100 - duelBehind.pct - duelBoss.pct) * 10) / 10);
     }
 
-    let duelHeadline = '牛牛全员齐心营业中，今天谁能拿下榜一？';
-    if (revBehind > revBoss + revStaff && revBehind > 0) {
-      duelHeadline = '黑心大老板降维打击，全员瑟瑟发抖';
-    } else if (revStaff > revBoss && revStaff >= revBehind && revStaff > 0) {
-      duelHeadline = duelStaff.top && topStaffRev > 0
-        ? `牛牛员工倒反天罡，${duelStaff.top.name} 带头反向养老板！`
-        : '牛牛员工倒反天罡，正在反向养老板！';
+    let duelHeadline = '牛牛全员齐心营业中，今天谁能拿下热度榜一？';
+    if (weightBehind > weightBoss + weightStaff && weightBehind > 0) {
+      duelHeadline = '黑心大老板热度降维打击，全员瑟瑟发抖';
+    } else if (weightStaff > weightBoss && weightStaff >= weightBehind && weightStaff > 0) {
+      duelHeadline = duelStaff.top && topStaffWeight > 0
+        ? `牛牛员工热度领跑，${duelStaff.top.name} 带头扛大旗！`
+        : '牛牛员工热度领跑，弹幕火力全开！';
     } else if (duelBoss.live === 0 && duelBehind.live === 0 && duelStaff.live > 0) {
-      duelHeadline = '两位老板带薪摸鱼中，全靠员工苦苦支撑';
-    } else if (revBoss >= revStaff && revBoss > 0) {
-      duelHeadline = '苏老板亲自下场扛 KPI，带头冲锋中';
+      duelHeadline = '两位老板暂未开播，全靠员工苦苦支撑';
+    } else if (weightBoss >= weightStaff && weightBoss > 0) {
+      duelHeadline = '苏老板亲自下场扛热度，带头冲锋中';
     } else if (duelBoss.live === 0 && duelBehind.live === 0 && duelStaff.live === 0) {
       duelHeadline = '全员休整蓄力中，晚间黄金档见分晓';
     }
@@ -1010,23 +1405,23 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
     const [{ byRoom }, memes, clips, gallery, rawNotes, allStarsRaw] = await Promise.all([
       getLiveMap(),
       db.qAll(`
-        SELECT id, term, meaning, category, example, author_nick, created_at
+        SELECT id, term, meaning, category, example, author_nick, member_verified, created_at
         FROM memes WHERE star_slug = ? AND status = 'approved'
         ORDER BY id DESC LIMIT 100
       `, cleanSlug),
       db.qAll(`
         SELECT id, title, platform, url, cover_url, duration, tags, featured, author_nick,
-               bvid, description, play_count, pub_ts, source, created_at
+               bvid, description, play_count, pub_ts, source, member_verified, created_at
         FROM clips WHERE star_slug = ? AND status = 'approved'
         ORDER BY featured DESC, COALESCE(NULLIF(pub_ts, 0), created_at) DESC, play_count DESC LIMIT 200
       `, cleanSlug),
       db.qAll(`
-        SELECT id, kind, title, image_url, aspect, tags, author_nick, source_url, downloads, likes, created_at
+        SELECT id, kind, title, image_url, aspect, tags, author_nick, source_url, downloads, likes, member_verified, created_at
         FROM gallery_items WHERE star_slug = ? AND status = 'approved'
         ORDER BY created_at DESC LIMIT 120
       `, cleanSlug),
       db.qAll(`
-        SELECT id, nick, huya_uid, content, pinned, likes, created_at
+        SELECT id, nick, content, pinned, likes, member_verified, created_at
         FROM wall_notes WHERE star_slug = ? AND status = 'approved'
         ORDER BY pinned DESC, created_at DESC LIMIT 100
       `, cleanSlug),
@@ -1034,12 +1429,9 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
     ]);
 
     const star = serializeStarProfile(row, byRoom.get(String(row.room_id)));
-    const notes = await Promise.all(rawNotes.map(async (n) => {
-      let chatCount = 0;
-      if (n.huya_uid && getUserChatCountInRoom) {
-        try { chatCount = Number(await getUserChatCountInRoom(String(n.huya_uid), String(row.room_id))) || 0; } catch {}
-      }
-      return { ...n, verified_chats: chatCount };
+    const notes = rawNotes.map((n) => ({
+      ...n,
+      member_verified: Number(n.member_verified) === 1 ? 1 : 0,
     }));
 
     const allStars = allStarsRaw.map((s) => ({
@@ -1622,7 +2014,7 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
       db.qAll("SELECT star_slug, COUNT(*) AS c FROM clips WHERE status = 'approved' GROUP BY star_slug"),
       db.qAll(
         `SELECT id, star_slug, title, platform, url, cover_url, duration, tags, featured, author_nick,
-                bvid, description, play_count, pub_ts, source, created_at
+                bvid, description, play_count, pub_ts, source, member_verified, created_at
          FROM clips WHERE ${whereSql}
          ORDER BY ${orderSql}
          LIMIT ? OFFSET ?`,
@@ -1673,7 +2065,6 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
 
   // ---------- HTTP 路由分发（返回 true 表示已处理） ----------
   async function handleRequest(req, res, url, pathname, sendJson) {
-    if (req.method === 'POST') invalidateHomeCache();
     if (pathname === '/api/bili-cover') {
       if (req.method !== 'GET' && req.method !== 'HEAD') {
         sendJson(res, 405, { error: 'method not allowed' });
@@ -1702,11 +2093,538 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
       return true;
     }
 
-    if (!pathname.startsWith('/api/cosmos') && !pathname.startsWith('/api/admin')) {
+    // /api/member/ledger 由 server.mjs 处理
+    if (pathname === '/api/member/ledger') {
       return false;
     }
 
+    if (!pathname.startsWith('/api/cosmos') && !pathname.startsWith('/api/admin') && !pathname.startsWith('/api/member')) {
+      return false;
+    }
+
+    if (req.method === 'POST' && (pathname.startsWith('/api/member/') || pathname.startsWith('/api/admin/'))) {
+      if (!verifySameOriginPost(req, res, sendJson)) return true;
+    }
+
     const ip = getClientIp(req);
+
+    try {
+    // ===== 独立水友账号接口（/api/member/*） =====
+    if (pathname === '/api/member/captcha' && req.method === 'GET') {
+      if (!checkRateLimit(ip, 'member_captcha', 30, 60 * 1000)) {
+        sendJson(res, 429, { error: '请求过于频繁，请稍后再试' });
+        return true;
+      }
+      sendJson(res, 200, createCaptcha());
+      return true;
+    }
+
+    if (pathname === '/api/member/register' && req.method === 'POST') {
+      const { ipHash, ban } = await checkIpBanned(ip);
+      if (ban) {
+        sendJson(res, 403, { error: '当前网络已被临时限制操作' });
+        return true;
+      }
+      const body = await readJsonBody(req, 16 * 1024);
+      if (body.website && String(body.website).trim() !== '') {
+        sendJson(res, 400, { error: '请求异常，请刷新重试' });
+        return true;
+      }
+      if (!consumeCaptcha(body.captcha_id, body.captcha_answer)) {
+        sendJson(res, 400, { error: '验证码错误或已过期，请刷新重试' });
+        return true;
+      }
+      const uCheck = normalizeMemberUsername(body.username);
+      if (!uCheck.ok) { sendJson(res, 400, { error: uCheck.error }); return true; }
+      const pCheck = validateMemberPassword(body.password);
+      if (!pCheck.ok) { sendJson(res, 400, { error: pCheck.error }); return true; }
+
+      const nowMs = Date.now();
+      const cntRow = await db.qGet(
+        'SELECT COUNT(*) AS c FROM member_users WHERE ip_hash = ? AND created_at >= ?',
+        ipHash,
+        nowMs - 24 * 3600 * 1000
+      );
+      if (Number(cntRow && cntRow.c) >= 5) {
+        sendJson(res, 429, { error: '当前网络 24 小时内注册数量已达上限，请明天再试' });
+        return true;
+      }
+
+      const displayName = safeStr(body.display_name || uCheck.username, 24) || uCheck.username;
+      const pwHash = await hashPassword(pCheck.password);
+      let created;
+      try {
+        created = await db.qGet(
+          `INSERT INTO member_users (
+             username, username_lower, display_name, password_hash,
+             huya_uid, huya_nick, huya_avatar, bound_at,
+             leaderboard_visibility, profile_public, disabled,
+             ip_hash, created_at, last_login_at, updated_at
+           ) VALUES (?, ?, ?, ?, NULL, '', '', 0, 'anonymous', 0, 0, ?, ?, ?, ?)
+           RETURNING id, username, display_name, huya_uid, huya_nick, huya_avatar, bound_at,
+                     leaderboard_visibility, profile_public, created_at, last_login_at`,
+          uCheck.username, uCheck.username_lower, displayName, pwHash, ipHash, nowMs, nowMs, nowMs
+        );
+      } catch (e) {
+        if (e && e.code === '23505') {
+          sendJson(res, 409, { error: '该用户名已被注册，请换一个试试' });
+          return true;
+        }
+        throw e;
+      }
+      const token = crypto.randomBytes(32).toString('hex');
+      await db.qRun(
+        'INSERT INTO member_sessions (token, member_id, expires_at, created_at) VALUES (?, ?, ?, ?)',
+        token, created.id, nowMs + MEMBER_SESSION_TTL_MS, nowMs
+      );
+      const cookie = buildCookie('nn_member_sid', token, Math.floor(MEMBER_SESSION_TTL_MS / 1000), req);
+      sendJson(res, 200, { ok: true, member: sanitizeMember(created) }, { 'Set-Cookie': cookie });
+      return true;
+    }
+
+    if (pathname === '/api/member/login' && req.method === 'POST') {
+      if (!checkRateLimit(ip, 'member_login', 15, 10 * 60 * 1000)) {
+        sendJson(res, 429, { error: '登录尝试过多，请 10 分钟后再试' });
+        return true;
+      }
+      const body = await readJsonBody(req, 16 * 1024);
+      const rawUser = String(body.username || '').normalize('NFKC').replace(MEMBER_CTRL_RE, '').trim();
+      const userLower = rawUser.toLowerCase();
+      const password = String(body.password || '');
+      if (!userLower || !password) {
+        sendJson(res, 400, { error: '请输入用户名和密码' });
+        return true;
+      }
+      const user = await db.qGet('SELECT * FROM member_users WHERE username_lower = ?', userLower);
+      if (!user) {
+        sendJson(res, 401, { error: '用户名或密码错误' });
+        return true;
+      }
+      const okPw = await verifyPassword(password, user.password_hash);
+      if (!okPw) {
+        sendJson(res, 401, { error: '用户名或密码错误' });
+        return true;
+      }
+      if (Number(user.disabled)) {
+        sendJson(res, 403, { error: '该账号已被管理员停用' });
+        return true;
+      }
+      const token = crypto.randomBytes(32).toString('hex');
+      const nowMs = Date.now();
+      await db.qRun(
+        'INSERT INTO member_sessions (token, member_id, expires_at, created_at) VALUES (?, ?, ?, ?)',
+        token, user.id, nowMs + MEMBER_SESSION_TTL_MS, nowMs
+      );
+      await db.qRun('UPDATE member_users SET last_login_at = ? WHERE id = ?', nowMs, user.id);
+      const cookie = buildCookie('nn_member_sid', token, Math.floor(MEMBER_SESSION_TTL_MS / 1000), req);
+      sendJson(res, 200, { ok: true, member: sanitizeMember({ ...user, last_login_at: nowMs }) }, { 'Set-Cookie': cookie });
+      return true;
+    }
+
+    if (pathname === '/api/member/logout' && req.method === 'POST') {
+      const cookies = parseCookies(req);
+      const token = String(cookies.nn_member_sid || '').trim();
+      if (token && token.length >= 20) {
+        try { await db.qRun('DELETE FROM member_sessions WHERE token = ?', token); } catch {}
+      }
+      const cookie = buildCookie('nn_member_sid', '', 0, req);
+      sendJson(res, 200, { ok: true }, { 'Set-Cookie': cookie });
+      return true;
+    }
+
+    if (pathname === '/api/member/me' && req.method === 'GET') {
+      const [member, admin, policy] = await Promise.all([
+        getMemberFromReq(req),
+        getAdminFromReq(req),
+        getRevenuePolicy(),
+      ]);
+      sendJson(res, 200, {
+        logged_in: Boolean(member),
+        member: member ? sanitizeMember(member) : null,
+        is_super_admin: Boolean(admin && admin.role === 'super_admin'),
+        is_admin: Boolean(admin),
+        revenue_policy: policy,
+      });
+      return true;
+    }
+
+    if (pathname === '/api/member/password' && req.method === 'POST') {
+      const member = await getMemberFromReq(req);
+      if (!member) { sendJson(res, 401, { error: '请先登录水友账号' }); return true; }
+      if (!checkRateLimit(`m:${member.id}`, 'member_password', 10, 10 * 60 * 1000)) {
+        sendJson(res, 429, { error: '操作过于频繁，请稍后再试' });
+        return true;
+      }
+      const body = await readJsonBody(req, 16 * 1024);
+      const oldPw = String(body.old_password || '');
+      const pCheck = validateMemberPassword(body.new_password);
+      if (!pCheck.ok) { sendJson(res, 400, { error: pCheck.error }); return true; }
+      const row = await db.qGet('SELECT password_hash FROM member_users WHERE id = ?', member.id);
+      if (!row || !(await verifyPassword(oldPw, row.password_hash))) {
+        sendJson(res, 400, { error: '原密码不正确' });
+        return true;
+      }
+      const nextHash = await hashPassword(pCheck.password);
+      await db.qRun('UPDATE member_users SET password_hash = ?, updated_at = ? WHERE id = ?', nextHash, Date.now(), member.id);
+      await db.qRun('DELETE FROM member_sessions WHERE member_id = ? AND token <> ?', member.id, member.token);
+      sendJson(res, 200, { ok: true });
+      return true;
+    }
+
+    if (pathname === '/api/member/delete' && req.method === 'POST') {
+      const member = await getMemberFromReq(req);
+      if (!member) { sendJson(res, 401, { error: '请先登录水友账号' }); return true; }
+      if (!checkRateLimit(ip, 'member_delete', 5, 10 * 60 * 1000)) {
+        sendJson(res, 429, { error: '操作过于频繁，请稍后再试' });
+        return true;
+      }
+      const body = await readJsonBody(req, 16 * 1024);
+      const pw = String(body.password || '');
+      const row = await db.qGet('SELECT password_hash FROM member_users WHERE id = ?', member.id);
+      if (!row || !(await verifyPassword(pw, row.password_hash))) {
+        sendJson(res, 400, { error: '密码验证失败' });
+        return true;
+      }
+      await db.qRun('DELETE FROM member_users WHERE id = ?', member.id);
+      invalidatePrivacyState({ clearHome: true });
+      const cookie = buildCookie('nn_member_sid', '', 0, req);
+      sendJson(res, 200, { ok: true }, { 'Set-Cookie': cookie });
+      return true;
+    }
+
+    // ===== 6 位弹幕反向认证绑定与防劫持找回密码 =====
+    if (pathname === '/api/member/huya/bind/start' && req.method === 'POST') {
+      const member = await getMemberFromReq(req);
+      if (!member) { sendJson(res, 401, { error: '请先登录水友账号' }); return true; }
+      if (!checkRateLimit(`m:${member.id}`, 'member_bind_start', 5, 10 * 60 * 1000)) {
+        sendJson(res, 429, { error: '获取验证码太频繁，请稍后再试' });
+        return true;
+      }
+      if (member.huya_uid) {
+        sendJson(res, 409, { error: '已绑定虎牙账号，如需换绑请先解绑' });
+        return true;
+      }
+      const nowMs = Date.now();
+      const expiresAt = nowMs + HUYA_CODE_TTL_MS;
+      await db.qRun(
+        "UPDATE member_huya_codes SET used_at = ? WHERE member_id = ? AND purpose = 'bind' AND used_at = 0",
+        nowMs, member.id
+      );
+      let code = '';
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const candidate = String(crypto.randomInt(100000, 1000000));
+        try {
+          await db.qRun(
+            `INSERT INTO member_huya_codes (member_id, purpose, code, target_huya_uid, challenge_token_hash, expires_at, used_at, created_at)
+             VALUES (?, 'bind', ?, '', '', ?, 0, ?)`,
+            member.id, candidate, expiresAt, nowMs
+          );
+          code = candidate;
+          break;
+        } catch (e) {
+          if (!(e && e.code === '23505')) throw e;
+        }
+      }
+      if (!code) {
+        sendJson(res, 500, { error: '生成口令失败，请稍后重试' });
+        return true;
+      }
+      const { rooms, collector_degraded } = await getBindRoomsAndHealth();
+      sendJson(res, 200, {
+        ok: true,
+        code,
+        code_text: `牛牛认证 ${code}`,
+        expires_at: expiresAt,
+        rooms,
+        collector_degraded,
+      });
+      return true;
+    }
+
+    if (pathname === '/api/member/huya/bind/verify' && req.method === 'POST') {
+      const member = await getMemberFromReq(req);
+      if (!member) { sendJson(res, 401, { error: '请先登录水友账号' }); return true; }
+      if (!checkRateLimit(`m:${member.id}`, 'member_bind_verify', 40, 2 * 60 * 1000)) {
+        sendJson(res, 429, { error: '核验过于频繁，请稍后再试' });
+        return true;
+      }
+      const codeRow = await db.qGet(
+        `SELECT id, code, created_at, expires_at
+         FROM member_huya_codes
+         WHERE member_id = ? AND purpose = 'bind' AND used_at = 0
+         ORDER BY created_at DESC LIMIT 1`,
+        member.id
+      );
+      const nowMs = Date.now();
+      if (!codeRow || Number(codeRow.expires_at) < nowMs) {
+        sendJson(res, 200, { ok: false, status: 'expired' });
+        return true;
+      }
+      const re = `^\\s*牛牛认证\\s*${codeRow.code}[\\s[:punct:]！。？，、~～!?.]*$`;
+      const match = await db.qGet(
+        `SELECT c.uid,
+                COALESCE(NULLIF(u.nick, ''), NULLIF(c.nick, ''), '虎牙水友') AS nick,
+                COALESCE(NULLIF(u.avatar, ''), c.avatar, '') AS avatar
+         FROM chats c
+         LEFT JOIN users u ON u.uid = c.uid
+         WHERE c.uid ~ '^[1-9][0-9]{4,20}$'
+           AND c.ts >= ? AND c.ts <= ?
+           AND c.content ~ ?
+         ORDER BY c.ts ASC, c.id ASC
+         LIMIT 1`,
+        Number(codeRow.created_at) - 2000,
+        Number(codeRow.expires_at),
+        re
+      );
+      if (!match) {
+        sendJson(res, 200, { ok: true, status: 'pending', expires_at: Number(codeRow.expires_at) });
+        return true;
+      }
+      let updatedMember;
+      try {
+        updatedMember = await db.withTx(async (tx) => {
+          const used = await tx.qGet(
+            'UPDATE member_huya_codes SET used_at = ? WHERE id = ? AND used_at = 0 AND expires_at >= ? RETURNING id',
+            nowMs, codeRow.id, nowMs
+          );
+          if (!used) return { expired: true };
+          const row = await tx.qGet(
+            `UPDATE member_users
+             SET huya_uid = ?, huya_nick = ?, huya_avatar = ?, bound_at = ?, updated_at = ?
+             WHERE id = ?
+             RETURNING id, username, display_name, huya_uid, huya_nick, huya_avatar, bound_at,
+                       leaderboard_visibility, profile_public, created_at, last_login_at`,
+            String(match.uid), String(match.nick || '虎牙水友'), String(match.avatar || ''), nowMs, nowMs, member.id
+          );
+          return { member: row };
+        });
+      } catch (e) {
+        if (e && e.code === '23505') {
+          sendJson(res, 409, { error: '该虎牙账号已被其他水友绑定', code: 'HUYA_UID_TAKEN' });
+          return true;
+        }
+        throw e;
+      }
+      if (updatedMember && updatedMember.expired) {
+        sendJson(res, 200, { ok: false, status: 'expired' });
+        return true;
+      }
+      invalidatePrivacyState({ clearHome: true });
+      sendJson(res, 200, { ok: true, status: 'bound', member: sanitizeMember(updatedMember.member) });
+      return true;
+    }
+
+    if (pathname === '/api/member/huya/unbind' && req.method === 'POST') {
+      const member = await getMemberFromReq(req);
+      if (!member) { sendJson(res, 401, { error: '请先登录水友账号' }); return true; }
+      if (!member.huya_uid) { sendJson(res, 400, { error: '当前账号尚未绑定虎牙账号' }); return true; }
+      if (!checkRateLimit(`m:${member.id}`, 'member_unbind', 5, 10 * 60 * 1000)) {
+        sendJson(res, 429, { error: '操作过于频繁，请稍后再试' });
+        return true;
+      }
+      const body = await readJsonBody(req, 16 * 1024);
+      const pw = String(body.password || '');
+      const row = await db.qGet('SELECT password_hash FROM member_users WHERE id = ?', member.id);
+      if (!row || !(await verifyPassword(pw, row.password_hash))) {
+        sendJson(res, 400, { error: '密码不正确' });
+        return true;
+      }
+      const updated = await db.qGet(
+        `UPDATE member_users
+         SET huya_uid = NULL, huya_nick = '', huya_avatar = '', bound_at = 0,
+             leaderboard_visibility = 'anonymous', profile_public = 0, updated_at = ?
+         WHERE id = ?
+         RETURNING id, username, display_name, huya_uid, huya_nick, huya_avatar, bound_at,
+                   leaderboard_visibility, profile_public, created_at, last_login_at`,
+        Date.now(), member.id
+      );
+      invalidatePrivacyState({ clearHome: true });
+      sendJson(res, 200, { ok: true, member: sanitizeMember(updated) });
+      return true;
+    }
+
+    if (pathname === '/api/member/password/reset/start' && req.method === 'POST') {
+      if (!checkRateLimit(ip, 'member_reset_start', 5, 10 * 60 * 1000)) {
+        sendJson(res, 429, { error: '操作过于频繁，请稍后再试' });
+        return true;
+      }
+      const body = await readJsonBody(req, 16 * 1024);
+      const identifier = String(body.identifier || '').normalize('NFKC').replace(MEMBER_CTRL_RE, '').trim();
+      if (!identifier) {
+        sendJson(res, 400, { error: '请输入用户名或已绑定的虎牙 UID' });
+        return true;
+      }
+      const user = await db.qGet(
+        'SELECT id, username, huya_uid, disabled FROM member_users WHERE (username_lower = ? OR huya_uid = ?) AND disabled = 0 LIMIT 1',
+        identifier.toLowerCase(),
+        identifier
+      );
+      if (!user || !user.huya_uid) {
+        sendJson(res, 200, {
+          ok: false,
+          error: '若该账号存在且已绑定虎牙，将生成重置口令；未绑定虎牙暂不支持自助找回',
+        });
+        return true;
+      }
+      const nowMs = Date.now();
+      const recentCode = await db.qGet(
+        `SELECT id, created_at FROM member_huya_codes
+         WHERE member_id = ? AND purpose = 'reset_pw' AND used_at = 0
+         ORDER BY created_at DESC LIMIT 1`,
+        user.id
+      );
+      if (recentCode && (nowMs - Number(recentCode.created_at)) < HUYA_RESET_COOLDOWN_MS) {
+        sendJson(res, 429, { error: '请等待 60 秒后再重新生成重置口令' });
+        return true;
+      }
+      await db.qRun(
+        "UPDATE member_huya_codes SET used_at = ? WHERE member_id = ? AND purpose = 'reset_pw' AND used_at = 0",
+        nowMs, user.id
+      );
+      const resetToken = crypto.randomBytes(32).toString('hex');
+      const tokenHash = crypto.createHash('sha256').update(resetToken).digest('hex');
+      const expiresAt = nowMs + HUYA_CODE_TTL_MS;
+      let code = '';
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const candidate = String(crypto.randomInt(100000, 1000000));
+        try {
+          await db.qRun(
+            `INSERT INTO member_huya_codes (member_id, purpose, code, target_huya_uid, challenge_token_hash, expires_at, used_at, created_at)
+             VALUES (?, 'reset_pw', ?, ?, ?, ?, 0, ?)`,
+            user.id, candidate, String(user.huya_uid), tokenHash, expiresAt, nowMs
+          );
+          code = candidate;
+          break;
+        } catch (e) {
+          if (!(e && e.code === '23505')) throw e;
+        }
+      }
+      if (!code) {
+        sendJson(res, 500, { error: '生成重置口令失败，请稍后重试' });
+        return true;
+      }
+      const { rooms, collector_degraded } = await getBindRoomsAndHealth();
+      const resetCookie = buildCookie('nn_reset_tok', resetToken, Math.floor(HUYA_CODE_TTL_MS / 1000), req, '/api/member/password/reset');
+      sendJson(res, 200, {
+        ok: true,
+        code,
+        code_text: `牛牛改密 ${code}`,
+        expires_at: expiresAt,
+        rooms,
+        collector_degraded,
+      }, { 'Set-Cookie': resetCookie });
+      return true;
+    }
+
+    if (pathname === '/api/member/password/reset/confirm' && req.method === 'POST') {
+      if (!checkRateLimit(ip, 'member_reset_confirm', 10, 10 * 60 * 1000)) {
+        sendJson(res, 429, { error: '操作过于频繁，请稍后再试' });
+        return true;
+      }
+      const cookies = parseCookies(req);
+      const resetToken = String(cookies.nn_reset_tok || '').trim();
+      if (!resetToken || resetToken.length < 32) {
+        sendJson(res, 403, { error: '重置会话已失效或非发起设备，请重新发起找回密码', code: 'INVALID_RESET_TOKEN' });
+        return true;
+      }
+      const body = await readJsonBody(req, 16 * 1024);
+      const identifier = String(body.identifier || '').normalize('NFKC').replace(MEMBER_CTRL_RE, '').trim();
+      const pCheck = validateMemberPassword(body.new_password);
+      if (!identifier) { sendJson(res, 400, { error: '请输入用户名或已绑定的虎牙 UID' }); return true; }
+      if (!pCheck.ok) { sendJson(res, 400, { error: pCheck.error }); return true; }
+
+      const tokenHash = crypto.createHash('sha256').update(resetToken).digest('hex');
+      const codeRow = await db.qGet(
+        `SELECT c.id, c.member_id, c.code, c.target_huya_uid, c.created_at, c.expires_at,
+                u.username, u.username_lower, u.huya_uid, u.disabled
+         FROM member_huya_codes c
+         JOIN member_users u ON u.id = c.member_id
+         WHERE c.purpose = 'reset_pw'
+           AND c.used_at = 0
+           AND c.challenge_token_hash = ?
+           AND u.disabled = 0
+         ORDER BY c.created_at DESC LIMIT 1`,
+        tokenHash
+      );
+      if (!codeRow) {
+        sendJson(res, 403, { error: '重置会话已失效或非发起设备，请重新发起找回密码', code: 'INVALID_RESET_TOKEN' });
+        return true;
+      }
+      const idLower = identifier.toLowerCase();
+      if (String(codeRow.username_lower) !== idLower && String(codeRow.huya_uid || '') !== identifier) {
+        sendJson(res, 403, { error: '重置会话已失效或非发起设备，请重新发起找回密码', code: 'INVALID_RESET_TOKEN' });
+        return true;
+      }
+      const nowMs = Date.now();
+      if (Number(codeRow.expires_at) < nowMs) {
+        sendJson(res, 200, { ok: false, status: 'expired' });
+        return true;
+      }
+      const re = `^\\s*牛牛改密\\s*${codeRow.code}[\\s[:punct:]！。？，、~～!?.]*$`;
+      const match = await db.qGet(
+        `SELECT c.id
+         FROM chats c
+         WHERE c.uid = ?
+           AND c.ts >= ? AND c.ts <= ?
+           AND c.content ~ ?
+         ORDER BY c.ts ASC, c.id ASC
+         LIMIT 1`,
+        String(codeRow.target_huya_uid),
+        Number(codeRow.created_at) - 2000,
+        Number(codeRow.expires_at),
+        re
+      );
+      if (!match) {
+        sendJson(res, 200, { ok: false, status: 'pending', expires_at: Number(codeRow.expires_at) });
+        return true;
+      }
+      const nextHash = await hashPassword(pCheck.password);
+      const txRes = await db.withTx(async (tx) => {
+        const used = await tx.qGet(
+          'UPDATE member_huya_codes SET used_at = ? WHERE id = ? AND used_at = 0 AND expires_at >= ? RETURNING id',
+          nowMs, codeRow.id, nowMs
+        );
+        if (!used) return { expired: true };
+        await tx.qRun('UPDATE member_users SET password_hash = ?, updated_at = ? WHERE id = ?', nextHash, nowMs, codeRow.member_id);
+        await tx.qRun('DELETE FROM member_sessions WHERE member_id = ?', codeRow.member_id);
+        return { ok: true };
+      });
+      if (txRes && txRes.expired) {
+        sendJson(res, 200, { ok: false, status: 'expired' });
+        return true;
+      }
+      const clearResetCookie = buildCookie('nn_reset_tok', '', 0, req, '/api/member/password/reset');
+      sendJson(res, 200, { ok: true, status: 'reset', username: String(codeRow.username) }, { 'Set-Cookie': clearResetCookie });
+      return true;
+    }
+
+    if (pathname === '/api/member/privacy' && req.method === 'POST') {
+      const member = await getMemberFromReq(req);
+      if (!member) { sendJson(res, 401, { error: '请先登录水友账号' }); return true; }
+      if (!member.huya_uid) { sendJson(res, 400, { error: '请先绑定虎牙账号后再设置隐私偏好' }); return true; }
+      if (!checkRateLimit(`m:${member.id}`, 'member_privacy', 30, 10 * 60 * 1000)) {
+        sendJson(res, 429, { error: '操作过于频繁，请稍后再试' });
+        return true;
+      }
+      const body = await readJsonBody(req, 16 * 1024);
+      const vis = String(body.leaderboard_visibility || '');
+      if (!['anonymous', 'masked', 'public'].includes(vis)) {
+        sendJson(res, 400, { error: '无效的榜单展示选项' });
+        return true;
+      }
+      const profilePublic = body.profile_public ? 1 : 0;
+      const updated = await db.qGet(
+        `UPDATE member_users
+         SET leaderboard_visibility = ?, profile_public = ?, updated_at = ?
+         WHERE id = ?
+         RETURNING id, username, display_name, huya_uid, huya_nick, huya_avatar, bound_at,
+                   leaderboard_visibility, profile_public, created_at, last_login_at`,
+        vis, profilePublic, Date.now(), member.id
+      );
+      invalidatePrivacyState({ clearHome: true });
+      sendJson(res, 200, { ok: true, member: sanitizeMember(updated) });
+      return true;
+    }
 
     // ===== 公开接口 =====
     if (pathname === '/api/cosmos/home' && req.method === 'GET') {
@@ -1768,9 +2686,14 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
         return true;
       }
       const body = await readJsonBody(req, 64 * 1024);
+      const member = await getMemberFromReq(req);
+      const memberId = member ? member.id : 0;
+      const memberVerified = (member && member.huya_uid) ? 1 : 0;
       const slug = safeStr(body.star_slug, 32).toLowerCase();
-      const nick = safeStr(body.nick, 24);
-      const huyaUid = safeStr(body.huya_uid, 32).replace(/[^\d]/g, '');
+      const nick = memberVerified === 1
+        ? safeStr(member.huya_nick || member.display_name || member.username, 24)
+        : safeStr(body.nick, 24);
+      const huyaUid = memberVerified === 1 ? String(member.huya_uid) : '';
       const content = safeStr(body.content, 240);
       if (!STAR_BY_SLUG.has(slug)) { sendJson(res, 400, { error: '无效的主播星球' }); return true; }
       if (!nick || nick.length < 1) { sendJson(res, 400, { error: '请填写你的昵称' }); return true; }
@@ -1778,10 +2701,11 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
       const safeCheck = checkSubmissionSafety([nick, content], { allowUrl: false });
       if (!safeCheck.ok) { sendJson(res, 400, { error: safeCheck.error }); return true; }
       const info = await db.qRun(`
-        INSERT INTO wall_notes (star_slug, nick, huya_uid, content, pinned, likes, status, ip_hash, created_at)
-        VALUES (?, ?, ?, ?, 0, 0, 'approved', ?, ?) RETURNING id
-      `, slug, nick, huyaUid, content, ipHash, Date.now());
-      sendJson(res, 201, { ok: true, id: Number(info.lastInsertRowid), status: 'approved', message: '留言已发布，已立刻挂上应援墙！' });
+        INSERT INTO wall_notes (star_slug, nick, huya_uid, content, pinned, likes, status, ip_hash, member_id, member_verified, created_at)
+        VALUES (?, ?, ?, ?, 0, 0, 'approved', ?, ?, ?, ?) RETURNING id
+      `, slug, nick, huyaUid, content, ipHash, memberId, memberVerified, Date.now());
+      invalidateHomeCache();
+      sendJson(res, 201, { ok: true, id: Number(info.lastInsertRowid), status: 'approved', member_verified: memberVerified, message: '留言已发布，已立刻挂上应援墙！' });
       return true;
     }
 
@@ -1796,21 +2720,27 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
         return true;
       }
       const body = await readJsonBody(req, 64 * 1024);
+      const member = await getMemberFromReq(req);
+      const memberId = member ? member.id : 0;
+      const memberVerified = (member && member.huya_uid) ? 1 : 0;
       const slug = safeStr(body.star_slug, 32).toLowerCase();
       const term = safeStr(body.term, 40);
       const meaning = safeStr(body.meaning, 260);
       const category = safeStr(body.category || '弹幕黑话', 20) || '弹幕黑话';
       const example = safeStr(body.example, 160);
-      const authorNick = safeStr(body.author_nick || '匿名水友', 24) || '匿名水友';
+      const authorNick = memberVerified === 1
+        ? safeStr(member.huya_nick || member.display_name || member.username, 24)
+        : (safeStr(body.author_nick || '匿名水友', 24) || '匿名水友');
       if (!STAR_BY_SLUG.has(slug)) { sendJson(res, 400, { error: '无效的主播星球' }); return true; }
       if (!term || !meaning) { sendJson(res, 400, { error: '请填写梗名和解释' }); return true; }
       const safeCheck = checkSubmissionSafety([term, meaning, example, authorNick], { allowUrl: false });
       if (!safeCheck.ok) { sendJson(res, 400, { error: safeCheck.error }); return true; }
       const info = await db.qRun(`
-        INSERT INTO memes (star_slug, term, meaning, category, example, author_nick, status, ip_hash, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, 'approved', ?, ?) RETURNING id
-      `, slug, term, meaning, category, example, authorNick, ipHash, Date.now());
-      sendJson(res, 201, { ok: true, id: Number(info.lastInsertRowid), status: 'approved', message: '新梗已发布，已立刻收录到梗百科！' });
+        INSERT INTO memes (star_slug, term, meaning, category, example, author_nick, status, ip_hash, member_id, member_verified, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, 'approved', ?, ?, ?, ?) RETURNING id
+      `, slug, term, meaning, category, example, authorNick, ipHash, memberId, memberVerified, Date.now());
+      invalidateHomeCache();
+      sendJson(res, 201, { ok: true, id: Number(info.lastInsertRowid), status: 'approved', member_verified: memberVerified, message: '新梗已发布，已立刻收录到梗百科！' });
       return true;
     }
 
@@ -1825,12 +2755,17 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
         return true;
       }
       const body = await readJsonBody(req, MAX_JSON_BODY);
+      const member = await getMemberFromReq(req);
+      const memberId = member ? member.id : 0;
+      const memberVerified = (member && member.huya_uid) ? 1 : 0;
       const slug = safeStr(body.star_slug, 32).toLowerCase();
       const title = safeStr(body.title, 80);
       const clipUrl = safeHttpUrl(body.url);
       const duration = safeStr(body.duration, 16);
       const tags = safeStr(body.tags, 60);
-      const authorNick = safeStr(body.author_nick || '匿名水友', 24) || '匿名水友';
+      const authorNick = memberVerified === 1
+        ? safeStr(member.huya_nick || member.display_name || member.username, 24)
+        : (safeStr(body.author_nick || '匿名水友', 24) || '匿名水友');
       if (!STAR_BY_SLUG.has(slug)) { sendJson(res, 400, { error: '无效的主播星球' }); return true; }
       if (!title || !clipUrl) { sendJson(res, 400, { error: '请填写切片标题与有效的 B站/抖音/虎牙 链接' }); return true; }
       const safeCheck = checkSubmissionSafety([title, tags, authorNick], { allowUrl: true });
@@ -1843,10 +2778,11 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
       }
       const platform = safeStr(body.platform, 20) || detectPlatform(clipUrl);
       const info = await db.qRun(`
-        INSERT INTO clips (star_slug, title, platform, url, cover_url, duration, tags, featured, author_nick, status, ip_hash, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, 'approved', ?, ?) RETURNING id
-      `, slug, title, platform, clipUrl, coverUrl, duration, tags, authorNick, ipHash, Date.now());
-      sendJson(res, 201, { ok: true, id: Number(info.lastInsertRowid), status: 'approved', message: '名场面切片已发布，已立刻上架！' });
+        INSERT INTO clips (star_slug, title, platform, url, cover_url, duration, tags, featured, author_nick, status, ip_hash, member_id, member_verified, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, 'approved', ?, ?, ?, ?) RETURNING id
+      `, slug, title, platform, clipUrl, coverUrl, duration, tags, authorNick, ipHash, memberId, memberVerified, Date.now());
+      invalidateHomeCache();
+      sendJson(res, 201, { ok: true, id: Number(info.lastInsertRowid), status: 'approved', member_verified: memberVerified, message: '名场面切片已发布，已立刻上架！' });
       return true;
     }
 
@@ -1861,6 +2797,9 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
         return true;
       }
       const body = await readJsonBody(req, MAX_JSON_BODY);
+      const member = await getMemberFromReq(req);
+      const memberId = member ? member.id : 0;
+      const memberVerified = (member && member.huya_uid) ? 1 : 0;
       const slug = safeStr(body.star_slug, 32).toLowerCase();
       const kindRaw = safeStr(body.kind, 20);
       const kind = ['wallpaper', 'sticker', 'fanart'].includes(kindRaw) ? kindRaw : 'wallpaper';
@@ -1868,7 +2807,9 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
       const aspectRaw = safeStr(body.aspect, 16);
       const aspect = ['desktop', 'mobile', 'square'].includes(aspectRaw) ? aspectRaw : (kind === 'sticker' ? 'square' : 'desktop');
       const tags = safeStr(body.tags, 60);
-      const authorNick = safeStr(body.author_nick || '水友投稿', 24) || '水友投稿';
+      const authorNick = memberVerified === 1
+        ? safeStr(member.huya_nick || member.display_name || member.username, 24)
+        : (safeStr(body.author_nick || '水友投稿', 24) || '水友投稿');
       const sourceUrl = safeHttpUrl(body.source_url);
       if (!STAR_BY_SLUG.has(slug)) { sendJson(res, 400, { error: '无效的主播星球' }); return true; }
       if (!title) { sendJson(res, 400, { error: '请给作品起个名字' }); return true; }
@@ -1884,10 +2825,11 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
       }
       if (!imageUrl) { sendJson(res, 400, { error: '请上传图片文件' }); return true; }
       const info = await db.qRun(`
-        INSERT INTO gallery_items (star_slug, kind, title, image_url, aspect, tags, author_nick, source_url, status, ip_hash, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'approved', ?, ?) RETURNING id
-      `, slug, kind, title, imageUrl, aspect, tags, authorNick, sourceUrl, ipHash, Date.now());
-      sendJson(res, 201, { ok: true, id: Number(info.lastInsertRowid), status: 'approved', message: '图片投稿成功，已立刻公开展示！' });
+        INSERT INTO gallery_items (star_slug, kind, title, image_url, aspect, tags, author_nick, source_url, status, ip_hash, member_id, member_verified, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'approved', ?, ?, ?, ?) RETURNING id
+      `, slug, kind, title, imageUrl, aspect, tags, authorNick, sourceUrl, ipHash, memberId, memberVerified, Date.now());
+      invalidateHomeCache();
+      sendJson(res, 201, { ok: true, id: Number(info.lastInsertRowid), status: 'approved', member_verified: memberVerified, message: '图片投稿成功，已立刻公开展示！' });
       return true;
     }
 
@@ -1900,6 +2842,7 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
       const id = Number(ml[1]);
       await db.qRun("UPDATE wall_notes SET likes = likes + 1 WHERE id = ? AND status = 'approved'", id);
       const r = await db.qGet('SELECT likes FROM wall_notes WHERE id = ?', id);
+      invalidateHomeCache();
       sendJson(res, 200, { ok: true, likes: Number(r && r.likes) || 0 });
       return true;
     }
@@ -1914,6 +2857,7 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
       const col = md[2] === 'download' ? 'downloads' : 'likes';
       await db.qRun(`UPDATE gallery_items SET ${col} = ${col} + 1 WHERE id = ? AND status = 'approved'`, id);
       const r = await db.qGet(`SELECT ${col} AS v FROM gallery_items WHERE id = ?`, id);
+      invalidateHomeCache();
       sendJson(res, 200, { ok: true, value: Number(r && r.v) || 0 });
       return true;
     }
@@ -1928,7 +2872,7 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
       const username = safeStr(body.username, 32);
       const password = String(body.password || '');
       const user = await db.qGet('SELECT * FROM admin_users WHERE username = ?', username);
-      if (!user || Number(user.disabled) || !verifyPassword(password, user.password_hash)) {
+      if (!user || Number(user.disabled) || !(await verifyPassword(password, user.password_hash))) {
         sendJson(res, 401, { error: '账号或密码错误' });
         return true;
       }
@@ -1937,8 +2881,7 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
       await db.qRun('INSERT INTO admin_sessions (token, admin_id, expires_at, created_at) VALUES (?, ?, ?, ?)', token, user.id, nowMs + SESSION_TTL_MS, nowMs);
       await db.qRun('UPDATE admin_users SET last_login_at = ? WHERE id = ?', nowMs, user.id);
       await db.qRun('DELETE FROM admin_sessions WHERE expires_at < ?', nowMs);
-      const isHttps = String(req.headers['x-forwarded-proto'] || '').includes('https');
-      const cookie = `nn_admin_sid=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}${isHttps ? '; Secure' : ''}`;
+      const cookie = buildCookie('nn_admin_sid', token, Math.floor(SESSION_TTL_MS / 1000), req);
       sendJson(res, 200, {
         ok: true,
         admin: {
@@ -1957,7 +2900,7 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
       if (admin) {
         await db.qRun('DELETE FROM admin_sessions WHERE token = ?', admin.token);
       }
-      sendJson(res, 200, { ok: true }, { 'Set-Cookie': 'nn_admin_sid=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0' });
+      sendJson(res, 200, { ok: true }, { 'Set-Cookie': buildCookie('nn_admin_sid', '', 0, req) });
       return true;
     }
 
@@ -2044,7 +2987,9 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
       const approvedCount = filt(aNotes).length + filt(aMemes).length + filt(aClips).length + filt(aGal).length;
       const [activeBans, hiddenUids, biliSync] = await Promise.all([
         db.qAll('SELECT ip_hash, reason, banned_by, expires_at, created_at FROM banned_ips WHERE expires_at > ? ORDER BY created_at DESC LIMIT 40', Date.now()),
-        db.qAll('SELECT uid, nick, reason, added_by, created_at FROM hidden_uids ORDER BY created_at DESC LIMIT 100'),
+        admin.role === 'super_admin'
+          ? db.qAll('SELECT uid, nick, reason, added_by, created_at FROM hidden_uids ORDER BY created_at DESC LIMIT 100')
+          : Promise.resolve([]),
         getBiliSyncMeta(),
       ]);
       sendJson(res, 200, {
@@ -2061,8 +3006,9 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
       return true;
     }
 
-    // 管理员隐私屏蔽名单（全站隐藏指定水友 UID 的弹幕检索、个人档案与欧非榜展示）
+    // 总站长专属：隐私屏蔽名单（全站隐藏指定水友 UID 的弹幕检索、个人档案与欧非榜展示）
     if (pathname === '/api/admin/privacy/hidden-uids' && req.method === 'POST') {
+      if (admin.role !== 'super_admin') { sendJson(res, 403, { error: '仅总站长可管理隐私屏蔽名单' }); return true; }
       const body = await readJsonBody(req, 16 * 1024);
       const uid = safeStr(body.uid, 32).replace(/[^\d]/g, '');
       const reason = safeStr(body.reason || '本人隐私隐藏申请', 100) || '本人隐私隐藏申请';
@@ -2074,20 +3020,179 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
         VALUES (?, ?, ?, ?, ?)
         ON CONFLICT (uid) DO UPDATE SET nick = EXCLUDED.nick, reason = EXCLUDED.reason, added_by = EXCLUDED.added_by, created_at = EXCLUDED.created_at
       `, uid, nick, reason, admin.display_name || admin.username, Date.now());
-      if (typeof onHiddenUidsChange === 'function') onHiddenUidsChange();
+      invalidatePrivacyState({ clearHome: true, bumpEpoch: true });
       await addAudit(admin, 'hide_uid', 'privacy', uid, `${nick || uid}: ${reason}`);
       sendJson(res, 200, { ok: true, uid, nick });
       return true;
     }
 
     if (pathname === '/api/admin/privacy/hidden-uids/remove' && req.method === 'POST') {
+      if (admin.role !== 'super_admin') { sendJson(res, 403, { error: '仅总站长可管理隐私屏蔽名单' }); return true; }
       const body = await readJsonBody(req, 16 * 1024);
       const uid = safeStr(body.uid, 32).replace(/[^\d]/g, '');
       if (!uid) { sendJson(res, 400, { error: 'uid required' }); return true; }
       await db.qRun('DELETE FROM hidden_uids WHERE uid = ?', uid);
-      if (typeof onHiddenUidsChange === 'function') onHiddenUidsChange();
+      invalidatePrivacyState({ clearHome: true, bumpEpoch: true });
       await addAudit(admin, 'unhide_uid', 'privacy', uid, '取消隐私隐藏');
       sendJson(res, 200, { ok: true });
+      return true;
+    }
+
+    // 总站长专属：全站流水隐私策略切换（admin_only ↔ bound_members）
+    if (pathname === '/api/admin/privacy/policy' && req.method === 'GET') {
+      if (admin.role !== 'super_admin') { sendJson(res, 403, { error: '仅总站长可查看全站隐私策略' }); return true; }
+      const [policy, statsRow] = await Promise.all([
+        getRevenuePolicy(),
+        db.qGet(`
+          SELECT COUNT(*) AS total_members,
+                 SUM(CASE WHEN huya_uid IS NOT NULL THEN 1 ELSE 0 END) AS bound_members,
+                 SUM(CASE WHEN huya_uid IS NOT NULL AND profile_public = 1 AND disabled = 0 THEN 1 ELSE 0 END) AS public_profiles,
+                 SUM(CASE WHEN disabled = 1 THEN 1 ELSE 0 END) AS disabled_members
+          FROM member_users
+        `),
+      ]);
+      sendJson(res, 200, {
+        policy,
+        stats: {
+          total_members: Number(statsRow && statsRow.total_members) || 0,
+          bound_members: Number(statsRow && statsRow.bound_members) || 0,
+          public_profiles: Number(statsRow && statsRow.public_profiles) || 0,
+          disabled_members: Number(statsRow && statsRow.disabled_members) || 0,
+        },
+      });
+      return true;
+    }
+
+    if (pathname === '/api/admin/privacy/policy' && req.method === 'POST') {
+      if (admin.role !== 'super_admin') { sendJson(res, 403, { error: '仅总站长可修改全站隐私策略' }); return true; }
+      const body = await readJsonBody(req, 16 * 1024);
+      const policy = String(body.policy || '');
+      if (policy !== 'admin_only' && policy !== 'bound_members') {
+        sendJson(res, 400, { error: '无效的策略值，仅支持 admin_only 或 bound_members' });
+        return true;
+      }
+      await db.qRun(
+        "INSERT INTO meta (key, value) VALUES ('privacy_revenue_policy', ?) ON CONFLICT(key) DO UPDATE SET value = EXCLUDED.value",
+        policy
+      );
+      await addAudit(admin, 'update_privacy_policy', 'privacy', 'revenue_policy', policy);
+      invalidatePrivacyState({ clearHome: true, bumpEpoch: true });
+      sendJson(res, 200, { ok: true, policy });
+      return true;
+    }
+
+    // 总站长专属：水友账号巡检与管理
+    if (pathname === '/api/admin/members' && req.method === 'GET') {
+      if (admin.role !== 'super_admin') { sendJson(res, 403, { error: '仅总站长可查看水友账号列表' }); return true; }
+      const q = safeStr(url.searchParams.get('q') || '', 40);
+      const bound = String(url.searchParams.get('bound') || 'all');
+      const page = Math.max(1, Number.parseInt(url.searchParams.get('page') || '1', 10) || 1);
+      const limit = 30;
+      const offset = (page - 1) * limit;
+
+      const where = [];
+      const params = [];
+      if (bound === 'yes') where.push('huya_uid IS NOT NULL');
+      else if (bound === 'no') where.push('huya_uid IS NULL');
+      if (q) {
+        const like = `%${q}%`;
+        where.push('(username ILIKE ? OR display_name ILIKE ? OR huya_uid ILIKE ? OR huya_nick ILIKE ?)');
+        params.push(like, like, like, like);
+      }
+      const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+      const [statsRow, totalRow, rows] = await Promise.all([
+        db.qGet(`
+          SELECT COUNT(*) AS total_members,
+                 SUM(CASE WHEN huya_uid IS NOT NULL THEN 1 ELSE 0 END) AS bound_members,
+                 SUM(CASE WHEN huya_uid IS NOT NULL AND profile_public = 1 AND disabled = 0 THEN 1 ELSE 0 END) AS public_profiles,
+                 SUM(CASE WHEN disabled = 1 THEN 1 ELSE 0 END) AS disabled_members
+          FROM member_users
+        `),
+        db.qGet(`SELECT COUNT(*) AS c FROM member_users ${whereSql}`, ...params),
+        db.qAll(
+          `SELECT id, username, display_name, huya_uid, huya_nick, huya_avatar, bound_at,
+                  leaderboard_visibility, profile_public, disabled, created_at, last_login_at, updated_at
+           FROM member_users ${whereSql}
+           ORDER BY created_at DESC LIMIT ? OFFSET ?`,
+          ...params, limit, offset
+        ),
+      ]);
+      const total = Number(totalRow && totalRow.c) || 0;
+      sendJson(res, 200, {
+        stats: {
+          total_members: Number(statsRow && statsRow.total_members) || 0,
+          bound_members: Number(statsRow && statsRow.bound_members) || 0,
+          public_profiles: Number(statsRow && statsRow.public_profiles) || 0,
+          disabled_members: Number(statsRow && statsRow.disabled_members) || 0,
+        },
+        items: rows.map((r) => ({ ...sanitizeMember(r), disabled: Number(r.disabled) === 1 })),
+        pagination: { page, limit, total, total_pages: Math.max(1, Math.ceil(total / limit)) },
+      });
+      return true;
+    }
+
+    const mam = pathname.match(/^\/api\/admin\/members\/(\d+)$/);
+    if (mam && req.method === 'POST') {
+      if (admin.role !== 'super_admin') { sendJson(res, 403, { error: '仅总站长可管理水友账号' }); return true; }
+      const targetId = Number(mam[1]);
+      const target = await db.qGet('SELECT * FROM member_users WHERE id = ?', targetId);
+      if (!target) { sendJson(res, 404, { error: '水友账号不存在' }); return true; }
+      const body = await readJsonBody(req, 16 * 1024);
+      const nowMs = Date.now();
+      const details = [];
+      let nextDisabled = Number(target.disabled) === 1 ? 1 : 0;
+      let forceUnbind = Boolean(body.force_unbind_huya);
+
+      if (typeof body.disabled === 'boolean') {
+        nextDisabled = body.disabled ? 1 : 0;
+        if (nextDisabled === 0 && target.huya_uid && !forceUnbind) {
+          const conflict = await db.qGet(
+            'SELECT id, username FROM member_users WHERE huya_uid = ? AND disabled = 0 AND id <> ? LIMIT 1',
+            String(target.huya_uid), targetId
+          );
+          if (conflict) {
+            sendJson(res, 409, { error: `该账号绑定的虎牙 UID 已被「${conflict.username}」占用，请先强制解绑后再启用` });
+            return true;
+          }
+        }
+        details.push(nextDisabled ? 'disable' : 'enable');
+      }
+
+      if (forceUnbind) {
+        details.push(`force_unbind:${target.huya_uid || 'none'}`);
+      }
+
+      let updated;
+      try {
+        updated = await db.qGet(
+          forceUnbind
+            ? `UPDATE member_users
+               SET disabled = ?, huya_uid = NULL, huya_nick = '', huya_avatar = '', bound_at = 0,
+                   leaderboard_visibility = 'anonymous', profile_public = 0, updated_at = ?
+               WHERE id = ?
+               RETURNING id, username, display_name, huya_uid, huya_nick, huya_avatar, bound_at,
+                         leaderboard_visibility, profile_public, disabled, created_at, last_login_at, updated_at`
+            : `UPDATE member_users
+               SET disabled = ?, updated_at = ?
+               WHERE id = ?
+               RETURNING id, username, display_name, huya_uid, huya_nick, huya_avatar, bound_at,
+                         leaderboard_visibility, profile_public, disabled, created_at, last_login_at, updated_at`,
+          nextDisabled, nowMs, targetId
+        );
+      } catch (e) {
+        if (e && e.code === '23505') {
+          sendJson(res, 409, { error: '该虎牙 UID 已被其他启用中的水友账号绑定' });
+          return true;
+        }
+        throw e;
+      }
+
+      if (nextDisabled === 1) {
+        await db.qRun('DELETE FROM member_sessions WHERE member_id = ?', targetId);
+      }
+      await addAudit(admin, 'update_member', 'member_user', targetId, `${target.username}: ${details.join(',') || 'noop'}`);
+      invalidatePrivacyState({ clearHome: true });
+      sendJson(res, 200, { ok: true, member: { ...sanitizeMember(updated), disabled: Number(updated.disabled) === 1 } });
       return true;
     }
 
@@ -2164,6 +3269,7 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
         return true;
       }
       await addAudit(admin, `moderate:${action}`, type, id, `${item.star_slug}: ${item.title || item.term || item.content || ''}`);
+      invalidateHomeCache();
       sendJson(res, 200, { ok: true });
       return true;
     }
@@ -2266,6 +3372,7 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
         WHERE slug = ?
       `, nextSched, nextNotices, nextPersona, nextMiles, Date.now(), slug);
       await addAudit(admin, 'update_modules', 'star', slug, Object.keys(body).join(','));
+      invalidateHomeCache();
       sendJson(res, 200, { ok: true });
       return true;
     }
@@ -2282,6 +3389,7 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
       if (body.reset === true) {
         await db.qRun('UPDATE star_profiles SET cover_url = ?, updated_at = ? WHERE slug = ?', '', Date.now(), slug);
         await addAudit(admin, 'reset_cover', 'star', slug, '恢复默认封面');
+        invalidateHomeCache();
         sendJson(res, 200, { ok: true, cover_url: defaultCover, has_custom_cover: false });
         return true;
       }
@@ -2296,6 +3404,7 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
       if (!nextUrl) { sendJson(res, 400, { error: '请选择一张有效的图片文件' }); return true; }
       await db.qRun('UPDATE star_profiles SET cover_url = ?, updated_at = ? WHERE slug = ?', nextUrl, Date.now(), slug);
       await addAudit(admin, 'update_cover', 'star', slug, nextUrl);
+      invalidateHomeCache();
       sendJson(res, 200, { ok: true, cover_url: nextUrl, has_custom_cover: true });
       return true;
     }
@@ -2334,6 +3443,7 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
         WHERE slug = ?
       `, tagline, bio, scheduleText, announcement, tagsJson, coverUrl, Date.now(), slug);
       await addAudit(admin, 'update_profile', 'star', slug, bio.slice(0, 60));
+      invalidateHomeCache();
       sendJson(res, 200, { ok: true });
       return true;
     }
@@ -2358,6 +3468,7 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
           VALUES (?, ?, ?, ?, ?, ?, 'approved', ?) RETURNING id
         `, slug, term, meaning, category, example, admin.display_name || admin.username, tsNow);
         await addAudit(admin, 'create_meme', 'meme', info.lastInsertRowid, `${slug}: ${term}`);
+        invalidateHomeCache();
         sendJson(res, 201, { ok: true, id: Number(info.lastInsertRowid) });
         return true;
       }
@@ -2381,6 +3492,7 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'approved', ?) RETURNING id
         `, slug, title, platform, clipUrl, coverUrl, duration, tags, featured, admin.display_name || admin.username, tsNow);
         await addAudit(admin, 'create_clip', 'clip', info.lastInsertRowid, `${slug}: ${title}`);
+        invalidateHomeCache();
         sendJson(res, 201, { ok: true, id: Number(info.lastInsertRowid) });
         return true;
       }
@@ -2407,6 +3519,7 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'approved', ?) RETURNING id
         `, slug, kind, title, imageUrl, aspect, tags, authorNick, sourceUrl, tsNow);
         await addAudit(admin, 'create_gallery', 'gallery', info.lastInsertRowid, `${slug} [${kind}]: ${title}`);
+        invalidateHomeCache();
         sendJson(res, 201, { ok: true, id: Number(info.lastInsertRowid), image_url: imageUrl });
         return true;
       }
@@ -2419,11 +3532,11 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
       const newPw = String(body.new_password || '');
       if (newPw.length < 6) { sendJson(res, 400, { error: '新密码至少 6 位' }); return true; }
       const row = await db.qGet('SELECT password_hash FROM admin_users WHERE id = ?', admin.id);
-      if (!row || !verifyPassword(oldPw, row.password_hash)) {
+      if (!row || !(await verifyPassword(oldPw, row.password_hash))) {
         sendJson(res, 400, { error: '原密码不正确' });
         return true;
       }
-      await db.qRun('UPDATE admin_users SET password_hash = ? WHERE id = ?', hashPassword(newPw), admin.id);
+      await db.qRun('UPDATE admin_users SET password_hash = ? WHERE id = ?', await hashPassword(newPw), admin.id);
       await addAudit(admin, 'change_password', 'admin_user', admin.id, '修改个人密码');
       sendJson(res, 200, { ok: true });
       return true;
@@ -2454,7 +3567,7 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
         const info = await db.qRun(`
           INSERT INTO admin_users (username, display_name, password_hash, role, allowed_stars, disabled, created_at)
           VALUES (?, ?, ?, ?, ?, 0, ?) RETURNING id
-        `, username, displayName, hashPassword(password), role, JSON.stringify(role === 'super_admin' ? ['*'] : allowed), Date.now());
+        `, username, displayName, await hashPassword(password), role, JSON.stringify(role === 'super_admin' ? ['*'] : allowed), Date.now());
         await addAudit(admin, 'create_admin', 'admin_user', info.lastInsertRowid, `${username} (${role})`);
         sendJson(res, 201, { ok: true, id: Number(info.lastInsertRowid) });
       } catch (e) {
@@ -2482,7 +3595,7 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
         if (body.disabled) await db.qRun('DELETE FROM admin_sessions WHERE admin_id = ?', targetId);
       }
       if (body.reset_password && String(body.reset_password).length >= 6) {
-        await db.qRun('UPDATE admin_users SET password_hash = ? WHERE id = ?', hashPassword(String(body.reset_password)), targetId);
+        await db.qRun('UPDATE admin_users SET password_hash = ? WHERE id = ?', await hashPassword(String(body.reset_password)), targetId);
         await db.qRun('DELETE FROM admin_sessions WHERE admin_id = ?', targetId);
       }
       await addAudit(admin, 'update_admin', 'admin_user', targetId, target.username);
@@ -2516,13 +3629,32 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
 
     sendJson(res, 404, { error: 'not found' });
     return true;
+    } catch (e) {
+      if (e && e.code === 'SCRYPT_BUSY') {
+        sendJson(res, 429, { error: '系统认证繁忙，请稍后再试' });
+        return true;
+      }
+      throw e;
+    }
   }
 
   function close() {
     clearTimeout(biliBootTimer);
     clearInterval(biliSyncTimer);
     clearInterval(orphanCleanTimer);
+    clearInterval(memberCleanTimer);
   }
 
-  return { handleRequest, close, syncBiliClips, recordSiteVisit };
+  return {
+    handleRequest,
+    close,
+    syncBiliClips,
+    recordSiteVisit,
+    getAdminFromReq,
+    getMemberFromReq,
+    getRevenuePolicy,
+    getMemberPrivacyMap,
+    getReplayHmacSecret,
+    invalidatePrivacyState,
+  };
 }

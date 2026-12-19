@@ -56,6 +56,10 @@
         <svg class="tn-ic" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 22h16a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v16a2 2 0 0 1-2 2zm0 0a2 2 0 0 1-2-2v-9c0-1.1.9-2 2-2h2"/><path d="M18 14h-8"/><path d="M15 18h-5"/><path d="M10 6h8v4h-8z"/></svg>
         <span>晚报</span>
       </a>
+      <a class="tn-link" href="#/me" data-nav="me">
+        <svg class="tn-ic" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+        <span>我的账本</span>
+      </a>
     </nav>
     <div class="top-right">
       <button type="button" class="kbtn" data-action="open-palette" aria-haspopup="dialog" aria-label="搜索主播、水友或弹幕">
@@ -69,21 +73,24 @@
       <button type="button" class="icon-btn top-ref" data-action="refresh" title="立即刷新数据" aria-label="立即刷新数据">
         <svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.9-3M4 4v4h4M4 13a8 8 0 0 0 14.9 3M20 20v-4h-4"/></svg>
       </button>
+      <div id="memberNavSlot" class="top-member-slot"></div>
     </div>
   </div>
 </header>
+<div id="adminViewBanner" class="admin-view-banner" hidden></div>
 <div class="progress" id="progress" aria-hidden="true"></div>
 
 <main class="wrap main">
   <div class="dc-notice-bar" role="note" aria-label="合规与隐私说明">
-    <span class="dc-notice-txt"><strong>非官方开源公益看板</strong> · 仅汇总直播间公开互动并按周期滚动清理 · 欧非榜昵称默认脱敏保护且禁止搜索引擎收录</span>
-    <a class="dc-notice-link" href="https://github.com/Soonkeira/niuniuweb/issues/new?title=%E9%9A%90%E7%A7%81%E9%9A%90%E8%97%8F%E7%94%B3%E8%AF%B7&body=%E8%AF%B7%E5%A1%AB%E5%86%99%E9%9C%80%E8%A6%81%E5%85%A8%E7%AB%99%E9%9A%90%E8%97%8F%E7%9A%84%E8%99%8E%E7%89%99%E6%95%B0%E5%AD%97%20UID%EF%BC%9A" target="_blank" rel="noopener noreferrer">不愿公开展示？24h 申请一键隐藏<svg class="ni-ico ni-ico-ur" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.8 11.2L11.2 4.8"/><path d="M5.8 4.8h5.4v5.4"/></svg></a>
+    <span class="dc-notice-txt">本站已启用默认隐私保护：未主动开启公开的水友不可被他人检索；绑定虎牙后可在 <a class="dc-notice-link" href="#/me">我的账本</a> 查看本人近 30 天记录并自主控制公开开关</span>
+    <a class="dc-notice-link" href="#/me">管理我的隐私<svg class="ni-ico ni-ico-r" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8h9"/><path d="M8.5 4l4 4-4 4"/></svg></a>
   </div>
   <div id="view"></div>
 </main>
 <div id="modalRoot"></div>
 <div id="paletteRoot"></div>
 
+<script defer src="assets/member-ui.js?v=__V_MEMBER_UI_JS__"></script>
 <script defer src="assets/app.js?v=__V_JS__"></script>
 </body>
 </html>

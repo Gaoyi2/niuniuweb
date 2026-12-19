@@ -38,10 +38,18 @@ export function normalizeChatToken(raw) {
   return s;
 }
 
+export const VERIFICATION_CHAT_SQL_REGEX = '^\\s*牛牛(?:认证|改密)\\s*\\d{4,6}(?:[^0-9]|$)';
+export const VERIFICATION_CHAT_RE = /^\s*牛牛(?:认证|改密)\s*\d{4,6}(?:[^0-9]|$)/;
+
+export function isVerificationChat(content) {
+  return VERIFICATION_CHAT_RE.test(String(content ?? ''));
+}
+
 export function extractTopKeywords(messages, topN = 3) {
   if (!Array.isArray(messages) || !messages.length) return [];
   const counts = new Map();
   for (const raw of messages) {
+    if (isVerificationChat(raw)) continue;
     const norm = normalizeChatToken(raw);
     if (!norm) continue;
     const chars = Array.from(norm);
@@ -144,7 +152,7 @@ export async function rollupDay(db, dayStr) {
     db.qAll(
       `SELECT room_id, COUNT(*) AS c,
               COUNT(DISTINCT CASE WHEN uid IS NOT NULL AND uid <> '' THEN uid END) AS u
-       FROM chats WHERE ts >= ? AND ts < ? GROUP BY room_id`,
+       FROM chats WHERE ts >= ? AND ts < ? AND content !~ '${VERIFICATION_CHAT_SQL_REGEX}' GROUP BY room_id`,
       from, to
     ),
     db.qAll(
@@ -161,7 +169,7 @@ export async function rollupDay(db, dayStr) {
     ),
     db.qAll(
       `SELECT room_id, COUNT(DISTINCT uid) AS u FROM (
-         SELECT room_id, uid FROM chats WHERE ts >= ? AND ts < ? AND uid IS NOT NULL AND uid <> ''
+         SELECT room_id, uid FROM chats WHERE ts >= ? AND ts < ? AND uid IS NOT NULL AND uid <> '' AND content !~ '${VERIFICATION_CHAT_SQL_REGEX}'
          UNION
          SELECT room_id, uid FROM gifts WHERE ts >= ? AND ts < ? AND uid IS NOT NULL AND uid <> ''
        ) AS u_all GROUP BY room_id`,
@@ -230,7 +238,7 @@ export async function rollupDay(db, dayStr) {
       }
       const msgs = chatsCnt > 0
         ? (await tx.qAll(
-            'SELECT content FROM chats WHERE room_id = ? AND ts >= ? AND ts < ? ORDER BY ts DESC LIMIT 3000',
+            `SELECT content FROM chats WHERE room_id = ? AND ts >= ? AND ts < ? AND content !~ '${VERIFICATION_CHAT_SQL_REGEX}' ORDER BY ts DESC LIMIT 3000`,
             rid, from, to
           )).map((x) => x.content)
         : [];

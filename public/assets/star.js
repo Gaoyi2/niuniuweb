@@ -255,12 +255,11 @@
       '<section class="s-sec" id="wall">' +
         '<div class="s-sec-head">' +
           '<h2 class="s-sec-title">粉丝应援留言墙 <span class="s-sec-cnt">' + d.notes.length + ' 条</span></h2>' +
-          '<span style="font-size:12px;color:var(--s-muted)">免注册留言 · 先审后发 · 填虎牙 UID 可亮活跃水友徽章</span>' +
+          '<span style="font-size:12px;color:var(--s-muted)">免注册留言 · 已认证虎牙账号自动点亮徽章</span>' +
         '</div>' +
         '<form class="wall-form" id="wallForm">' +
           '<div class="wf-row">' +
             '<input class="s-inp" name="nick" placeholder="你的昵称（必填）" maxlength="24" required>' +
-            '<input class="s-inp" name="huya_uid" placeholder="虎牙 UID（选填，自动匹配本房弹幕活跃认证）" maxlength="32">' +
           '</div>' +
           '<textarea class="s-ta" name="content" placeholder="给 ' + esc(star.name) + ' 写一句应援留言吧…" maxlength="240" required></textarea>' +
           '<div class="wf-foot">' +
@@ -269,7 +268,7 @@
           '</div>' +
         '</form>' +
         (d.notes.length ? '<div class="wall-grid">' + d.notes.map(function (n) {
-          var badge = n.verified_chats > 0 ? '<span class="note-ver">本房 ' + fmtInt(n.verified_chats) + ' 弹幕</span>' : '';
+          var badge = Number(n.member_verified) === 1 ? ' <span class="sm-verified-badge" style="display:inline-flex;align-items:center;gap:3px;padding:1px 6px;border-radius:999px;font-size:11px;font-weight:600;background:rgba(16,185,129,.12);color:#047857;border:1px solid rgba(16,185,129,.25);">✓ 已认证虎牙</span>' : '';
           return '<article class="note-card' + (n.pinned ? ' is-pin' : '') + '">' +
             '<div class="note-txt">' + (n.pinned ? '📌 ' : '') + esc(n.content) + '</div>' +
             '<div class="note-foot">' +
@@ -369,7 +368,6 @@
             body: JSON.stringify({
               star_slug: slug,
               nick: fd.get('nick'),
-              huya_uid: fd.get('huya_uid'),
               content: fd.get('content'),
             }),
           });

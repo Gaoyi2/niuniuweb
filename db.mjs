@@ -359,9 +359,56 @@ export async function initPgSchema(db, opts = {}) {
       PRIMARY KEY (day, visitor_hash)
     );
 
+    CREATE TABLE IF NOT EXISTS member_users (
+      id BIGSERIAL PRIMARY KEY,
+      username TEXT NOT NULL,
+      username_lower TEXT NOT NULL UNIQUE,
+      display_name TEXT NOT NULL DEFAULT '',
+      password_hash TEXT NOT NULL,
+      huya_uid TEXT,
+      huya_nick TEXT NOT NULL DEFAULT '',
+      huya_avatar TEXT NOT NULL DEFAULT '',
+      bound_at BIGINT NOT NULL DEFAULT 0,
+      leaderboard_visibility TEXT NOT NULL DEFAULT 'anonymous',
+      profile_public INTEGER NOT NULL DEFAULT 0,
+      disabled INTEGER NOT NULL DEFAULT 0,
+      ip_hash TEXT NOT NULL DEFAULT '',
+      created_at BIGINT NOT NULL,
+      last_login_at BIGINT NOT NULL DEFAULT 0,
+      updated_at BIGINT NOT NULL DEFAULT 0
+    );
+
+    CREATE TABLE IF NOT EXISTS member_sessions (
+      token TEXT PRIMARY KEY,
+      member_id BIGINT NOT NULL REFERENCES member_users(id) ON DELETE CASCADE,
+      expires_at BIGINT NOT NULL,
+      created_at BIGINT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS member_huya_codes (
+      id BIGSERIAL PRIMARY KEY,
+      member_id BIGINT NOT NULL REFERENCES member_users(id) ON DELETE CASCADE,
+      purpose TEXT NOT NULL,
+      code TEXT NOT NULL,
+      target_huya_uid TEXT NOT NULL DEFAULT '',
+      challenge_token_hash TEXT NOT NULL DEFAULT '',
+      expires_at BIGINT NOT NULL,
+      used_at BIGINT NOT NULL DEFAULT 0,
+      created_at BIGINT NOT NULL
+    );
+
     ALTER TABLE memes ADD COLUMN IF NOT EXISTS ip_hash TEXT NOT NULL DEFAULT '';
     ALTER TABLE clips ADD COLUMN IF NOT EXISTS ip_hash TEXT NOT NULL DEFAULT '';
     ALTER TABLE gallery_items ADD COLUMN IF NOT EXISTS ip_hash TEXT NOT NULL DEFAULT '';
+
+    ALTER TABLE wall_notes ADD COLUMN IF NOT EXISTS member_id BIGINT NOT NULL DEFAULT 0;
+    ALTER TABLE wall_notes ADD COLUMN IF NOT EXISTS member_verified INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE memes ADD COLUMN IF NOT EXISTS member_id BIGINT NOT NULL DEFAULT 0;
+    ALTER TABLE memes ADD COLUMN IF NOT EXISTS member_verified INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE clips ADD COLUMN IF NOT EXISTS member_id BIGINT NOT NULL DEFAULT 0;
+    ALTER TABLE clips ADD COLUMN IF NOT EXISTS member_verified INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE gallery_items ADD COLUMN IF NOT EXISTS member_id BIGINT NOT NULL DEFAULT 0;
+    ALTER TABLE gallery_items ADD COLUMN IF NOT EXISTS member_verified INTEGER NOT NULL DEFAULT 0;
   `);
 
   // ===== 3. 轻索引（始终建立） =====
@@ -379,6 +426,12 @@ export async function initPgSchema(db, opts = {}) {
     CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs(created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_banned_ips_exp ON banned_ips(expires_at);
     CREATE INDEX IF NOT EXISTS idx_site_daily_visits_day ON site_daily_visits(day);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_member_users_huya_active ON member_users(huya_uid) WHERE huya_uid IS NOT NULL AND disabled = 0;
+    CREATE INDEX IF NOT EXISTS idx_member_users_ip_created ON member_users(ip_hash, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_member_sessions_exp ON member_sessions(expires_at);
+    CREATE INDEX IF NOT EXISTS idx_member_sessions_mid ON member_sessions(member_id);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_member_huya_codes_active ON member_huya_codes(purpose, code) WHERE used_at = 0;
+    CREATE INDEX IF NOT EXISTS idx_member_huya_codes_member ON member_huya_codes(member_id, purpose, created_at DESC);
   `);
 
   if (!skipHeavyIndexes) {

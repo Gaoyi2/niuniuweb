@@ -1,0 +1,31 @@
+# Tasks
+
+## 1. 数据库结构、安全底座与策略初始化
+
+- [x] 1.1 在 `db.mjs` 的 `initPgSchema` 中新增 `member_users`（含 `username_lower UNIQUE`、部分唯一索引 `idx_member_users_huya_active WHERE huya_uid IS NOT NULL AND disabled = 0`、`ip_hash` 索引）、`member_sessions`（30 天 TTL）、`member_huya_codes`（6 位活跃唯一索引 + `challenge_token_hash`），并在 `wall_notes`/`memes`/`clips`/`gallery_items` 幂等补齐 `member_id` 与 `member_verified` 列；验证建表与重复执行幂等无报错。
+- [x] 1.2 在 `server.mjs` 与 `cosmos.mjs` 加固基础安全底座：修复 `getClientIp()` 信任反代 `X-Real-IP`/XFF 最右端并给 `rateBuckets` 加 50,000 容量上限；将 `hashPassword`/`verifyPassword` 改为异步 `crypto.scrypt` + 4 并发信号量 + 密码 6–72 字符限制；修复 `parseCookies` 畸形编码异常；为 `/api/member/*` 与 `/api/admin/*` 的 POST 增加同源 `Origin` 与 `Content-Type: application/json` 校验，HTTPS 登出 Cookie 补齐 `Secure`；移除 `cosmos.mjs#L1676` 全量 POST 清首页缓存改为按写操作精细清理。
+- [x] 1.3 在 `cosmos.mjs` 初始化 `meta.privacy_revenue_policy = 'admin_only'` 与 `meta.replay_hmac_secret`（仅不存在时写入），实现并导出 `getAdminFromReq(req)`、`getMemberFromReq(req)`、`getRevenuePolicy()` 与 `getMemberPrivacyMap()`（15s 内存缓存 + 单飞 Promise 去重 + 统一变更回调立即失效），并添加 15 分钟周期定时清理过期 `member_sessions` 与 `member_huya_codes`。
+
+## 2. 水友账号体系与防劫持 6 位弹幕反向认证 API
+
+- [x] 2.1 在 `cosmos.mjs` 实现独立水友账号接口：`GET /api/member/captcha`（内存有界算术题）、`POST /api/member/register`（免手机号、NFKC 用户名归一、DB 级 24h 单 IP 限 5 账号、算术校验 + 蜜罐）、`POST /api/member/login`（签发独立 30 天 `nn_member_sid`）、`POST /api/member/logout`（不触碰 `nn_admin_sid`）、`GET /api/member/me`（未登录恒返回 200 `{ logged_in: false }`）、`POST /api/member/password`（踢出其他设备旧会话）、`POST /api/member/delete`（验密注销并级联清理），并确保 `nn_member_sid` 访问任意 `/api/admin/*` 返回 401；同时在路由分发中显式放行 `GET /api/member/ledger`（`return false`）交给 `server.mjs`。
+- [x] 2.2 在 `cosmos.mjs` 实现防劫持 6 位弹幕绑定与改密接口：`POST /api/member/huya/bind/start`（已绑返回 409、生成全局活跃唯一 6 位 `牛牛认证` 口令 + 透传 `collector_degraded` + 推荐开播房）、`POST /api/member/huya/bind/verify`（整条弹幕精确匹配 `chats LEFT JOIN users`、校验合法数字 UID、2s 时钟容差、事务内原子核销，等待中回 200 `pending`，冲突回 409）、`POST /api/member/huya/unbind`（验密解绑并重置隐私为默认私有）、`POST /api/member/password/reset/start`（支持用户名或虎牙 UID、60s 冷却防 DoS、签发 `HttpOnly` `nn_reset_tok` 与 6 位 `牛牛改密` 口令）与 `POST /api/member/password/reset/confirm`（双重校验 `nn_reset_tok` + 发送者 `uid === target_huya_uid`、原子核销、清空全部旧会话并回显 `username`）。
+- [x] 2.3 在 `cosmos.mjs` 实现 `POST /api/member/privacy`（仅已绑水友可调用，更新 `leaderboard_visibility` 三档与 `profile_public` 并立即刷新隐私缓存与首页缓存）；改造 `wall_notes`/`memes`/`clips`/`gallery_items` 投稿接口自动写入 `member_id` 与 `member_verified`，彻底废弃游客自填 `wall_notes.huya_uid` 并从 `/api/cosmos/home` 与 `/api/cosmos/star/:slug` 移除明文 `huya_uid` 输出（同时保持游客免登录可投稿）。
+
+## 3. 严格方案 C（选项 A 无金额）、原始对象缓存与全站 Opt-In 过滤（后端）
+
+- [x] 3.1 在 `server.mjs` 实现统一 `resolveViewerContext(req)`（严格区分 `isSuperAdmin` 与分站 `editor`，仅 `super_admin` 穿透方案 C 与个人隐私）与公共验证弹幕过滤条件（覆盖 `server.mjs` 全部弹幕查询及 `rollup.mjs` `top_keyword`）；将 `overview`/`room`/`pk`/`digest` 缓存重构为「原始聚合对象缓存 + 内存按 `viewerCtx` 实时投影 + `cacheEpoch` 防在途脏写」，同步改造 `warmHotCaches()`；对 `canSeeRevenue === false` 剥离全部一/二级 ¥ 字段（含 `prev.revenue`、`growth.revenue`、`trend[].revenue`、`a_revenue`/`b_revenue`、`revenue_per_hour`、`boss_vs_staff.*.revenue`、`awards.longest_live.revenue`、`awards.top_single_gift.amount`、`awards.top_gifter.amount`、`top_gifters[].amount/spend`、`recent_gifts[].amount`），为 `overview`/`digest`/`cosmos/home` 新增并切换为按**弹幕热度**计算的 `share_pct` 与排序；将 `/api/group/gifters` 与 `/api/admin/lottery/discover`（修复 `range.to` 缓存键）收归 `super_admin` 专属（`/api/attendance` 保持不变）。
+- [x] 3.2 改造 `spending.mjs` 与 `server.mjs` 的 `/api/consumers`（去掉外层 `cachedJson`，直接基于 `consumersBaseCache` 内存投影）、`/api/consumer/:uid` 与 `GET /api/member/ledger`：非 `super_admin` 下欧非榜执行**选项 A 彻底无金额**（置空总/行/单房 ¥，仅保留匿名 `神秘水友 #N` 全局排名、`roi_pct`、`pnl_direction`、参与次数与常去主播名，`summary.luckiest`/`unluckiest` 同等匿名投影，禁用单老板筛选，非 `public` 不可被搜出；本人行高亮保留自身完整金额）；`/api/consumer/:uid` 先鉴权后查缓存/查库（未公开/`hidden_uids`/不存在统一回 403 `PRIVACY_PROTECTED`，授权时返回完整昵称）；`GET /api/member/ledger` 与 `buildUserDetail`/`buildConsumerDetail` 对 0 条近 30 天记录的已绑水友返回 200 空态而非 404。
+- [x] 3.3 改造 `server.mjs` 的 `/api/users`、`/api/chats/search`、`/api/user/:uid`、`/api/highlights`、`/api/highlights/replay` 与首页 `pulse`：`/api/users` 与 `/api/chats/search` 将 Opt-In 白名单 `uid = ANY(?)` 下推至 SQL `WHERE`（空集 0 SQL 短路返回 `opt_in_only: true` 且不返回 `has_history_matches`）；`/api/user/:uid` 先鉴权后查库（无权限统一 403）；`/api/highlights` 为每条高光签发 HMAC `replay_token`，`/api/highlights/replay` 对非 `super_admin` 强制校验令牌、`window_sec <= 120` 并补齐 `hidden_uids` 与验证弹幕过滤；`buildDigest` 补齐 `hidden_uids` 并对单人奖项匿名化；首页 `pulse` 保持全局公共脱敏并剔除验证弹幕与 `hidden_uids`。运行 `node --check` 校验全部后端模块。
+
+## 4. 前端水友中心、选项 A 无金额模式与超管后台
+
+- [x] 4.1 在首页 `/`（`cosmos.html`/`cosmos.js`）与数据中心 `/data`（`index.html`/`app.js`）顶栏新增「水友登录 / 个人中心」入口弹窗（登录 / 注册含算术校验与蜜罐 / 虎牙弹幕找回密码支持用户名或 UID 三 Tab，已登录下拉菜单直达 `/data#/me`、改密、注销与登出），在 `cosmos.html#L17` 补齐 `me` 路由跳转，并保证登录态或隐私开关变化时清空 `app.js` `dataCache` 并立即刷新当前视图。
+- [x] 4.2 改造 `/data`（`public/assets/app.js`、`public/assets/app.css`、`public/index.html`）：全面适配选项 A 无金额渲染（隐藏全站 ¥ 卡片/列/排序项、总览隐藏老大哥榜 Tab、PK 默认切 `'chats'` 并隐藏流水曲线与效率行、晚报 Canvas 导图 `exportDigestPng()` 7 处 ¥ 全部适配无流水文案、欧非榜以 ROI % 与盈亏方向展示且防 `#/gifter/null` 死链、全站 `view-user` 按钮按 `clickable` 隐藏）；新增 `is_super_admin` 顶部内部视角提示条；为 `loadUserModal` 与 `loadConsumerDetail` 增加 `403 PRIVACY_PROTECTED` 友好引导卡；更新顶部合规横幅文案与 `pg_trgm` 引擎判断；实现 `/data#/me`「我的数据账本与隐私中心」（6 位码生成 + 采集异常提醒 + 60s 静默轮询 + 实时隐私预览卡 + 两个隐私开关 + 解绑/注销 + 个人完整 30 天账本与 0 记录空态）。
+- [x] 4.3 在 `/admin`（`cosmos.mjs` + `public/assets/admin.js`）实现 `super_admin` 专属接口与 UI：`GET/POST /api/admin/privacy/policy`（方案 C ↔ 方案 B 切换并注明不放宽个人 Opt-In，记审计日志）、`GET /api/admin/members` 与 `POST /api/admin/members/:id`（统计注册/绑定人数、按关键词/绑定态筛选、停用/启用并立刻踢下线与刷新缓存、强制解绑虎牙）；同时将 `/api/admin/privacy/hidden-uids*` 收紧至 `super_admin`。
+- [x] 4.4 为 8 座独立站 `stars/*/index.html` 与 `server.mjs#L2971` 接入 `__V_STAR_MOD_JS__` 动态哈希占位符（消除 1 年 immutable 缓存旧脚本问题），更新 `public/assets/star-modules.js`、`public/assets/star.js` 与 `public/assets/cosmos.js`：移除留言墙手填虎牙 UID 输入框，为 `member_verified === 1` 的投稿渲染防冒充「已认证」微标，并确认首页 `pulse` 气泡正确展示脱敏昵称与弹幕热度占比。
+
+## 5. 部署上线与全身份端到端验收
+
+- [ ] 5.1 提交推送代码并部署至线上服务器 `niuniu`，检查 Caddy 反代透传头（如 `X-Real-IP`），重建并重启 `api` 容器，验证 PostgreSQL 新表/部分唯一索引、`meta.privacy_revenue_policy = 'admin_only'` 与 `/api/health` 全部正常。
+- [ ] 5.2 在真实浏览器（桌面 + 移动视口）与 API 递归断言脚本中分别以「未登录游客」「普通登录水友」「已绑虎牙本人（私密态 & 公开态）」「分站编辑 `editor`」「总站长 `super_admin`」五种身份端到端验收：确认非超管全部响应 JSON 零未授权 ¥ 字段（含二级字段与欧非榜）、高光回放无令牌返回 403、弹幕改密无 `reset_token` 返回 403、0 控制台报错、0 非预期失败请求。

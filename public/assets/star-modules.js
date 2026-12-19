@@ -8,6 +8,10 @@
       .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   }
   function fmtInt(n) { return (Number(n) || 0).toLocaleString('zh-CN'); }
+  function verifiedBadge(flag, label) {
+    if (Number(flag) !== 1) return '';
+    return ' <span class="sm-verified-badge" style="display:inline-flex;align-items:center;gap:3px;padding:1px 6px;border-radius:999px;font-size:11px;font-weight:600;background:rgba(16,185,129,.12);color:#047857;border:1px solid rgba(16,185,129,.25);">' + (label || '✓ 已认证') + '</span>';
+  }
   function todayWeekdayIdx() {
     // UTC+8 北京时间星期索引：0=周一 ... 6=周日
     var d = new Date(Date.now() + 8 * 3600 * 1000);
@@ -175,7 +179,7 @@
           '<div class="sm-acc-body">' +
             '<div>' + esc(m.meaning) + '</div>' +
             (m.example ? '<div class="sm-acc-ex">弹幕例句：' + esc(m.example) + '</div>' : '') +
-            '<div style="margin-top:8px;font-size:11.5px;color:var(--sm-muted)">词条整理：@' + esc(m.author_nick || '水友分享') + '</div>' +
+            '<div style="margin-top:8px;font-size:11.5px;color:var(--sm-muted)">词条整理：@' + esc(m.author_nick || '水友分享') + verifiedBadge(m.member_verified) + '</div>' +
           '</div>' +
         '</article>';
       }).join('') + '</div>' : '<div class="sm-empty"><h3>暂无匹配的梗词条</h3><p>快来水友投稿中心补充第一条 ' + esc(cleanName) + ' 直播间经典黑话吧！</p><a class="sm-btn sm-btn-solid" href="#/submit">去补充新梗</a></div>') +
@@ -220,7 +224,7 @@
         '</div>' +
         '<div class="sm-clip-body">' +
           '<div class="sm-clip-t">' + esc(c.title) + '</div>' +
-          '<div class="sm-clip-foot"><span>@' + esc(c.author_nick) + '</span><a href="' + esc(c.url) + '" download>下载视频<svg class="ni-ico ni-ico-d" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3.2v6.6"/><path d="M5 7.2l3 3 3-3"/><path d="M3.2 12.6h9.6"/></svg></a></div>' +
+          '<div class="sm-clip-foot"><span>@' + esc(c.author_nick) + verifiedBadge(c.member_verified) + '</span><a href="' + esc(c.url) + '" download>下载视频<svg class="ni-ico ni-ico-d" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3.2v6.6"/><path d="M5 7.2l3 3 3-3"/><path d="M3.2 12.6h9.6"/></svg></a></div>' +
         '</div>' +
       '</article>';
     }
@@ -242,7 +246,7 @@
       '<div class="sm-bc-foot">' +
         '<span class="sm-bc-brand">' +
           '<span class="sm-bc-plat' + (isBili ? ' is-bili' : '') + '">' + (isBili ? SM_BILI_TV : '') + esc(platName) + '</span>' +
-          '<span class="sm-bc-up">@' + esc(c.author_nick || 'UP主') + '</span>' +
+          '<span class="sm-bc-up">@' + esc(c.author_nick || 'UP主') + verifiedBadge(c.member_verified) + '</span>' +
         '</span>' +
         '<span class="sm-bc-meta">' + (playTxt ? ('<span>' + esc(playTxt) + '</span>') : '<span>直达原片</span>') + SM_ICO_UR + '</span>' +
       '</div>' +
@@ -323,7 +327,7 @@
         return '<article class="sm-gal-card">' +
           '<img src="' + esc(g.image_url) + '" alt="' + esc(g.title) + '" data-sm-lb="' + g.id + '" loading="lazy">' +
           '<div class="sm-gal-cap">' +
-            '<div style="min-width:0"><div class="sm-gal-t">' + esc(g.title) + '</div><div class="sm-gal-sub">@' + esc(g.author_nick || '水友分享') + (g.kind === 'fanart' ? ' · 粉丝二创' : '') + '</div></div>' +
+            '<div style="min-width:0"><div class="sm-gal-t">' + esc(g.title) + '</div><div class="sm-gal-sub">@' + esc(g.author_nick || '水友分享') + verifiedBadge(g.member_verified) + (g.kind === 'fanart' ? ' · 粉丝二创' : '') + '</div></div>' +
             '<a class="sm-gal-dl" href="' + esc(g.image_url) + '" download data-sm-dl="' + g.id + '">原图<svg class="ni-ico ni-ico-d" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3.2v6.6"/><path d="M5 7.2l3 3 3-3"/><path d="M3.2 12.6h9.6"/></svg></a>' +
           '</div>' +
         '</article>';
@@ -355,7 +359,6 @@
       '<form class="sm-wall-form" id="smWallForm">' +
         '<div class="sm-wf-row">' +
           '<input class="sm-inp" name="nick" required maxlength="24" placeholder="你的昵称（必填，免注册直接贴便签）">' +
-          '<input class="sm-inp" name="huya_uid" maxlength="32" placeholder="虎牙 UID（选填，点亮本房真实弹幕老粉认证）">' +
         '</div>' +
         '<textarea class="sm-ta" name="content" required maxlength="240" placeholder="写下一张给 ' + esc(cleanName) + ' 的应援便签…（发布即刻钉上墙）"></textarea>' +
         '<div style="display:flex;justify-content:flex-end"><button type="submit" class="sm-btn sm-btn-solid">钉上应援便签 📌</button></div>' +
@@ -365,7 +368,7 @@
           (n.pinned ? '<div class="sm-note-pin">📌 站长置顶便签</div>' : '') +
           '<div class="sm-note-txt">' + esc(n.content) + '</div>' +
           '<div class="sm-note-foot">' +
-            '<span>@' + esc(n.nick) + (n.verified_chats > 0 ? (' · ' + fmtInt(n.verified_chats) + ' 弹幕认证') : '') + '</span>' +
+            '<span>@' + esc(n.nick) + verifiedBadge(n.member_verified, '✓ 已认证虎牙') + '</span>' +
             '<button type="button" class="sm-like-btn" data-sm-like="' + n.id + '">♥ ' + fmtInt(n.likes) + '</button>' +
           '</div>' +
         '</article>';
@@ -532,7 +535,7 @@
         try {
           var r = await fetch('/api/cosmos/submit/wall', {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ star_slug: ctx.slug, nick: fd.get('nick'), huya_uid: fd.get('huya_uid'), content: fd.get('content') }),
+            body: JSON.stringify({ star_slug: ctx.slug, nick: fd.get('nick'), content: fd.get('content') }),
           });
           var j = await r.json();
           if (!r.ok) throw new Error(j.error || '提交失败');

@@ -709,7 +709,7 @@
         var pct = Number(s.live && s.live.share_pct) || 0;
         var cls = idx === 0 && pct > 0 ? ' is-on' : (idx < 3 && pct > 0 ? ' is-mid' : (pct > 0 ? ' is-soft' : ''));
         var cn = s.name.replace(/【牛牛】/g, '');
-        var infoTxt = cn + ' · 今日占比 ' + pct.toFixed(1) + '%';
+        var infoTxt = cn + ' · 今日弹幕热度占比 ' + pct.toFixed(1) + '%';
         return '<a class="seg-cell' + cls + '" href="' + esc(starHref(s)) + '"' + (s.is_core ? ' target="_blank" rel="noopener noreferrer"' : '') + ' data-seg-info="' + esc(infoTxt) + '" title="' + esc(infoTxt) + '"></a>';
       }).join('');
       segBar.onmouseover = function (e) {
@@ -809,7 +809,7 @@
               '<div class="wall-note-txt">“' + esc(n.content) + '”</div>' +
               '<div class="wall-note-meta">' +
                 '<span class="wall-note-star">' + (n.star ? '<img src="' + esc(n.star.avatar_proxy) + '" alt="">' : '') + '致 ' + esc(sn) + '</span>' +
-                '<span>@' + esc(n.nick) + '</span>' +
+                '<span>@' + esc(n.nick) + (n.member_verified ? '<span class="wall-verified-badge">✓ 已认证水友</span>' : '') + '</span>' +
               '</div>' +
             '</a>';
           }).join('')
@@ -825,6 +825,18 @@
           return '<option value="' + esc(s.slug) + '">送给：' + esc(s.name.replace(/【牛牛】/g, '')) + '</option>';
         }).join('');
       }
+      var nickInp = document.getElementById('wqfNick');
+      var syncVerifiedNick = function (st) {
+        var m = st && st.member;
+        if (!nickInp || !m || !m.huya_uid) return;
+        var vNick = (m.huya_nick || m.display_name || m.username || '').trim();
+        if (vNick && !nickInp.value.trim()) {
+          nickInp.value = vNick;
+          nickInp.placeholder = '已认证水友：' + vNick;
+        }
+      };
+      if (window.NNMemberUI) syncVerifiedNick(window.NNMemberUI.getState());
+      window.addEventListener('nn-member-change', function (ev) { syncVerifiedNick(ev.detail); });
       var form = document.getElementById('quickWallForm');
       if (form) {
         form.addEventListener('submit', function (e) {
@@ -1293,6 +1305,7 @@
     }
   }, true);
 
+  if (window.NNMemberUI) window.NNMemberUI.init({ mount: '#memberNavSlot' });
   loadHome(true);
   setInterval(function () { if (!document.hidden) loadHome(false); }, 30000);
 })();

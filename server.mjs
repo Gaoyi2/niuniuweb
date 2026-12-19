@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createDbPool, initPgSchema } from './db.mjs';
-import { computeExpRevenueMap, extractTopKeywords, getExpFullStartMs } from './rollup.mjs';
+import { computeExpRevenueMap, extractTopKeywords, getExpFullStartMs, VERIFICATION_CHAT_SQL_REGEX, isVerificationChat } from './rollup.mjs';
 import { createCosmosService } from './cosmos.mjs';
 import {
   aggregateConsumers,
@@ -56,6 +56,9 @@ async function getExpFullStart() {
   return _expFullStartCache.v;
 }
 
+const VERIFY_SQL_NOT = `content !~ '${VERIFICATION_CHAT_SQL_REGEX}'`;
+const VERIFY_SQL_C_NOT = `c.content !~ '${VERIFICATION_CHAT_SQL_REGEX}'`;
+
 // ---------- 水友隐私屏蔽名单（10s 内存缓存 + 后台修改实时清空） ----------
 let _hiddenUidsCache = { set: new Set(), at: 0 };
 async function getHiddenUidSet() {
@@ -67,10 +70,17 @@ async function getHiddenUidSet() {
   } catch {}
   return _hiddenUidsCache.set;
 }
-function invalidatePrivacyCaches() {
+let cacheEpoch = 1;
+function invalidatePrivacyCaches(opts = {}) {
   _hiddenUidsCache = { set: new Set(), at: 0 };
-  apiCache.clear();
-  consumersBaseCache.clear();
+  if (opts.bumpEpoch !== false) {
+    cacheEpoch++;
+    apiCache.clear();
+    rawCache.clear();
+  }
+  if (opts.clearConsumersBase) {
+    consumersBaseCache.clear();
+  }
 }
 function hasTable() { return true; }
 function hasGiftsPayIdCol() { return true; }
@@ -89,10 +99,12 @@ const API_CACHE_MAX = 180;
 function triggerCachedRefresh(key, ttlMs, staleMs, computeFn) {
   let p = apiInFlight.get(key);
   if (p) return p;
+  const startEpoch = cacheEpoch;
   p = Promise.resolve()
     .then(() => computeFn())
     .then((value) => {
       const payload = JSON.stringify(value);
+      if (startEpoch !== cacheEpoch) return payload;
       const doneAt = Date.now();
       if (apiCache.has(key)) apiCache.delete(key);
       if (apiCache.size >= API_CACHE_MAX) {
@@ -130,13 +142,66 @@ async function cachedJson(key, ttlMs, computeFn, staleMs = Math.max(ttlMs * 10, 
   return triggerCachedRefresh(key, ttlMs, staleMs, computeFn);
 }
 
-// ---------- 轻量单 IP 限流（防扫描器刷爆检索接口） ----------
+// ---------- 原始聚合对象缓存（与 Viewer 身份及流水策略无关，按 Viewer 在内存投影） ----------
+const rawCache = new Map();
+const rawInFlight = new Map();
+const RAW_CACHE_MAX = 180;
+function triggerRawRefresh(key, ttlMs, staleMs, computeFn) {
+  let p = rawInFlight.get(key);
+  if (p) return p;
+  const startEpoch = cacheEpoch;
+  p = Promise.resolve()
+    .then(() => computeFn())
+    .then((val) => {
+      if (startEpoch !== cacheEpoch) return val;
+      const doneAt = Date.now();
+      if (rawCache.has(key)) rawCache.delete(key);
+      if (rawCache.size >= RAW_CACHE_MAX) {
+        const oldest = rawCache.keys().next().value;
+        rawCache.delete(oldest);
+      }
+      rawCache.set(key, { val, exp: doneAt + ttlMs, staleUntil: doneAt + ttlMs + staleMs });
+      return val;
+    })
+    .finally(() => {
+      rawInFlight.delete(key);
+    });
+  rawInFlight.set(key, p);
+  return p;
+}
+async function cachedRaw(key, ttlMs, computeFn, staleMs = Math.max(ttlMs * 10, 300000)) {
+  const now = Date.now();
+  const hit = rawCache.get(key);
+  if (hit) {
+    if (hit.exp > now) {
+      rawCache.delete(key);
+      rawCache.set(key, hit);
+      return hit.val;
+    }
+    if (hit.staleUntil > now) {
+      rawCache.delete(key);
+      rawCache.set(key, hit);
+      triggerRawRefresh(key, ttlMs, staleMs, computeFn).catch((e) => {
+        log(`[raw-swr] ${key} refresh failed: ${e && e.message || e}`);
+      });
+      return hit.val;
+    }
+  }
+  return triggerRawRefresh(key, ttlMs, staleMs, computeFn);
+}
+
+// ---------- 轻量单 IP 限流（防扫描器刷爆检索接口，容量上限 50000 防 OOM） ----------
 const rateBuckets = new Map();
+const RATE_BUCKETS_MAX = 50000;
 function checkRateLimit(ip, bucket, maxReq, windowMs) {
   const now = Date.now();
   const k = `${bucket}:${ip}`;
   let b = rateBuckets.get(k);
   if (!b || b.resetAt <= now) {
+    if (!b && rateBuckets.size >= RATE_BUCKETS_MAX) {
+      const oldest = rateBuckets.keys().next().value;
+      if (oldest !== undefined) rateBuckets.delete(oldest);
+    }
     b = { count: 0, resetAt: now + windowMs };
     rateBuckets.set(k, b);
   }
@@ -151,10 +216,39 @@ const rateCleanTimer = setInterval(() => {
 }, 60 * 1000);
 rateCleanTimer.unref();
 
+function isTrustedProxyAddr(rawAddr) {
+  const addr = String(rawAddr || '').trim().toLowerCase();
+  if (!addr) return false;
+  if (addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1') return true;
+  const v4 = addr.startsWith('::ffff:') ? addr.slice(7) : addr;
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(v4);
+  if (m) {
+    const a = Number(m[1]);
+    const b = Number(m[2]);
+    if (a === 127 || a === 10) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    return false;
+  }
+  if (/^f[cd][0-9a-f]{2}:/.test(addr)) return true;
+  return false;
+}
+
 function getClientIp(req) {
-  const xff = String(req.headers['x-forwarded-for'] || '').trim();
-  if (xff) return xff.split(',')[0].trim();
-  return String(req.socket && req.socket.remoteAddress || 'unknown');
+  const remoteAddr = String((req.socket && req.socket.remoteAddress) || '').trim();
+  if (isTrustedProxyAddr(remoteAddr)) {
+    const xri = String(req.headers['x-real-ip'] || '').trim();
+    if (xri) {
+      const first = xri.split(',')[0].trim();
+      if (first) return first;
+    }
+    const xff = String(req.headers['x-forwarded-for'] || '').trim();
+    if (xff) {
+      const parts = xff.split(',').map((s) => s.trim()).filter(Boolean);
+      if (parts.length) return parts[parts.length - 1];
+    }
+  }
+  return remoteAddr || 'unknown';
 }
 
 // ---------- 时间范围 ----------
@@ -431,7 +525,7 @@ async function collectOverviewMaps(from, to) {
     qAll(
       `SELECT room_id, COUNT(*) AS c,
               COUNT(DISTINCT CASE WHEN uid IS NOT NULL AND uid <> '' THEN uid END) AS u
-       FROM chats WHERE ts >= ? AND ts < ? GROUP BY room_id`, from, to
+       FROM chats WHERE ts >= ? AND ts < ? AND ${VERIFY_SQL_NOT} GROUP BY room_id`, from, to
     ),
     qAll(
       `SELECT room_id, COUNT(*) AS c,
@@ -446,7 +540,7 @@ async function collectOverviewMaps(from, to) {
     ),
     qAll(
       `SELECT room_id, COUNT(DISTINCT uid) AS u FROM (
-         SELECT room_id, uid FROM chats WHERE ts >= ? AND ts < ? AND uid IS NOT NULL AND uid <> ''
+         SELECT room_id, uid FROM chats WHERE ts >= ? AND ts < ? AND uid IS NOT NULL AND uid <> '' AND ${VERIFY_SQL_NOT}
          UNION
          SELECT room_id, uid FROM gifts WHERE ts >= ? AND ts < ? AND uid IS NOT NULL AND uid <> ''
        ) AS u_all GROUP BY room_id`, from, to, from, to
@@ -642,7 +736,7 @@ async function buildTrend(roomId, range) {
     from < giftCutoff ? queryPaidGifts('room_id = ? AND ts >= ? AND ts < ?', roomId, from, giftCutoff) : Promise.resolve([]),
     qAll(
       `SELECT FLOOR((ts - ?)::double precision / ?)::integer AS b, COUNT(*) AS c
-       FROM chats WHERE room_id = ? AND ts >= ? AND ts < ? GROUP BY b`,
+       FROM chats WHERE room_id = ? AND ts >= ? AND ts < ? AND ${VERIFY_SQL_NOT} GROUP BY b`,
       start, span, roomId, from, to
     ),
   ]);
@@ -688,7 +782,7 @@ async function computeRoomStats(roomId, from, to, prePaidRows = null) {
     qGet(
       `SELECT COUNT(*) AS c,
               COUNT(DISTINCT CASE WHEN uid IS NOT NULL AND uid <> '' THEN uid END) AS u
-       FROM chats WHERE room_id = ? AND ts >= ? AND ts < ?`, roomId, from, to
+       FROM chats WHERE room_id = ? AND ts >= ? AND ts < ? AND ${VERIFY_SQL_NOT}`, roomId, from, to
     ),
     qGet(
       `SELECT COUNT(*) AS c,
@@ -699,7 +793,7 @@ async function computeRoomStats(roomId, from, to, prePaidRows = null) {
     Array.isArray(prePaidRows) ? Promise.resolve(prePaidRows) : queryPaidGifts('room_id = ? AND ts >= ? AND ts < ?', roomId, from, to),
     qGet(
       `SELECT COUNT(DISTINCT uid) AS u FROM (
-         SELECT uid FROM chats WHERE room_id = ? AND ts >= ? AND ts < ? AND uid IS NOT NULL AND uid <> ''
+         SELECT uid FROM chats WHERE room_id = ? AND ts >= ? AND ts < ? AND uid IS NOT NULL AND uid <> '' AND ${VERIFY_SQL_NOT}
          UNION
          SELECT uid FROM gifts WHERE room_id = ? AND ts >= ? AND ts < ? AND uid IS NOT NULL AND uid <> ''
        ) AS u_all`, roomId, from, to, roomId, from, to
@@ -786,8 +880,8 @@ async function buildRoomDetail(roomId, range, opts) {
               COUNT(*) AS cnt
        FROM chats c
        LEFT JOIN users u ON u.uid = c.uid
-       WHERE c.room_id = ? AND c.ts >= ? AND c.ts < ? AND c.uid IS NOT NULL AND c.uid <> ''
-       GROUP BY c.uid, u.nick, u.avatar ORDER BY cnt DESC LIMIT 15`,
+       WHERE c.room_id = ? AND c.ts >= ? AND c.ts < ? AND c.uid IS NOT NULL AND c.uid <> '' AND ${VERIFY_SQL_C_NOT}
+       GROUP BY c.uid, u.nick, u.avatar ORDER BY cnt DESC LIMIT 25`,
       roomId, from, to
     ),
     qAll(
@@ -798,7 +892,7 @@ async function buildRoomDetail(roomId, range, opts) {
        FROM gifts g
        LEFT JOIN users u ON u.uid = g.uid
        WHERE g.room_id = ? AND g.ts >= ? AND g.ts < ?
-       ORDER BY g.ts DESC, g.id DESC LIMIT 30`,
+       ORDER BY g.ts DESC, g.id DESC LIMIT 40`,
       roomId, from, to
     ),
     qAll(
@@ -808,8 +902,8 @@ async function buildRoomDetail(roomId, range, opts) {
               c.content
        FROM chats c
        LEFT JOIN users u ON u.uid = c.uid
-       WHERE c.room_id = ? AND c.ts >= ? AND c.ts < ?
-       ORDER BY c.ts DESC, c.id DESC LIMIT 50`,
+       WHERE c.room_id = ? AND c.ts >= ? AND c.ts < ? AND ${VERIFY_SQL_C_NOT}
+       ORDER BY c.ts DESC, c.id DESC LIMIT 65`,
       roomId, from, to
     ),
     buildTrend(roomId, range),
@@ -818,9 +912,8 @@ async function buildRoomDetail(roomId, range, opts) {
   ]);
 
   const stats = { ...baseStats, online_now: base.online_now };
-  const hiddenUids = await getHiddenUidSet();
+  // 原始聚合不剔除 hiddenUids，由 projectRoomDetail 按 viewer 实时过滤并投影
   const sortedGifters = rawGifterCounts
-    .filter((r) => !hiddenUids.has(String(r.uid ?? '')))
     .map((r) => {
       const uid = String(r.uid ?? '');
       const st = outByUid.get(uid) || { outputFen: 0, spendFen: 0 };
@@ -834,7 +927,7 @@ async function buildRoomDetail(roomId, range, opts) {
       };
     })
     .sort((a, b) => (b.outputFen - a.outputFen) || (b.count - a.count) || (b.spendFen - a.spendFen))
-    .slice(0, 15);
+    .slice(0, 30);
   const topProfMap = await getUserProfileMap(sortedGifters.map((x) => x.uid));
   const top_gifters = sortedGifters.map((r) => {
     const p = topProfMap.get(r.uid);
@@ -848,44 +941,38 @@ async function buildRoomDetail(roomId, range, opts) {
     };
   });
 
-  const top_chatters = rawTopChatters
-    .filter((r) => !hiddenUids.has(String(r.uid ?? '')))
-    .map((r) => ({
-      uid: String(r.uid ?? ''),
-      nick: String(r.nick ?? '') || '匿名',
-      avatar: normalizeAvatar(r.avatar),
-      count: num(r.cnt),
-    }));
+  const top_chatters = rawTopChatters.map((r) => ({
+    uid: String(r.uid ?? ''),
+    nick: String(r.nick ?? '') || '匿名',
+    avatar: normalizeAvatar(r.avatar),
+    count: num(r.cnt),
+  }));
 
-  const recent_gifts = rawRecentGifts
-    .filter((r) => !hiddenUids.has(String(r.uid ?? '')))
-    .map((r) => {
-      const gid = num(r.id);
-      const meta = num(r.amount_fen) > 0 ? kindById.get(gid) : null;
-      return {
-        id: gid,
-        ts: num(r.ts),
-        uid: String(r.uid ?? ''),
-        nick: String(r.nick ?? '') || '匿名',
-        avatar: normalizeAvatar(r.avatar),
-        item_name: String(r.item_name ?? ''),
-        count: num(r.count),
-        amount: round2(num(r.amount_fen) / 100),
-        kind: num(r.amount_fen) > 0 ? ((meta && meta.kind) || 'direct') : 'free',
-        activity_name: (meta && meta.activity_name) || '',
-      };
-    });
-
-  const recent_chats = rawRecentChats
-    .filter((r) => !hiddenUids.has(String(r.uid ?? '')))
-    .map((r) => ({
-      id: num(r.id),
+  const recent_gifts = rawRecentGifts.map((r) => {
+    const gid = num(r.id);
+    const meta = num(r.amount_fen) > 0 ? kindById.get(gid) : null;
+    return {
+      id: gid,
       ts: num(r.ts),
       uid: String(r.uid ?? ''),
       nick: String(r.nick ?? '') || '匿名',
       avatar: normalizeAvatar(r.avatar),
-      content: String(r.content ?? ''),
-    }));
+      item_name: String(r.item_name ?? ''),
+      count: num(r.count),
+      amount: round2(num(r.amount_fen) / 100),
+      kind: num(r.amount_fen) > 0 ? ((meta && meta.kind) || 'direct') : 'free',
+      activity_name: (meta && meta.activity_name) || '',
+    };
+  });
+
+  const recent_chats = rawRecentChats.map((r) => ({
+    id: num(r.id),
+    ts: num(r.ts),
+    uid: String(r.uid ?? ''),
+    nick: String(r.nick ?? '') || '匿名',
+    avatar: normalizeAvatar(r.avatar),
+    content: String(r.content ?? ''),
+  }));
 
   const out = {
     room: base,
@@ -954,38 +1041,65 @@ async function getLatestUserProfile(uid, from, to, roomId) {
   };
 }
 
-async function searchUsers(range, rawQ, roomId = null) {
+async function searchUsers(range, rawQ, roomId = null, vctx = null) {
+  const isSuperAdmin = Boolean(vctx && vctx.isSuperAdmin);
   const rangeOut = { key: range.key, from: range.from, to: range.to, label: range.label };
   const q = Array.from(String(rawQ == null ? '' : rawQ).trim()).slice(0, 30).join('');
-  if (!q) return { range: rangeOut, room_id: roomId || null, users: [], has_history_matches: false };
+  if (!q) return { range: rangeOut, room_id: roomId || null, users: [], has_history_matches: false, opt_in_only: !isSuperAdmin };
+
+  let allowedUids = null;
+  if (!isSuperAdmin) {
+    const allowedSet = new Set();
+    if (vctx && vctx.publicProfileUids) {
+      for (const u of vctx.publicProfileUids) allowedSet.add(String(u));
+    }
+    if (vctx && vctx.selfHuyaUid) allowedSet.add(String(vctx.selfHuyaUid));
+    allowedUids = [...allowedSet];
+    if (!allowedUids.length) {
+      return { range: rangeOut, room_id: roomId || null, users: [], has_history_matches: false, opt_in_only: true };
+    }
+  }
+
   const { from, to } = range;
   const pattern = `%${escapeLike(q)}%`;
   const [nickMap, rawCandidates, hiddenUids] = await Promise.all([
     roomNickMap(),
-    qAll(
-      `SELECT uid, nick, avatar, last_seen
-       FROM users
-       WHERE uid = ? OR nick ILIKE ?
-       ORDER BY (CASE WHEN uid = ? THEN 0 ELSE 1 END), last_seen DESC
-       LIMIT 160`,
-      q, pattern, q
-    ),
-    getHiddenUidSet(),
+    isSuperAdmin
+      ? qAll(
+          `SELECT uid, nick, avatar, last_seen
+           FROM users
+           WHERE uid = ? OR nick ILIKE ?
+           ORDER BY (CASE WHEN uid = ? THEN 0 ELSE 1 END), last_seen DESC
+           LIMIT 160`,
+          q, pattern, q
+        )
+      : qAll(
+          `SELECT uid, nick, avatar, last_seen
+           FROM users
+           WHERE uid = ANY(?::text[]) AND (uid = ? OR nick ILIKE ?)
+           ORDER BY (CASE WHEN uid = ? THEN 0 ELSE 1 END), last_seen DESC
+           LIMIT 160`,
+          allowedUids, q, pattern, q
+        ),
+    vctx && vctx.hiddenUids ? Promise.resolve(vctx.hiddenUids) : getHiddenUidSet(),
   ]);
-  const candidates = hiddenUids.size ? rawCandidates.filter((c) => !hiddenUids.has(String(c.uid))) : rawCandidates;
+  const candidates = (!isSuperAdmin && hiddenUids.size)
+    ? rawCandidates.filter((c) => !hiddenUids.has(String(c.uid)))
+    : rawCandidates;
   if (!candidates.length) {
-    return { range: rangeOut, room_id: roomId || null, users: [], has_history_matches: false };
+    return { range: rangeOut, room_id: roomId || null, users: [], has_history_matches: false, opt_in_only: !isSuperAdmin };
   }
   const uids = candidates.map((c) => String(c.uid));
   const candMap = new Map(candidates.map((c) => [String(c.uid), c]));
   const ph = uids.map(() => '?').join(',');
   const roomSql = roomId ? ' AND room_id = ?' : '';
   const extraRoom = roomId ? [roomId] : [];
+  const canSeeRevenue = Boolean(isSuperAdmin || (vctx && vctx.canSeeRevenue));
 
   const [chatRows, giftRows, paidSearchGifts] = await Promise.all([
     qAll(
       `SELECT uid, COUNT(*) AS cnt FROM chats
-       WHERE uid IN (${ph}) AND ts >= ? AND ts < ?${roomSql}
+       WHERE uid IN (${ph}) AND ts >= ? AND ts < ?${roomSql} AND ${VERIFY_SQL_NOT}
        GROUP BY uid`,
       ...uids, from, to, ...extraRoom
     ),
@@ -995,9 +1109,11 @@ async function searchUsers(range, rawQ, roomId = null) {
        GROUP BY uid`,
       ...uids, from, to, ...extraRoom
     ),
-    queryPaidGifts(`uid IN (${ph}) AND ts >= ? AND ts < ?${roomSql}`, ...uids, from, to, ...extraRoom),
+    canSeeRevenue
+      ? queryPaidGifts(`uid IN (${ph}) AND ts >= ? AND ts < ?${roomSql}`, ...uids, from, to, ...extraRoom)
+      : Promise.resolve([]),
   ]);
-  const attrSearch = attributeGifts(paidSearchGifts);
+  const attrSearch = canSeeRevenue ? attributeGifts(paidSearchGifts) : [];
   const outFenByUid = new Map();
   for (const a of attrSearch) {
     const u = String(a.row.uid ?? '');
@@ -1017,16 +1133,26 @@ async function searchUsers(range, rawQ, roomId = null) {
       return { uid, chat_count: cc, gift_count: g.cnt, fen: g.fen };
     })
     .filter((x) => x.chat_count > 0 || x.gift_count > 0)
-    .sort((a, b) => (b.fen - a.fen) || (b.chat_count - a.chat_count) || (b.gift_count - a.gift_count))
+    .sort((a, b) => (canSeeRevenue ? (b.fen - a.fen) : 0) || (b.chat_count - a.chat_count) || (b.gift_count - a.gift_count))
     .slice(0, 30);
 
   if (!matchedInRange.length) {
+    if (!isSuperAdmin) {
+      return {
+        range: rangeOut,
+        room_id: roomId || null,
+        users: [],
+        has_history_matches: false,
+        opt_in_only: true,
+      };
+    }
     return {
       range: rangeOut,
       room_id: roomId || null,
       users: [],
       has_history_matches: range.key !== 'all' && candidates.length > 0,
       history_match_count: candidates.length,
+      opt_in_only: false,
     };
   }
 
@@ -1035,7 +1161,7 @@ async function searchUsers(range, rawQ, roomId = null) {
   const userRoomsMap = new Map();
   for (const r of await qAll(
     `SELECT DISTINCT uid, room_id FROM (
-       SELECT uid, room_id FROM chats WHERE uid IN (${topPh}) AND ts >= ? AND ts < ?${roomSql}
+       SELECT uid, room_id FROM chats WHERE uid IN (${topPh}) AND ts >= ? AND ts < ?${roomSql} AND ${VERIFY_SQL_NOT}
        UNION
        SELECT uid, room_id FROM gifts WHERE uid IN (${topPh}) AND ts >= ? AND ts < ?${roomSql}
      ) AS ur ORDER BY room_id`,
@@ -1056,22 +1182,28 @@ async function searchUsers(range, rawQ, roomId = null) {
       uid: x.uid,
       nick: (c && c.nick) || '匿名',
       avatar: normalizeAvatar(c && c.avatar),
-      amount: round2(x.fen / 100),
+      amount: canSeeRevenue ? round2(x.fen / 100) : null,
       gift_count: x.gift_count,
       chat_count: x.chat_count,
       last_seen: num(c && c.last_seen),
       rooms: userRoomsMap.get(x.uid) || [],
+      clickable: true,
     };
   });
 
-  return { range: rangeOut, room_id: roomId || null, users, has_history_matches: false };
+  return { range: rangeOut, room_id: roomId || null, users, has_history_matches: false, opt_in_only: !isSuperAdmin };
 }
 
 async function buildUserDetail(uid, range, opts = {}) {
   const id = String(uid ?? '').trim();
   if (!id) return null;
-  const hiddenUids = await getHiddenUidSet();
-  if (hiddenUids.has(id)) return null;
+  const vctx = opts.vctx || null;
+  const isSuperAdmin = Boolean(vctx && vctx.isSuperAdmin);
+  const isSelf = Boolean(vctx && vctx.selfHuyaUid && vctx.selfHuyaUid === id);
+  const memberPref = (vctx && vctx.memberPrivacyMap && vctx.memberPrivacyMap.get(id)) || null;
+  const hiddenUids = (vctx && vctx.hiddenUids) ? vctx.hiddenUids : await getHiddenUidSet();
+  if (!isSuperAdmin && !isSelf && hiddenUids.has(id)) return null;
+  const allowEmptyFallback = Boolean(memberPref || isSelf);
   const { from, to } = range;
   const roomId = opts.roomId || null;
   const chatLimit = clampInt(opts.chatLimit, 50, 1, 200);
@@ -1083,7 +1215,7 @@ async function buildUserDetail(uid, range, opts = {}) {
   const roomSql = roomId ? ' AND room_id = ?' : '';
   const baseParams = roomId ? [id, from, to, roomId] : [id, from, to];
   const [chatAgg, giftAgg, prof, userKnownRow] = await Promise.all([
-    qGet(`SELECT COUNT(*) AS c FROM chats WHERE uid = ? AND ts >= ? AND ts < ?${roomSql}`, ...baseParams),
+    qGet(`SELECT COUNT(*) AS c FROM chats WHERE uid = ? AND ts >= ? AND ts < ?${roomSql} AND ${VERIFY_SQL_NOT}`, ...baseParams),
     qGet(`SELECT COUNT(*) AS c FROM gifts WHERE uid = ? AND ts >= ? AND ts < ?${roomSql}`, ...baseParams),
     getLatestUserProfile(id, from, to, roomId),
     qGet('SELECT 1 AS ok FROM users WHERE uid = ?', id),
@@ -1091,7 +1223,15 @@ async function buildUserDetail(uid, range, opts = {}) {
   const chatCount = num(chatAgg && chatAgg.c);
   const giftCount = num(giftAgg && giftAgg.c);
   const userKnown = !!userKnownRow;
-  if (chatCount === 0 && giftCount === 0 && !userKnown) return null;
+  if (chatCount === 0 && giftCount === 0 && !userKnown && !allowEmptyFallback) return null;
+
+  const finalNick = (prof.nick && prof.nick !== '匿名')
+    ? prof.nick
+    : ((memberPref && memberPref.huya_nick) || (isSelf && vctx.member && vctx.member.huya_nick) || prof.nick || '虎牙水友');
+  const finalAvatar = prof.avatar
+    || normalizeAvatar(memberPref && memberPref.huya_avatar)
+    || normalizeAvatar(isSelf && vctx.member && vctx.member.huya_avatar)
+    || '';
 
   const giftParams = [...baseParams];
   let giftCursorSql = '';
@@ -1102,7 +1242,7 @@ async function buildUserDetail(uid, range, opts = {}) {
   giftParams.push(giftLimit + 1);
 
   const chatParams = [...baseParams];
-  let chatExtraSql = '';
+  let chatExtraSql = ` AND ${VERIFY_SQL_NOT}`;
   if (chatBeforeId) {
     chatExtraSql += ' AND id < ?';
     chatParams.push(chatBeforeId);
@@ -1126,7 +1266,7 @@ async function buildUserDetail(uid, range, opts = {}) {
        WHERE uid = ? AND ts >= ? AND ts < ?${roomSql}${chatExtraSql}
        ORDER BY id DESC LIMIT ?`, ...chatParams
     ),
-    qAll('SELECT room_id, COUNT(*) AS cnt FROM chats WHERE uid = ? AND ts >= ? AND ts < ? GROUP BY room_id', id, from, to),
+    qAll(`SELECT room_id, COUNT(*) AS cnt FROM chats WHERE uid = ? AND ts >= ? AND ts < ? AND ${VERIFY_SQL_NOT} GROUP BY room_id`, id, from, to),
     qAll('SELECT room_id, COUNT(*) AS cnt FROM gifts WHERE uid = ? AND ts >= ? AND ts < ? GROUP BY room_id', id, from, to),
   ]);
 
@@ -1258,8 +1398,8 @@ async function buildUserDetail(uid, range, opts = {}) {
 
   return {
     uid: id,
-    nick: prof.nick,
-    avatar: prof.avatar,
+    nick: finalNick,
+    avatar: finalAvatar,
     room_id: roomId,
     range: { key: range.key, from: range.from, to: range.to, label: range.label },
     chat_q: chatQ,
@@ -1289,13 +1429,28 @@ async function buildUserDetail(uid, range, opts = {}) {
 
 // ---------- 弹幕正文检索（PostgreSQL pg_trgm GIN 索引 + 短词安全扫描） ----------
 async function searchChats(range, rawQ, opts = {}) {
+  const vctx = opts.vctx || null;
+  const isSuperAdmin = Boolean(vctx && vctx.isSuperAdmin);
   const q = Array.from(String(rawQ == null ? '' : rawQ).trim()).slice(0, 40).join('');
   const roomId = opts.roomId || null;
   const limit = clampInt(opts.limit, 50, 1, 100);
   const beforeId = parsePositiveInt(opts.beforeId);
   const rangeOut = { key: range.key, from: range.from, to: range.to, label: range.label };
   if (!q) {
-    return { range: rangeOut, room_id: roomId, q: '', engine: 'none', items: [], has_more: false, next_before_id: null };
+    return { range: rangeOut, room_id: roomId, q: '', engine: 'none', items: [], has_more: false, next_before_id: null, opt_in_only: !isSuperAdmin };
+  }
+
+  let allowedUids = null;
+  if (!isSuperAdmin) {
+    const allowedSet = new Set();
+    if (vctx && vctx.publicProfileUids) {
+      for (const u of vctx.publicProfileUids) allowedSet.add(String(u));
+    }
+    if (vctx && vctx.selfHuyaUid) allowedSet.add(String(vctx.selfHuyaUid));
+    allowedUids = [...allowedSet];
+    if (!allowedUids.length) {
+      return { range: rangeOut, room_id: roomId, q, engine: 'none', items: [], has_more: false, next_before_id: null, opt_in_only: true };
+    }
   }
 
   const { from, to } = range;
@@ -1310,7 +1465,11 @@ async function searchChats(range, rawQ, opts = {}) {
   if (useTrgm) {
     engine = 'pg_trgm';
     const params = [pattern, from, to];
-    let whereExtra = '';
+    let whereExtra = ` AND ${VERIFY_SQL_C_NOT}`;
+    if (allowedUids) {
+      whereExtra += ' AND c.uid = ANY(?::text[])';
+      params.push(allowedUids);
+    }
     if (roomId) {
       whereExtra += ' AND c.room_id = ?';
       params.push(roomId);
@@ -1341,9 +1500,13 @@ async function searchChats(range, rawQ, opts = {}) {
       params.push(roomId);
     }
     params.push(from, to);
-    let cursorCond = '';
+    let cursorCond = ` AND ${VERIFY_SQL_NOT}`;
+    if (allowedUids) {
+      cursorCond += ' AND uid = ANY(?::text[])';
+      params.push(allowedUids);
+    }
     if (beforeId) {
-      cursorCond = ' AND id < ?';
+      cursorCond += ' AND id < ?';
       params.push(beforeId);
     }
     params.push(pattern, limit + 1);
@@ -1368,8 +1531,10 @@ async function searchChats(range, rawQ, opts = {}) {
     );
   }
 
-  const hiddenUids = await getHiddenUidSet();
-  const visibleRows = hiddenUids.size ? rawRows.filter((r) => !hiddenUids.has(String(r.uid ?? ''))) : rawRows;
+  const hiddenUids = (vctx && vctx.hiddenUids) ? vctx.hiddenUids : await getHiddenUidSet();
+  const visibleRows = (!isSuperAdmin && hiddenUids.size)
+    ? rawRows.filter((r) => !hiddenUids.has(String(r.uid ?? '')))
+    : rawRows;
   const hasMore = visibleRows.length > limit;
   const sliced = hasMore ? visibleRows.slice(0, limit) : visibleRows;
   const items = sliced.map((r) => ({
@@ -1381,6 +1546,7 @@ async function searchChats(range, rawQ, opts = {}) {
     nick: String(r.nick ?? '') || '匿名',
     avatar: normalizeAvatar(r.avatar),
     content: String(r.content ?? ''),
+    clickable: true,
   }));
 
   return {
@@ -1391,6 +1557,7 @@ async function searchChats(range, rawQ, opts = {}) {
     items,
     has_more: hasMore,
     next_before_id: sliced.length ? num(sliced[sliced.length - 1].id) : null,
+    opt_in_only: !isSuperAdmin,
   };
 }
 
@@ -1551,7 +1718,7 @@ async function buildHighlights(range, opts = {}) {
     qAll(
       `SELECT room_id, FLOOR((ts - ?)::double precision / ?)::integer AS b, COUNT(*) AS c
        FROM chats
-       WHERE ts >= ? AND ts < ?${roomWhere}
+       WHERE ts >= ? AND ts < ?${roomWhere} AND ${VERIFY_SQL_NOT}
        GROUP BY room_id, b
        ORDER BY room_id ASC, b ASC`,
       ...params
@@ -1638,7 +1805,7 @@ async function buildHighlights(range, opts = {}) {
     const winFrom = ev.ts - 60 * 1000;
     const winTo = ev.ts + 60 * 1000;
     const rows = await qAll(
-      'SELECT content FROM chats WHERE room_id = ? AND ts >= ? AND ts <= ? ORDER BY id ASC LIMIT 450',
+      `SELECT content FROM chats WHERE room_id = ? AND ts >= ? AND ts <= ? AND ${VERIFY_SQL_NOT} ORDER BY id ASC LIMIT 450`,
       ev.room_id, winFrom, winTo
     );
     const msgs = rows.map((r) => String(r.content ?? ''));
@@ -1660,14 +1827,16 @@ async function buildHighlights(range, opts = {}) {
   };
 }
 
-async function buildHighlightReplay(roomId, tsMs, windowSecRaw) {
+async function buildHighlightReplay(roomId, tsMs, windowSecRaw, vctx = null) {
   const row = await qGet('SELECT * FROM rooms WHERE room_id = ?', roomId);
   if (!row) return null;
-  const windowSec = clampInt(windowSecRaw, 60, 15, 300);
+  const isSuperAdmin = Boolean(vctx && vctx.isSuperAdmin);
+  const maxWin = isSuperAdmin ? 300 : 120;
+  const windowSec = clampInt(windowSecRaw, 60, 15, maxWin);
   const from = Math.max(0, tsMs - windowSec * 1000);
   const to = tsMs + windowSec * 1000;
-  const [totalRow, rawChats] = await Promise.all([
-    qGet('SELECT COUNT(*) AS c FROM chats WHERE room_id = ? AND ts >= ? AND ts <= ?', roomId, from, to),
+  const [totalRow, rawChats, hiddenUids] = await Promise.all([
+    qGet(`SELECT COUNT(*) AS c FROM chats WHERE room_id = ? AND ts >= ? AND ts <= ? AND ${VERIFY_SQL_NOT}`, roomId, from, to),
     qAll(
       `SELECT c.id, c.ts, c.uid,
               COALESCE(NULLIF(u.nick, ''), NULLIF(c.nick, ''), '匿名') AS nick,
@@ -1675,22 +1844,29 @@ async function buildHighlightReplay(roomId, tsMs, windowSecRaw) {
               c.content
        FROM chats c
        LEFT JOIN users u ON u.uid = c.uid
-       WHERE c.room_id = ? AND c.ts >= ? AND c.ts <= ?
+       WHERE c.room_id = ? AND c.ts >= ? AND c.ts <= ? AND ${VERIFY_SQL_C_NOT}
        ORDER BY c.ts ASC, c.id ASC
        LIMIT 201`,
       roomId, from, to
     ),
+    vctx && vctx.hiddenUids ? Promise.resolve(vctx.hiddenUids) : getHiddenUidSet(),
   ]);
-  const truncated = rawChats.length > 200;
-  const sliced = truncated ? rawChats.slice(0, 200) : rawChats;
-  const chats = sliced.map((r) => ({
-    id: num(r.id),
-    ts: num(r.ts),
-    uid: String(r.uid ?? ''),
-    nick: String(r.nick ?? '') || '匿名',
-    avatar: normalizeAvatar(r.avatar),
-    content: String(r.content ?? ''),
-  }));
+  const filtered = (!isSuperAdmin && hiddenUids.size)
+    ? rawChats.filter((r) => !hiddenUids.has(String(r.uid ?? '')))
+    : rawChats;
+  const truncated = filtered.length > 200;
+  const sliced = truncated ? filtered.slice(0, 200) : filtered;
+  const chats = sliced.map((r) => {
+    const auth = vctx
+      ? projectStreamAuthor(String(r.uid ?? ''), String(r.nick ?? '') || '匿名', normalizeAvatar(r.avatar), vctx)
+      : { uid: String(r.uid ?? ''), nick: String(r.nick ?? '') || '匿名', avatar: normalizeAvatar(r.avatar), clickable: true };
+    return {
+      id: num(r.id),
+      ts: num(r.ts),
+      ...auth,
+      content: String(r.content ?? ''),
+    };
+  });
   const keywords = extractTopKeywords(chats.map((c) => c.content), 5);
   return {
     room: roomBase(row),
@@ -2065,6 +2241,9 @@ async function buildDigest(rawDate) {
   let topChatter = null;
   let topSingleGift = null;
   let topGifter = null;
+  let topChattersPool = [];
+  let topSingleGiftsPool = [];
+  let topGiftersPool = [];
   let hotKeywords = [];
   let highlights = [];
 
@@ -2105,10 +2284,10 @@ async function buildDigest(rawDate) {
     totals.gift_revenue = round2(totalGiftFen / 100);
     totals.revenue_source = maps.revMaps.source;
 
-    const [uniActive, uniGiftU, tcRow, dayPaidGifts, sampleMsgRows, hlRes] = await Promise.all([
+    const [uniActive, uniGiftU, tcRows, dayPaidGifts, sampleMsgRows, hlRes] = await Promise.all([
       qGet(
         `SELECT COUNT(DISTINCT uid) AS u FROM (
-           SELECT uid FROM chats WHERE ts >= ? AND ts < ? AND uid IS NOT NULL AND uid <> ''
+           SELECT uid FROM chats WHERE ts >= ? AND ts < ? AND uid IS NOT NULL AND uid <> '' AND ${VERIFY_SQL_NOT}
            UNION
            SELECT uid FROM gifts WHERE ts >= ? AND ts < ? AND uid IS NOT NULL AND uid <> ''
          ) AS u_all`,
@@ -2118,17 +2297,17 @@ async function buildDigest(rawDate) {
         `SELECT COUNT(DISTINCT uid) AS u FROM gifts WHERE ts >= ? AND ts < ? AND uid IS NOT NULL AND uid <> ''`,
         dayStart, dayEnd
       ),
-      qGet(
+      qAll(
         `SELECT c.uid, COALESCE(NULLIF(u.nick, ''), MAX(NULLIF(c.nick, '')), '匿名') AS nick,
                 COALESCE(NULLIF(u.avatar, ''), MAX(NULLIF(c.avatar, '')), '') AS avatar,
                 COUNT(*) AS cnt
          FROM chats c LEFT JOIN users u ON u.uid = c.uid
-         WHERE c.ts >= ? AND c.ts < ? AND c.uid IS NOT NULL AND c.uid <> ''
-         GROUP BY c.uid, u.nick, u.avatar ORDER BY cnt DESC LIMIT 1`,
+         WHERE c.ts >= ? AND c.ts < ? AND c.uid IS NOT NULL AND c.uid <> '' AND ${VERIFY_SQL_C_NOT}
+         GROUP BY c.uid, u.nick, u.avatar ORDER BY cnt DESC LIMIT 10`,
         dayStart, dayEnd
       ),
       queryPaidGifts('ts >= ? AND ts < ?', dayStart, dayEnd),
-      qAll('SELECT content FROM chats WHERE ts >= ? AND ts < ? ORDER BY ts DESC LIMIT 4500', dayStart, dayEnd),
+      qAll(`SELECT content FROM chats WHERE ts >= ? AND ts < ? AND ${VERIFY_SQL_NOT} ORDER BY ts DESC LIMIT 4500`, dayStart, dayEnd),
       buildHighlights(
         { key: 'custom', from: dayStart, to: Math.min(dayEnd, now), label: dateStr, closed: !isToday },
         { limit: 3, sort: 'peak' }
@@ -2139,62 +2318,84 @@ async function buildDigest(rawDate) {
     highlights = hlRes.items || [];
     hotKeywords = extractTopKeywords(sampleMsgRows.map((r) => String(r.content ?? '')), 5);
 
-    if (tcRow && num(tcRow.cnt) > 0) {
-      const topRm = await qGet(
-        'SELECT room_id, COUNT(*) AS c FROM chats WHERE uid = ? AND ts >= ? AND ts < ? GROUP BY room_id ORDER BY c DESC LIMIT 1',
-        String(tcRow.uid), dayStart, dayEnd
+    if (tcRows.length) {
+      const tcUids = tcRows.map((r) => String(r.uid));
+      const tcPh = tcUids.map(() => '?').join(',');
+      const tcTopRooms = await qAll(
+        `SELECT DISTINCT ON (uid) uid, room_id, c FROM (
+           SELECT uid, room_id, COUNT(*) AS c
+           FROM chats
+           WHERE uid IN (${tcPh}) AND ts >= ? AND ts < ? AND ${VERIFY_SQL_NOT}
+           GROUP BY uid, room_id
+         ) AS tr
+         ORDER BY uid, c DESC`,
+        ...tcUids, dayStart, dayEnd
       );
-      const rmInfo = topRm ? roomMap.get(String(topRm.room_id)) : null;
-      topChatter = {
-        uid: String(tcRow.uid),
-        nick: String(tcRow.nick || '匿名'),
-        avatar: normalizeAvatar(tcRow.avatar),
-        chats: num(tcRow.cnt),
-        top_room_id: topRm ? String(topRm.room_id) : '',
-        top_room_nick: rmInfo ? rmInfo.nick : '',
-      };
+      const tcRoomMap = new Map(tcTopRooms.map((r) => [String(r.uid), String(r.room_id)]));
+      topChattersPool = tcRows.filter((r) => num(r.cnt) > 0).map((r) => {
+        const u = String(r.uid);
+        const topRid = tcRoomMap.get(u) || '';
+        const rmInfo = topRid ? roomMap.get(topRid) : null;
+        return {
+          uid: u,
+          nick: String(r.nick || '匿名'),
+          avatar: normalizeAvatar(r.avatar),
+          chats: num(r.cnt),
+          top_room_id: topRid,
+          top_room_nick: rmInfo ? rmInfo.nick : '',
+        };
+      });
+      topChatter = topChattersPool[0] || null;
     }
 
     const dayAttributed = attributeGifts(dayPaidGifts);
-    let bestSingle = null;
+    const singleCandidates = [];
     const digestByUid = new Map();
     for (const a of dayAttributed) {
       if (a.outputFen > 0) {
-        if (
-          !bestSingle ||
-          a.outputFen > bestSingle.outputFen ||
-          (a.outputFen === bestSingle.outputFen && num(a.row.ts) < num(bestSingle.row.ts))
-        ) {
-          bestSingle = a;
-        }
+        singleCandidates.push(a);
         const u = String(a.row.uid ?? '').trim();
         if (u) {
           let st = digestByUid.get(u);
           if (!st) {
-            st = { uid: u, outputFen: 0, nick: '', avatar: '' };
+            st = { uid: u, outputFen: 0, nick: '', avatar: '', count: 0 };
             digestByUid.set(u, st);
           }
           st.outputFen += a.outputFen;
+          st.count += 1;
           if (!st.nick && a.row.nick) st.nick = String(a.row.nick);
           if (!st.avatar && a.row.avatar) st.avatar = normalizeAvatar(a.row.avatar);
         }
       }
     }
-    let bestGifter = null;
-    for (const st of digestByUid.values()) {
-      if (!bestGifter || st.outputFen > bestGifter.outputFen) bestGifter = st;
-    }
-    const digestProfUids = [];
-    if (bestSingle && bestSingle.row.uid) digestProfUids.push(String(bestSingle.row.uid));
-    if (bestGifter && bestGifter.uid) digestProfUids.push(bestGifter.uid);
-    const digestProfMap = await getUserProfileMap(digestProfUids);
+    singleCandidates.sort((a, b) => (b.outputFen - a.outputFen) || (num(a.row.ts) - num(b.row.ts)));
+    const topSingleList = singleCandidates.slice(0, 10);
+    const topGifterList = [...digestByUid.values()]
+      .sort((a, b) => b.outputFen - a.outputFen)
+      .slice(0, 10);
 
-    if (bestSingle) {
-      const r = bestSingle.row;
+    const digestProfUids = [];
+    for (const s of topSingleList) if (s.row.uid) digestProfUids.push(String(s.row.uid));
+    for (const g of topGifterList) if (g.uid) digestProfUids.push(g.uid);
+    const gifterCntMap = new Map();
+    const gifterUids = topGifterList.map((g) => g.uid);
+    const [digestProfMap, gifterCntRows] = await Promise.all([
+      getUserProfileMap(digestProfUids),
+      gifterUids.length
+        ? qAll(
+            `SELECT uid, COUNT(*) AS cnt FROM gifts WHERE uid IN (${gifterUids.map(() => '?').join(',')}) AND ts >= ? AND ts < ? GROUP BY uid`,
+            ...gifterUids, dayStart, dayEnd
+          )
+        : Promise.resolve([]),
+    ]);
+    for (const cr of gifterCntRows) gifterCntMap.set(String(cr.uid), num(cr.cnt));
+
+    topSingleGiftsPool = topSingleList.map((best) => {
+      const r = best.row;
       const uid = String(r.uid || '');
       const p = uid ? digestProfMap.get(uid) : null;
       const rmInfo = roomMap.get(String(r.room_id));
-      topSingleGift = {
+      return {
         ts: num(r.ts),
         uid,
         nick: (p && p.nick) || String(r.nick || '匿名'),
@@ -2203,24 +2404,22 @@ async function buildDigest(rawDate) {
         room_nick: rmInfo ? rmInfo.nick : String(r.room_id),
         item_name: String(r.item_name || '礼物'),
         count: num(r.count),
-        amount: round2(bestSingle.outputFen / 100),
+        amount: round2(best.outputFen / 100),
       };
-    }
+    });
+    topSingleGift = topSingleGiftsPool[0] || null;
 
-    if (bestGifter && bestGifter.outputFen > 0) {
-      const p = digestProfMap.get(bestGifter.uid);
-      const cntRow = await qGet(
-        'SELECT COUNT(*) AS cnt FROM gifts WHERE uid = ? AND ts >= ? AND ts < ?',
-        bestGifter.uid, dayStart, dayEnd
-      );
-      topGifter = {
-        uid: bestGifter.uid,
-        nick: (p && p.nick) || bestGifter.nick || '匿名',
-        avatar: (p && p.avatar) || bestGifter.avatar,
-        amount: round2(bestGifter.outputFen / 100),
-        count: num(cntRow && cntRow.cnt),
+    topGiftersPool = topGifterList.map((g) => {
+      const p = digestProfMap.get(g.uid);
+      return {
+        uid: g.uid,
+        nick: (p && p.nick) || g.nick || '匿名',
+        avatar: (p && p.avatar) || g.avatar,
+        amount: round2(g.outputFen / 100),
+        count: gifterCntMap.get(g.uid) || g.count || 0,
       };
-    }
+    });
+    topGifter = topGiftersPool[0] || null;
   } else {
     const rMap = new Map(rollupRows.map((r) => [String(r.room_id), r]));
     let totalFen = 0;
@@ -2270,6 +2469,7 @@ async function buildDigest(rawDate) {
         amount: round2(bestGifterFen / 100),
         count: 0,
       };
+      topGiftersPool = [topGifter];
     }
     hotKeywords = [...new Set(kwPool)].slice(0, 5).map((text) => ({ text, count: 0 }));
   }
@@ -2297,6 +2497,11 @@ async function buildDigest(rawDate) {
       top_single_gift: topSingleGift,
       top_gifter: topGifter,
       hot_keywords: hotKeywords,
+    },
+    _pools: {
+      top_chatters: topChattersPool,
+      top_single_gifts: topSingleGiftsPool,
+      top_gifters: topGiftersPool,
     },
     highlights,
     ranking,
@@ -2338,9 +2543,11 @@ const consumersInFlight = new Map();
 function triggerConsumersBaseRefresh(key, ttl, staleMs, range, roomIds, nickMap) {
   let p = consumersInFlight.get(key);
   if (p) return p;
+  const startEpoch = cacheEpoch;
   p = queryPaidGiftsForSpending({ from: range.from, to: range.to, roomIds })
     .then((rows) => {
       const val = buildConsumersBase(rows, { roomNickMap: nickMap });
+      if (startEpoch !== cacheEpoch) return val;
       const doneAt = Date.now();
       consumersBaseCache.set(key, { exp: doneAt + ttl, staleUntil: doneAt + ttl + staleMs, val });
       if (consumersBaseCache.size > 32) {
@@ -2374,8 +2581,13 @@ async function getConsumersBaseCached(range, group, roomIds, nickMap) {
   return triggerConsumersBaseRefresh(key, ttl, staleMs, range, roomIds, nickMap);
 }
 
-async function buildConsumers(range, opts = {}) {
-  const group = String(opts.group || 'all').trim() || 'all';
+async function buildConsumers(range, opts = {}, vctx = null) {
+  const isSuperAdmin = Boolean(vctx && vctx.isSuperAdmin);
+  const canSeeRevenue = Boolean(isSuperAdmin || (vctx && vctx.canSeeRevenue));
+  let group = String(opts.group || 'all').trim() || 'all';
+  if (!canSeeRevenue && (group === 'boss_behind' || group === 'boss_niuniu')) {
+    group = 'all';
+  }
   const [allRoomsRaw, startedAt, retentionDays] = await Promise.all([
     getRooms(),
     getCollectionStartedAt(),
@@ -2388,7 +2600,18 @@ async function buildConsumers(range, opts = {}) {
     return {
       range: rangeOut,
       group,
-      summary: { total_spend: 0, total_output: 0, total_pnl: 0, ticket_spend: 0, prize_output: 0, overall_roi_pct: null, spender_count: 0, luckiest: null, unluckiest: null },
+      revenue_hidden: !canSeeRevenue,
+      summary: {
+        total_spend: canSeeRevenue ? 0 : null,
+        total_output: canSeeRevenue ? 0 : null,
+        total_pnl: canSeeRevenue ? 0 : null,
+        ticket_spend: canSeeRevenue ? 0 : null,
+        prize_output: canSeeRevenue ? 0 : null,
+        overall_roi_pct: null,
+        spender_count: 0,
+        luckiest: null,
+        unluckiest: null,
+      },
       pagination: { page: 1, page_size: 50, total: 0, total_pages: 1 },
       catalog_activities: loadLotteryCatalog().activities.map((a) => ({ id: a.id, name: a.name })),
       items: [],
@@ -2399,27 +2622,26 @@ async function buildConsumers(range, opts = {}) {
   const qStr = String(opts.q || '').trim();
   const [base, hiddenUids] = await Promise.all([
     getConsumersBaseCached(range, group, roomIds, nickMap),
-    getHiddenUidSet(),
+    (vctx && vctx.hiddenUids) ? Promise.resolve(vctx.hiddenUids) : getHiddenUidSet(),
   ]);
-  let agg = sliceConsumersBase(base, {
+  const sliceOpts = {
     q: qStr,
     sort: opts.sort,
     page: opts.page,
     pageSize: opts.pageSize,
+    isSuperAdmin,
+    canSeeRevenue,
+    selfHuyaUid: (vctx && vctx.selfHuyaUid) || '',
+    memberPrivacyMap: (vctx && vctx.memberPrivacyMap) || null,
     hiddenUids,
-  });
+  };
+  let agg = sliceConsumersBase(base, sliceOpts);
   let fallbackRange = null;
   if (qStr && agg.pagination.total === 0 && (range.key === 'today' || range.key === 'yesterday')) {
     for (const fbKey of ['7d', '30d']) {
       const fb = getRange(fbKey, null, null, false);
       const fbBase = await getConsumersBaseCached(fb, group, roomIds, nickMap);
-      const fbAgg = sliceConsumersBase(fbBase, {
-        q: qStr,
-        sort: opts.sort,
-        page: opts.page,
-        pageSize: opts.pageSize,
-        hiddenUids,
-      });
+      const fbAgg = sliceConsumersBase(fbBase, sliceOpts);
       if (fbAgg.pagination.total > 0) {
         agg = fbAgg;
         fallbackRange = {
@@ -2438,7 +2660,7 @@ async function buildConsumers(range, opts = {}) {
     range: rangeOut,
     fallback_range: fallbackRange,
     group,
-    sort: opts.sort || 'spend',
+    sort: agg.effective_sort || opts.sort || (canSeeRevenue ? 'spend' : 'roi_desc'),
     q: qStr,
     collection_started_at: startedAt,
     retention_days: retentionDays,
@@ -2450,8 +2672,13 @@ async function buildConsumers(range, opts = {}) {
 async function buildConsumerDetail(uid, range, opts = {}) {
   const id = String(uid || '').trim();
   if (!id) return null;
-  const hiddenUids = await getHiddenUidSet();
-  if (hiddenUids.has(id)) return null;
+  const vctx = opts.vctx || null;
+  const isSuperAdmin = Boolean(vctx && vctx.isSuperAdmin);
+  const isSelf = Boolean(vctx && vctx.selfHuyaUid && vctx.selfHuyaUid === id);
+  const memberPref = (vctx && vctx.memberPrivacyMap && vctx.memberPrivacyMap.get(id)) || null;
+  const hiddenUids = (vctx && vctx.hiddenUids) ? vctx.hiddenUids : await getHiddenUidSet();
+  if (!isSuperAdmin && !isSelf && hiddenUids.has(id)) return null;
+  const allowEmptyFallback = Boolean(memberPref || isSelf);
   const group = String(opts.group || 'all').trim() || 'all';
   const allRooms = (await getRooms()).map(roomBase);
   const roomInfoMap = new Map(allRooms.map((r) => [String(r.room_id), r]));
@@ -2463,29 +2690,38 @@ async function buildConsumerDetail(uid, range, opts = {}) {
     qGet('SELECT 1 AS ok FROM users WHERE uid = ?', id),
     qGet('SELECT 1 AS ok FROM chats WHERE uid = ? LIMIT 1', id),
   ]);
-  const anyEver = rows.length > 0 || !!userKnownRow || !!anyChatRow;
+  const anyEver = rows.length > 0 || !!userKnownRow || !!anyChatRow || allowEmptyFallback;
   if (!anyEver) return null;
 
   const [prof, userFull, startedAt, retentionDays] = await Promise.all([
     getLatestUserProfile(id, range.from, range.to, null),
-    buildUserDetail(id, range, { chatLimit: 1, giftLimit: 1 }),
+    buildUserDetail(id, range, { chatLimit: 1, giftLimit: 1, vctx }),
     getCollectionStartedAt(),
     getRetentionDays(),
   ]);
   const detail = aggregateConsumerDetail(rows, { roomInfoMap, sort: opts.sort });
+  const rawNick = (userFull && userFull.nick) || prof.nick;
+  const finalNick = (rawNick && rawNick !== '匿名')
+    ? rawNick
+    : ((memberPref && memberPref.huya_nick) || (isSelf && vctx.member && vctx.member.huya_nick) || rawNick || '虎牙水友');
+  const finalAvatar = (userFull && userFull.avatar)
+    || prof.avatar
+    || normalizeAvatar(memberPref && memberPref.huya_avatar)
+    || normalizeAvatar(isSelf && vctx.member && vctx.member.huya_avatar)
+    || '';
 
   return {
     uid: id,
     uid_masked: maskUid(id),
-    nick: maskConsumerNick((userFull && userFull.nick) || prof.nick),
-    avatar: (userFull && userFull.avatar) || prof.avatar,
+    nick: finalNick,
+    avatar: finalAvatar,
     group,
     sort: opts.sort || 'spend',
     range: { key: range.key, from: range.from, to: range.to, label: range.label },
     collection_started_at: startedAt,
     retention_days: retentionDays,
     generated_at: Date.now(),
-    universe_stats: userFull ? userFull.universe_stats : null,
+    universe_stats: userFull ? userFull.universe_stats : { total_chats: 0, total_gifts: 0, total_amount: 0, active_rooms: 0 },
     room_breakdown: userFull ? userFull.room_breakdown : [],
     tags: userFull ? userFull.tags : [],
     ...detail,
@@ -2793,38 +3029,45 @@ const cosmos = await createCosmosService({
   log,
   getLiveOverviewToday: async () => {
     const range = getRange('today', '', '', false);
-    const cacheKey = `cosmos_ov:${range.from}`;
-    const raw = await cachedJson(cacheKey, 15000, () => buildOverview(range, { compare: false }));
-    return JSON.parse(raw);
+    const cacheKey = `overview:today:${range.from}::0`;
+    return cachedRaw(cacheKey, 15000, () => buildOverview(range, { compare: false }));
   },
   getLivePulse: async () => {
     const range = getRange('today', '', '', false);
     const cacheKey = `cosmos_pulse:${range.from}`;
     const raw = await cachedJson(cacheKey, 10000, async () => {
       try {
-        const [chatRows, giftRows, hiddenUids] = await Promise.all([
+        const [chatRows, giftRows, hiddenUids, privacyMap] = await Promise.all([
           qAll(
             `SELECT c.room_id, c.ts, c.uid, COALESCE(NULLIF(u.nick, ''), NULLIF(c.nick, ''), '水友') AS nick, c.content
              FROM chats c LEFT JOIN users u ON u.uid = c.uid
-             WHERE c.ts >= ? AND char_length(c.content) BETWEEN 2 AND 36
+             WHERE c.ts >= ? AND char_length(c.content) BETWEEN 2 AND 36 AND ${VERIFY_SQL_C_NOT}
              ORDER BY c.ts DESC LIMIT 160`,
             range.from
           ),
           qAll(
-            `SELECT g.room_id, g.ts, g.uid, COALESCE(NULLIF(u.nick, ''), NULLIF(g.nick, ''), '神秘大哥') AS nick, g.item_name, g.count, g.amount_fen
+            `SELECT g.room_id, g.ts, g.uid, COALESCE(NULLIF(u.nick, ''), NULLIF(g.nick, ''), '神秘水友') AS nick, g.item_name, g.count, g.amount_fen
              FROM gifts g LEFT JOIN users u ON u.uid = g.uid
              WHERE g.ts >= ? AND g.amount_fen >= 600
              ORDER BY g.ts DESC LIMIT 12`,
             range.from
           ),
           getHiddenUidSet(),
+          cosmos.getMemberPrivacyMap(),
         ]);
+        const resolvePulseNick = (uid, nick, fallback) => {
+          const u = String(uid ?? '');
+          const pref = u && privacyMap ? privacyMap.get(u) : null;
+          if (pref && pref.profile_public) return String(nick || fallback);
+          return maskConsumerNick(String(nick || fallback));
+        };
         const seenChat = new Set();
         const byRoom = new Map();
         for (const r of chatRows) {
-          if (hiddenUids.has(String(r.uid ?? ''))) continue;
+          const uid = String(r.uid ?? '');
+          if (uid && hiddenUids.has(uid)) continue;
           const txt = String(r.content || '').trim();
-          if (!txt || /^[\s\p{P}\p{S}]+$/u.test(txt)) continue;
+          if (!txt || /^[\s\p{P}\p{S}]+$/u.test(txt) || isVerificationChat(txt)) continue;
           const rid = String(r.room_id);
           const k = `${rid}|${txt}`;
           if (seenChat.has(k)) continue;
@@ -2832,7 +3075,12 @@ const cosmos = await createCosmosService({
           let arr = byRoom.get(rid);
           if (!arr) { arr = []; byRoom.set(rid, arr); }
           if (arr.length < 6) {
-            arr.push({ room_id: rid, ts: num(r.ts), nick: String(r.nick || '水友'), content: txt });
+            arr.push({
+              room_id: rid,
+              ts: num(r.ts),
+              nick: resolvePulseNick(uid, r.nick, '水友'),
+              content: txt,
+            });
           }
         }
         const chats = [];
@@ -2850,13 +3098,15 @@ const cosmos = await createCosmosService({
           if (!added) break;
           round++;
         }
-        const gifts = giftRows.filter((r) => !hiddenUids.has(String(r.uid ?? ''))).map((r) => ({
+        const gifts = giftRows.filter((r) => {
+          const uid = String(r.uid ?? '');
+          return !uid || !hiddenUids.has(uid);
+        }).map((r) => ({
           room_id: String(r.room_id),
           ts: num(r.ts),
-          nick: String(r.nick || '神秘大哥'),
+          nick: resolvePulseNick(r.uid, r.nick, '神秘水友'),
           item_name: String(r.item_name || '礼物'),
           count: num(r.count) || 1,
-          amount: round2(num(r.amount_fen) / 100),
         }));
         return { chats, gifts };
       } catch {
@@ -2867,7 +3117,7 @@ const cosmos = await createCosmosService({
   },
   getUserChatCountInRoom: async (uid, roomId) => {
     try {
-      const r = await qGet('SELECT COUNT(*) AS c FROM chats WHERE uid = ? AND room_id = ?', String(uid), String(roomId));
+      const r = await qGet(`SELECT COUNT(*) AS c FROM chats WHERE uid = ? AND room_id = ? AND ${VERIFY_SQL_NOT}`, String(uid), String(roomId));
       return num(r && r.c);
     } catch {
       return 0;
@@ -2875,8 +3125,506 @@ const cosmos = await createCosmosService({
   },
   checkRateLimit,
   getClientIp,
-  onHiddenUidsChange: invalidatePrivacyCaches,
+  onHiddenUidsChange: (opts) => invalidatePrivacyCaches(opts || { clearConsumersBase: true }),
+  onPrivacyStateChange: (opts) => invalidatePrivacyCaches(opts),
 });
+
+// ---------- 统一 Viewer 上下文 & 6 态隐私投影器（严格方案 C / 选项 A） ----------
+async function resolveViewerContext(req) {
+  const [admin, member, revenuePolicy, memberPrivacyMap, hiddenUids] = await Promise.all([
+    cosmos.getAdminFromReq(req),
+    cosmos.getMemberFromReq(req),
+    cosmos.getRevenuePolicy(),
+    cosmos.getMemberPrivacyMap(),
+    getHiddenUidSet(),
+  ]);
+  const isSuperAdmin = Boolean(admin && admin.role === 'super_admin');
+  const selfHuyaUid = member && member.huya_uid ? String(member.huya_uid) : '';
+  const canSeeRevenue = isSuperAdmin || (revenuePolicy === 'bound_members' && Boolean(selfHuyaUid));
+  const publicProfileUids = new Set();
+  if (memberPrivacyMap instanceof Map) {
+    for (const [uid, pref] of memberPrivacyMap.entries()) {
+      if (pref && pref.profile_public && !hiddenUids.has(uid)) {
+        publicProfileUids.add(uid);
+      }
+    }
+  }
+  return {
+    admin,
+    isSuperAdmin,
+    member,
+    selfHuyaUid,
+    revenuePolicy,
+    canSeeRevenue,
+    memberPrivacyMap: memberPrivacyMap instanceof Map ? memberPrivacyMap : new Map(),
+    hiddenUids,
+    publicProfileUids,
+  };
+}
+
+function canViewUserProfile(targetUid, vctx) {
+  const u = String(targetUid ?? '').trim();
+  if (!u) return false;
+  if (vctx.isSuperAdmin) return true;
+  if (vctx.selfHuyaUid && u === vctx.selfHuyaUid) return true;
+  if (vctx.hiddenUids && vctx.hiddenUids.has(u)) return false;
+  const pref = vctx.memberPrivacyMap ? vctx.memberPrivacyMap.get(u) : null;
+  return Boolean(pref && pref.profile_public);
+}
+
+function projectLeaderboardAuthor(uid, nick, avatar, rank, vctx, isSingleAward = false) {
+  const u = String(uid ?? '').trim();
+  const isSelf = Boolean(vctx.selfHuyaUid && u && u === vctx.selfHuyaUid);
+  const isHidden = Boolean(u && vctx.hiddenUids && vctx.hiddenUids.has(u));
+  if (vctx.isSuperAdmin) {
+    return {
+      uid: u || null,
+      nick: String(nick || '匿名'),
+      avatar: normalizeAvatar(avatar),
+      verified: Boolean(u && vctx.memberPrivacyMap && vctx.memberPrivacyMap.has(u)),
+      anonymous: false,
+      clickable: Boolean(u),
+      is_self: isSelf,
+      ...(isHidden ? { is_hidden: true } : {}),
+    };
+  }
+  if (isSelf) {
+    return {
+      uid: u,
+      nick: String(nick || (vctx.member && vctx.member.huya_nick) || '我'),
+      avatar: normalizeAvatar(avatar || (vctx.member && vctx.member.huya_avatar)),
+      verified: true,
+      anonymous: false,
+      clickable: true,
+      is_self: true,
+    };
+  }
+  const pref = u && vctx.memberPrivacyMap ? vctx.memberPrivacyMap.get(u) : null;
+  const vis = pref ? pref.leaderboard_visibility : 'anonymous';
+  const profilePublic = Boolean(pref && pref.profile_public && !isHidden);
+  if (!pref || vis === 'anonymous') {
+    return {
+      uid: null,
+      nick: isSingleAward ? '神秘水友' : `神秘水友 #${rank}`,
+      avatar: '',
+      verified: false,
+      anonymous: true,
+      clickable: false,
+      is_self: false,
+    };
+  }
+  if (vis === 'masked') {
+    return {
+      uid: profilePublic ? u : null,
+      nick: maskConsumerNick(String(nick || '水友')),
+      avatar: '',
+      verified: true,
+      anonymous: false,
+      clickable: profilePublic,
+      is_self: false,
+    };
+  }
+  // vis === 'public'
+  return {
+    uid: profilePublic ? u : null,
+    nick: String(nick || '水友'),
+    avatar: normalizeAvatar(avatar),
+    verified: true,
+    anonymous: false,
+    clickable: profilePublic,
+    is_self: false,
+  };
+}
+
+function projectStreamAuthor(uid, nick, avatar, vctx) {
+  const u = String(uid ?? '').trim();
+  const isSelf = Boolean(vctx.selfHuyaUid && u && u === vctx.selfHuyaUid);
+  const isHidden = Boolean(u && vctx.hiddenUids && vctx.hiddenUids.has(u));
+  if (vctx.isSuperAdmin) {
+    return {
+      uid: u || null,
+      nick: String(nick || '匿名'),
+      avatar: normalizeAvatar(avatar),
+      verified: Boolean(u && vctx.memberPrivacyMap && vctx.memberPrivacyMap.has(u)),
+      clickable: Boolean(u),
+      is_self: isSelf,
+      ...(isHidden ? { is_hidden: true } : {}),
+    };
+  }
+  if (isSelf) {
+    return {
+      uid: u,
+      nick: String(nick || (vctx.member && vctx.member.huya_nick) || '我'),
+      avatar: normalizeAvatar(avatar || (vctx.member && vctx.member.huya_avatar)),
+      verified: true,
+      clickable: true,
+      is_self: true,
+    };
+  }
+  const pref = u && vctx.memberPrivacyMap ? vctx.memberPrivacyMap.get(u) : null;
+  if (pref && pref.profile_public && !isHidden) {
+    return {
+      uid: u,
+      nick: String(nick || '水友'),
+      avatar: normalizeAvatar(avatar),
+      verified: true,
+      clickable: true,
+      is_self: false,
+    };
+  }
+  return {
+    uid: null,
+    nick: maskConsumerNick(String(nick || '水友')),
+    avatar: '',
+    verified: false,
+    clickable: false,
+    is_self: false,
+  };
+}
+
+async function signReplayToken(roomId, tsMs) {
+  const secret = await cosmos.getReplayHmacSecret();
+  return crypto.createHmac('sha256', secret).update(`${roomId}:${tsMs}`).digest('hex').slice(0, 24);
+}
+
+function bossStaffChatsSummary(rooms) {
+  const behind = { nick: 'DANK1NG', revenue: null, chats: 0, live: 0 };
+  const boss = { nick: 'Karsamzing苏弟', revenue: null, chats: 0, live: 0 };
+  const staff = { count: 0, revenue: null, chats: 0, live: 0 };
+  let behindActive = 0;
+  let bossActive = 0;
+  let staffActive = 0;
+  for (const r of rooms) {
+    const ch = num(r.chats);
+    const ac = num(r.active_users);
+    const on = num(r.live_seconds) > 0 ? 1 : 0;
+    if (r.group === 'boss_behind') {
+      behind.nick = r.nick || behind.nick;
+      behind.chats += ch;
+      behind.live += on;
+      behindActive += ac;
+    } else if (r.group === 'boss_niuniu') {
+      boss.nick = r.nick || boss.nick;
+      boss.chats += ch;
+      boss.live += on;
+      bossActive += ac;
+    } else {
+      staff.count++;
+      staff.chats += ch;
+      staff.live += on;
+      staffActive += ac;
+    }
+  }
+  const totalChats = behind.chats + boss.chats + staff.chats;
+  const totalActive = behindActive + bossActive + staffActive;
+  const denom = totalChats > 0 ? totalChats : totalActive;
+  const bv = totalChats > 0 ? behind.chats : behindActive;
+  const bov = totalChats > 0 ? boss.chats : bossActive;
+  const sv = totalChats > 0 ? staff.chats : staffActive;
+  behind.share_pct = denom > 0 ? round1((bv / denom) * 100) : 0;
+  boss.share_pct = denom > 0 ? round1((bov / denom) * 100) : 0;
+  staff.share_pct = denom > 0 ? round1((sv / denom) * 100) : 0;
+
+  let headline = '全员蓄力中，等待开播整活';
+  if (denom > 0) {
+    if (bv > bov + sv) headline = '黑心大老板热度爆棚，全员瑟瑟发抖';
+    else if (sv > bov && sv >= bv) headline = '牛牛员工热度倒反天罡，正在反向撑场！';
+    else if (bov >= sv && bov > 0) headline = '苏老板亲自下场扛热度，带头冲锋';
+    else headline = '幕后资方与牛牛传媒热度势均力敌';
+  } else if (staff.live > 0 && boss.live === 0 && behind.live === 0) {
+    headline = '两位老板休假摸鱼，全靠牛牛员工撑场';
+  }
+  return { behind, boss, staff, headline };
+}
+
+function projectOverview(raw, vctx) {
+  if (!raw) return null;
+  if (vctx.canSeeRevenue) {
+    const totalRev = num(raw.totals && raw.totals.revenue);
+    const totalChats = num(raw.totals && raw.totals.chats);
+    const rooms = (raw.rooms || []).map((r) => ({
+      ...r,
+      share_pct: totalRev > 0
+        ? round1((num(r.revenue) / totalRev) * 100)
+        : (totalChats > 0 ? round1((num(r.chats) / totalChats) * 100) : 0),
+    }));
+    rooms.sort((a, b) => (b.revenue - a.revenue) || (b.chats - a.chats));
+    return {
+      ...raw,
+      revenue_hidden: false,
+      boss_vs_staff: bossStaffSummaryFromRooms(rooms),
+      rooms,
+    };
+  }
+  // 严格方案 C（选项 A）：彻底置 null 全部金额字段，占比与排序改为弹幕/活跃
+  const totalChats = num(raw.totals && raw.totals.chats);
+  const totalActive = num(raw.totals && raw.totals.active_users);
+  const denom = totalChats > 0 ? totalChats : totalActive;
+  const rooms = (raw.rooms || []).map((r) => ({
+    ...r,
+    revenue: null,
+    gift_revenue: null,
+    exp_revenue: null,
+    revenue_source: null,
+    share_pct: denom > 0
+      ? round1(((totalChats > 0 ? num(r.chats) : num(r.active_users)) / denom) * 100)
+      : 0,
+  }));
+  rooms.sort((a, b) => (b.chats - a.chats) || (b.active_users - a.active_users));
+  const out = {
+    ...raw,
+    revenue_hidden: true,
+    totals: {
+      ...raw.totals,
+      revenue: null,
+      gift_revenue: null,
+      exp_revenue: null,
+      revenue_source: null,
+    },
+    boss_vs_staff: bossStaffChatsSummary(rooms),
+    rooms,
+  };
+  if (raw.prev) {
+    out.prev = { ...raw.prev, revenue: null };
+  }
+  if (raw.growth) {
+    out.growth = { ...raw.growth, revenue: null };
+  }
+  return out;
+}
+
+function projectRoomDetail(raw, vctx) {
+  if (!raw) return null;
+  const isSuperAdmin = vctx.isSuperAdmin;
+  const canSeeRevenue = vctx.canSeeRevenue;
+  const hidden = (!isSuperAdmin && vctx.hiddenUids && vctx.hiddenUids.size) ? vctx.hiddenUids : null;
+
+  const filterHidden = (arr, limit) => {
+    const src = hidden ? arr.filter((x) => !hidden.has(String(x.uid ?? ''))) : arr;
+    return src.slice(0, limit);
+  };
+
+  const rawGifters = filterHidden(raw.top_gifters || [], 15);
+  if (!canSeeRevenue) {
+    rawGifters.sort((a, b) => (b.count - a.count));
+  }
+  const rawChatters = filterHidden(raw.top_chatters || [], 15);
+  const rawGifts = filterHidden(raw.recent_gifts || [], 30);
+  const rawChats = filterHidden(raw.recent_chats || [], 50);
+
+  const top_gifters = rawGifters.map((g, idx) => {
+    const auth = projectLeaderboardAuthor(g.uid, g.nick, g.avatar, idx + 1, vctx, false);
+    return {
+      ...auth,
+      amount: canSeeRevenue ? g.amount : null,
+      spend: canSeeRevenue ? g.spend : null,
+      count: g.count,
+    };
+  });
+
+  const top_chatters = rawChatters.map((c, idx) => {
+    const auth = projectLeaderboardAuthor(c.uid, c.nick, c.avatar, idx + 1, vctx, false);
+    return {
+      ...auth,
+      count: c.count,
+    };
+  });
+
+  const recent_gifts = rawGifts.map((g) => {
+    const auth = projectStreamAuthor(g.uid, g.nick, g.avatar, vctx);
+    return {
+      id: g.id,
+      ts: g.ts,
+      ...auth,
+      item_name: g.item_name,
+      count: g.count,
+      amount: canSeeRevenue ? g.amount : null,
+      kind: g.kind,
+      activity_name: g.activity_name,
+    };
+  });
+
+  const recent_chats = rawChats.map((c) => {
+    const auth = projectStreamAuthor(c.uid, c.nick, c.avatar, vctx);
+    return {
+      id: c.id,
+      ts: c.ts,
+      ...auth,
+      content: c.content,
+    };
+  });
+
+  const out = {
+    ...raw,
+    revenue_hidden: !canSeeRevenue,
+    stats: canSeeRevenue
+      ? raw.stats
+      : { ...raw.stats, revenue: null, gift_revenue: null, exp_revenue: null, revenue_source: null },
+    trend: canSeeRevenue
+      ? raw.trend
+      : (raw.trend || []).map((pt) => ({ ...pt, revenue: null })),
+    top_gifters,
+    top_chatters,
+    recent_gifts,
+    recent_chats,
+  };
+  if (raw.prev) {
+    out.prev = canSeeRevenue ? raw.prev : { ...raw.prev, revenue: null };
+  }
+  if (raw.growth) {
+    out.growth = canSeeRevenue ? raw.growth : { ...raw.growth, revenue: null };
+  }
+  return out;
+}
+
+function projectPk(raw, vctx) {
+  if (!raw) return null;
+  if (vctx.canSeeRevenue) {
+    return { ...raw, revenue_hidden: false };
+  }
+  const stripStats = (st) => ({
+    ...st,
+    revenue: null,
+    gift_revenue: null,
+    exp_revenue: null,
+    revenue_source: null,
+    revenue_per_hour: null,
+  });
+  return {
+    ...raw,
+    revenue_hidden: true,
+    a: { ...raw.a, stats: stripStats(raw.a.stats) },
+    b: { ...raw.b, stats: stripStats(raw.b.stats) },
+    trend: (raw.trend || []).map((pt) => ({ ...pt, a_revenue: null, b_revenue: null })),
+  };
+}
+
+async function projectDigest(raw, vctx) {
+  if (!raw) return null;
+  if (!raw.has_data) {
+    return { ...raw, revenue_hidden: !vctx.canSeeRevenue };
+  }
+  const isSuperAdmin = vctx.isSuperAdmin;
+  const canSeeRevenue = vctx.canSeeRevenue;
+  const hidden = (!isSuperAdmin && vctx.hiddenUids && vctx.hiddenUids.size) ? vctx.hiddenUids : null;
+  const pickFirst = (pool, fallback) => {
+    const arr = Array.isArray(pool) && pool.length ? pool : (fallback ? [fallback] : []);
+    for (const item of arr) {
+      if (!hidden || !hidden.has(String(item.uid ?? ''))) return item;
+    }
+    return null;
+  };
+
+  const pools = raw._pools || {};
+  const tcRaw = pickFirst(pools.top_chatters, raw.awards && raw.awards.top_chatter);
+  const sgRaw = pickFirst(pools.top_single_gifts, raw.awards && raw.awards.top_single_gift);
+  const tgRaw = pickFirst(pools.top_gifters, raw.awards && raw.awards.top_gifter);
+
+  const topChatter = tcRaw
+    ? {
+        ...projectLeaderboardAuthor(tcRaw.uid, tcRaw.nick, tcRaw.avatar, 1, vctx, true),
+        chats: tcRaw.chats,
+        top_room_id: tcRaw.top_room_id,
+        top_room_nick: tcRaw.top_room_nick,
+      }
+    : null;
+  const topSingleGift = sgRaw
+    ? {
+        ts: sgRaw.ts,
+        ...projectLeaderboardAuthor(sgRaw.uid, sgRaw.nick, sgRaw.avatar, 1, vctx, true),
+        room_id: sgRaw.room_id,
+        room_nick: sgRaw.room_nick,
+        item_name: sgRaw.item_name,
+        count: sgRaw.count,
+        amount: canSeeRevenue ? sgRaw.amount : null,
+      }
+    : null;
+  const topGifter = tgRaw
+    ? {
+        ...projectLeaderboardAuthor(tgRaw.uid, tgRaw.nick, tgRaw.avatar, 1, vctx, true),
+        amount: canSeeRevenue ? tgRaw.amount : null,
+        count: tgRaw.count,
+      }
+    : null;
+
+  const highlights = await Promise.all(
+    (raw.highlights || []).map(async (ev) => ({
+      ...ev,
+      replay_token: await signReplayToken(ev.room_id, ev.ts),
+    }))
+  );
+
+  const { _pools, ...rest } = raw;
+
+  if (canSeeRevenue) {
+    const totalRev = num(raw.totals && raw.totals.revenue);
+    const totalChats = num(raw.totals && raw.totals.chats);
+    const ranking = (raw.ranking || []).map((r) => ({
+      ...r,
+      share_pct: totalRev > 0
+        ? round1((num(r.revenue) / totalRev) * 100)
+        : (totalChats > 0 ? round1((num(r.chats) / totalChats) * 100) : 0),
+    }));
+    return {
+      ...rest,
+      revenue_hidden: false,
+      awards: {
+        ...raw.awards,
+        top_chatter: topChatter,
+        top_single_gift: topSingleGift,
+        top_gifter: topGifter,
+      },
+      highlights,
+      ranking,
+    };
+  }
+
+  // 无流水模式：重算 ranking share_pct 与 boss_vs_staff（按弹幕），置 null 全部金额
+  const totalChats = num(raw.totals && raw.totals.chats);
+  const totalActive = (raw.ranking || []).reduce((s, r) => s + num(r.active_users), 0);
+  const denom = totalChats > 0 ? totalChats : totalActive;
+  const ranking = (raw.ranking || []).map((r) => ({
+    ...r,
+    revenue: null,
+    gift_revenue: null,
+    revenue_source: null,
+    share_pct: denom > 0
+      ? round1(((totalChats > 0 ? num(r.chats) : num(r.active_users)) / denom) * 100)
+      : 0,
+  }));
+  ranking.sort((a, b) => (b.chats - a.chats) || (b.live_seconds - a.live_seconds));
+  const topHeatRoom = ranking.find((r) => r.chats > 0) || ranking[0] || null;
+  const longestLive = raw.awards && raw.awards.longest_live
+    ? {
+        ...raw.awards.longest_live,
+        revenue: null,
+        gift_revenue: null,
+        revenue_source: null,
+      }
+    : null;
+
+  return {
+    ...rest,
+    revenue_hidden: true,
+    totals: {
+      ...raw.totals,
+      revenue: null,
+      gift_revenue: null,
+      revenue_source: null,
+    },
+    boss_vs_staff: bossStaffChatsSummary(ranking),
+    awards: {
+      ...raw.awards,
+      top_revenue: topHeatRoom,
+      longest_live: longestLive,
+      top_chatter: topChatter,
+      top_single_gift: topSingleGift,
+      top_gifter: topGifter,
+    },
+    highlights,
+    ranking,
+  };
+}
 
 function sendJson(res, status, body, extraHeaders = null) {
   const payload = typeof body === 'string' ? body : JSON.stringify(body);
@@ -2895,6 +3643,24 @@ const server = http.createServer(async (req, res) => {
     let pathname = url.pathname;
     if (pathname === '/api/v1' || pathname.startsWith('/api/v1/')) {
       pathname = '/api' + pathname.slice('/api/v1'.length);
+    }
+
+    // 管理员专属接口：迁移自旧 /api/lottery/discover（须在 cosmos.handleRequest 之前拦截）
+    if (pathname === '/api/admin/lottery/discover') {
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        sendJson(res, 405, { error: 'method not allowed' });
+        return;
+      }
+      const admin = await cosmos.getAdminFromReq(req);
+      if (!admin || admin.role !== 'super_admin') {
+        sendJson(res, 403, { error: '仅总站长可访问该接口' });
+        return;
+      }
+      const range = getRange(url.searchParams.get('range') || '7d', url.searchParams.get('from'), url.searchParams.get('to'), false);
+      const cacheKey = `lottery_discover:${range.key}:${range.from}:${range.to}`;
+      const payload = await cachedJson(cacheKey, 60000, () => buildLotteryDiscover(range));
+      sendJson(res, 200, payload);
+      return;
     }
 
     // 牛牛宇宙社区与多管理员 API + 上传文件托管（支持 GET/HEAD/POST）
@@ -2934,6 +3700,7 @@ const server = http.createServer(async (req, res) => {
       sendHtmlPage(req, res, 'cosmos.html', {
         __V_COSMOS_CSS__: 'cosmos.css',
         __V_COSMOS_JS__: 'cosmos.js',
+        __V_MEMBER_UI_JS__: 'member-ui.js',
         __V_COSMOS_BG__: 'cosmos-bg.jpg',
         __V_LOGO__: 'logo.png',
       });
@@ -2947,6 +3714,7 @@ const server = http.createServer(async (req, res) => {
       sendHtmlPage(req, res, 'index.html', {
         __V_CSS__: 'app.css',
         __V_JS__: 'app.js',
+        __V_MEMBER_UI_JS__: 'member-ui.js',
         __V_LOGO__: 'logo.png',
       }, { 'X-Robots-Tag': 'noindex, nofollow, noarchive' });
       return;
@@ -2971,6 +3739,8 @@ const server = http.createServer(async (req, res) => {
         sendHtmlPage(req, res, path.join('stars', slug, 'index.html'), {
           __V_CSS__: `stars/${slug}/style.css`,
           __V_JS__: `stars/${slug}/app.js`,
+          __V_STAR_MOD_JS__: 'star-modules.js',
+          __V_STAR_MOD_CSS__: 'star-modules.css',
           __V_LOGO__: 'logo.png',
         });
         return;
@@ -3086,12 +3856,20 @@ const server = http.createServer(async (req, res) => {
       const compare = wantCompare(url.searchParams);
       const ttl = range.closed ? 600000 : 15000;
       const cacheKey = `overview:${range.key}:${range.from}:${range.closed ? range.to : ''}:${compare ? 1 : 0}`;
-      const payload = await cachedJson(cacheKey, ttl, () => buildOverview(range, { compare }));
-      sendJson(res, 200, payload);
+      const [raw, vctx] = await Promise.all([
+        cachedRaw(cacheKey, ttl, () => buildOverview(range, { compare })),
+        resolveViewerContext(req),
+      ]);
+      sendJson(res, 200, projectOverview(raw, vctx));
       return;
     }
 
     if (pathname === '/api/group/gifters') {
+      const vctx = await resolveViewerContext(req);
+      if (!vctx.isSuperAdmin) {
+        sendJson(res, 403, { error: '仅总站长可访问该接口' });
+        return;
+      }
       const range = rangeFromSearchParams(url.searchParams);
       const group = String(url.searchParams.get('group') || 'all').trim() || 'all';
       const limit = url.searchParams.get('limit');
@@ -3110,8 +3888,14 @@ const server = http.createServer(async (req, res) => {
       const sort = url.searchParams.get('sort') === 'peak' ? 'peak' : 'time';
       const ttl = range.closed ? 600000 : 30000;
       const cacheKey = `highlights:${range.key}:${range.from}:${range.closed ? range.to : ''}:${roomFilter || 'all'}:${limit || 30}:${sort}`;
-      const payload = await cachedJson(cacheKey, ttl, () => buildHighlights(range, { roomId: roomFilter, limit, sort }));
-      sendJson(res, 200, payload);
+      const raw = await cachedRaw(cacheKey, ttl, () => buildHighlights(range, { roomId: roomFilter, limit, sort }));
+      const items = await Promise.all(
+        (raw.items || []).map(async (ev) => ({
+          ...ev,
+          replay_token: await signReplayToken(ev.room_id, ev.ts),
+        }))
+      );
+      sendJson(res, 200, { ...raw, items });
       return;
     }
 
@@ -3122,8 +3906,19 @@ const server = http.createServer(async (req, res) => {
         sendJson(res, 400, { error: 'room and ts are required' });
         return;
       }
+      const vctx = await resolveViewerContext(req);
+      if (!vctx.isSuperAdmin) {
+        const provided = String(url.searchParams.get('token') || '').trim();
+        const expected = await signReplayToken(room, tsMs);
+        const bufA = Buffer.from(provided, 'utf8');
+        const bufB = Buffer.from(expected, 'utf8');
+        if (bufA.length !== bufB.length || !crypto.timingSafeEqual(bufA, bufB)) {
+          sendJson(res, 403, { error: '高光回放令牌无效，请从高光列表打开', code: 'INVALID_REPLAY_TOKEN' });
+          return;
+        }
+      }
       const winSec = url.searchParams.get('window_sec');
-      const replay = await buildHighlightReplay(room, tsMs, winSec);
+      const replay = await buildHighlightReplay(room, tsMs, winSec, vctx);
       if (!replay) {
         sendJson(res, 404, { error: 'room not found' });
         return;
@@ -3161,13 +3956,16 @@ const server = http.createServer(async (req, res) => {
       const range = rangeFromSearchParams(url.searchParams);
       const ttl = range.closed ? 300000 : 15000;
       const cacheKey = `pk:${a}:${b}:${range.key}:${range.from}:${range.closed ? range.to : ''}`;
-      const payload = await cachedJson(cacheKey, ttl, () => buildPk(a, b, range));
-      if (payload === 'null') {
-        apiCache.delete(cacheKey);
+      const [raw, vctx] = await Promise.all([
+        cachedRaw(cacheKey, ttl, () => buildPk(a, b, range)),
+        resolveViewerContext(req),
+      ]);
+      if (!raw) {
+        rawCache.delete(cacheKey);
         sendJson(res, 404, { error: 'room not found' });
         return;
       }
-      sendJson(res, 200, payload);
+      sendJson(res, 200, projectPk(raw, vctx));
       return;
     }
 
@@ -3177,13 +3975,16 @@ const server = http.createServer(async (req, res) => {
       const targetDate = dateParam || todayStr;
       const ttl = targetDate === todayStr ? 30000 : 300000;
       const cacheKey = `digest:${targetDate}`;
-      const payload = await cachedJson(cacheKey, ttl, () => buildDigest(targetDate));
-      if (payload === 'null') {
-        apiCache.delete(cacheKey);
+      const [raw, vctx] = await Promise.all([
+        cachedRaw(cacheKey, ttl, () => buildDigest(targetDate)),
+        resolveViewerContext(req),
+      ]);
+      if (!raw) {
+        rawCache.delete(cacheKey);
         sendJson(res, 400, { error: 'invalid date format, expected YYYY-MM-DD' });
         return;
       }
-      sendJson(res, 200, payload);
+      sendJson(res, 200, await projectDigest(raw, vctx));
       return;
     }
 
@@ -3191,22 +3992,51 @@ const server = http.createServer(async (req, res) => {
       const range = rangeFromSearchParams(url.searchParams, true);
       const group = String(url.searchParams.get('group') || 'all').trim() || 'all';
       const q = Array.from(String(url.searchParams.get('q') || '').trim()).slice(0, 30).join('');
-      const sortRaw = String(url.searchParams.get('sort') || 'spend').trim();
-      const sort = ['spend', 'output', 'profit', 'loss'].includes(sortRaw) ? sortRaw : 'spend';
+      const sortRaw = String(url.searchParams.get('sort') || '').trim();
+      const sort = ['spend', 'output', 'profit', 'loss', 'roi_desc', 'roi_asc', 'count'].includes(sortRaw) ? sortRaw : '';
       const page = clampInt(url.searchParams.get('page'), 1, 1, 500);
       const pageSize = clampInt(url.searchParams.get('page_size'), 50, 1, 100);
-      if (q) {
-        if (!checkRateLimit(ip, 'search', 60, 60 * 1000)) {
-          sendJson(res, 429, { error: 'search rate limit exceeded' }, { 'Retry-After': '10' });
-          return;
-        }
-        sendJson(res, 200, await buildConsumers(range, { group, q, sort, page, pageSize }));
+      if (q && !checkRateLimit(ip, 'search', 60, 60 * 1000)) {
+        sendJson(res, 429, { error: 'search rate limit exceeded' }, { 'Retry-After': '10' });
         return;
       }
-      const ttl = range.closed ? 300000 : 20000;
-      const cacheKey = `consumers:${group}:${sort}:${page}:${pageSize}:${range.key}:${range.from}:${range.closed ? range.to : ''}`;
-      const payload = await cachedJson(cacheKey, ttl, () => buildConsumers(range, { group, q: '', sort, page, pageSize }));
-      sendJson(res, 200, payload);
+      const vctx = await resolveViewerContext(req);
+      sendJson(res, 200, await buildConsumers(range, { group, q, sort, page, pageSize }, vctx));
+      return;
+    }
+
+    if (pathname === '/api/member/ledger') {
+      const vctx = await resolveViewerContext(req);
+      if (!vctx.member) {
+        sendJson(res, 401, { error: '请先登录水友账号' });
+        return;
+      }
+      if (!vctx.selfHuyaUid) {
+        sendJson(res, 400, { error: '请先绑定虎牙账号' });
+        return;
+      }
+      const range = rangeFromSearchParams(url.searchParams, true);
+      const room = String(url.searchParams.get('room') || '').trim() || null;
+      const group = String(url.searchParams.get('group') || 'all').trim() || 'all';
+      const sort = url.searchParams.get('sort') === 'output' ? 'output' : 'spend';
+      const [user_detail, consumer_detail] = await Promise.all([
+        buildUserDetail(vctx.selfHuyaUid, range, {
+          roomId: room,
+          chatBeforeId: url.searchParams.get('chat_before_id'),
+          giftBeforeId: url.searchParams.get('gift_before_id'),
+          chatLimit: url.searchParams.get('chat_limit'),
+          giftLimit: url.searchParams.get('gift_limit'),
+          chatQ: url.searchParams.get('q'),
+          vctx,
+        }),
+        buildConsumerDetail(vctx.selfHuyaUid, range, { group, sort, vctx }),
+      ]);
+      sendJson(res, 200, {
+        member: vctx.member,
+        range: { key: range.key, from: range.from, to: range.to, label: range.label },
+        user_detail,
+        consumer_detail,
+      });
       return;
     }
 
@@ -3214,26 +4044,25 @@ const server = http.createServer(async (req, res) => {
     if (mc) {
       let uid;
       try { uid = decodeURIComponent(mc[1]); } catch { uid = mc[1]; }
+      const vctx = await resolveViewerContext(req);
+      if (!canViewUserProfile(uid, vctx)) {
+        sendJson(res, 403, { error: '该水友未开启个人档案公开展示', code: 'PRIVACY_PROTECTED' });
+        return;
+      }
       const range = rangeFromSearchParams(url.searchParams, true);
       const group = String(url.searchParams.get('group') || 'all').trim() || 'all';
       const sort = url.searchParams.get('sort') === 'output' ? 'output' : 'spend';
-      const ttl = range.closed ? 120000 : 15000;
-      const cacheKey = `consumer:${uid}:${group}:${sort}:${range.key}:${range.from}:${range.closed ? range.to : ''}`;
-      const payload = await cachedJson(cacheKey, ttl, () => buildConsumerDetail(uid, range, { group, sort }));
-      if (payload === 'null') {
-        apiCache.delete(cacheKey);
+      const detail = await buildConsumerDetail(uid, range, { group, sort, vctx });
+      if (!detail) {
         sendJson(res, 404, { error: 'consumer not found' });
         return;
       }
-      sendJson(res, 200, payload);
+      sendJson(res, 200, detail);
       return;
     }
 
     if (pathname === '/api/lottery/discover') {
-      const range = getRange(url.searchParams.get('range') || '7d', url.searchParams.get('from'), url.searchParams.get('to'), false);
-      const cacheKey = `lottery_discover:${range.key}:${range.from}`;
-      const payload = await cachedJson(cacheKey, 60000, () => buildLotteryDiscover(range));
-      sendJson(res, 200, payload);
+      sendJson(res, 403, { error: '接口已迁移至管理员后台' });
       return;
     }
 
@@ -3244,7 +4073,8 @@ const server = http.createServer(async (req, res) => {
       }
       const range = rangeFromSearchParams(url.searchParams, true);
       const room = String(url.searchParams.get('room') || '').trim() || null;
-      sendJson(res, 200, await searchUsers(range, url.searchParams.get('q'), room));
+      const vctx = await resolveViewerContext(req);
+      sendJson(res, 200, await searchUsers(range, url.searchParams.get('q'), room, vctx));
       return;
     }
 
@@ -3257,7 +4087,8 @@ const server = http.createServer(async (req, res) => {
       const room = String(url.searchParams.get('room') || '').trim() || null;
       const beforeId = url.searchParams.get('before_id');
       const limit = url.searchParams.get('limit');
-      sendJson(res, 200, await searchChats(range, url.searchParams.get('q'), { roomId: room, beforeId, limit }));
+      const vctx = await resolveViewerContext(req);
+      sendJson(res, 200, await searchChats(range, url.searchParams.get('q'), { roomId: room, beforeId, limit, vctx }));
       return;
     }
 
@@ -3265,6 +4096,11 @@ const server = http.createServer(async (req, res) => {
     if (mu) {
       let uid;
       try { uid = decodeURIComponent(mu[1]); } catch { uid = mu[1]; }
+      const vctx = await resolveViewerContext(req);
+      if (!canViewUserProfile(uid, vctx)) {
+        sendJson(res, 403, { error: '该水友未开启个人档案公开展示', code: 'PRIVACY_PROTECTED' });
+        return;
+      }
       const range = rangeFromSearchParams(url.searchParams, true);
       const room = String(url.searchParams.get('room') || '').trim() || null;
       const detail = await buildUserDetail(uid, range, {
@@ -3274,6 +4110,7 @@ const server = http.createServer(async (req, res) => {
         chatLimit: url.searchParams.get('chat_limit'),
         giftLimit: url.searchParams.get('gift_limit'),
         chatQ: url.searchParams.get('q'),
+        vctx,
       });
       if (!detail) {
         sendJson(res, 404, { error: 'user not found' });
@@ -3290,13 +4127,16 @@ const server = http.createServer(async (req, res) => {
       const compare = wantCompare(url.searchParams);
       const ttl = range.closed ? 300000 : 12000;
       const cacheKey = `room:${roomId}:${range.key}:${range.from}:${range.closed ? range.to : ''}:${compare ? 1 : 0}`;
-      const payload = await cachedJson(cacheKey, ttl, () => buildRoomDetail(roomId, range, { compare }));
-      if (payload === 'null') {
-        apiCache.delete(cacheKey);
+      const [raw, vctx] = await Promise.all([
+        cachedRaw(cacheKey, ttl, () => buildRoomDetail(roomId, range, { compare })),
+        resolveViewerContext(req),
+      ]);
+      if (!raw) {
+        rawCache.delete(cacheKey);
         sendJson(res, 404, { error: 'room not found' });
         return;
       }
-      sendJson(res, 200, payload);
+      sendJson(res, 200, projectRoomDetail(raw, vctx));
       return;
     }
 
@@ -3335,12 +4175,14 @@ async function warmHotCaches() {
   try {
     const today = getRange('today', null, null, false);
     const r7d = getRange('7d', null, null, false);
-    await cachedJson(`overview:today:${today.from}::1`, 15000, () => buildOverview(today, { compare: true }));
-    await cachedJson(`consumers:all:spend:1:50:today:${today.from}:`, 20000, () => buildConsumers(today, { group: 'all', q: '', sort: 'spend', page: 1, pageSize: 50 }));
-    await cachedJson(`consumers:all:spend:1:50:7d:${r7d.from}:`, 20000, () => buildConsumers(r7d, { group: 'all', q: '', sort: 'spend', page: 1, pageSize: 50 }));
+    const allRooms = (await getRooms()).map(roomBase);
+    const nickMap = new Map(allRooms.map((r) => [String(r.room_id), String(r.nick || r.room_id)]));
+    await cachedRaw(`overview:today:${today.from}::1`, 15000, () => buildOverview(today, { compare: true }));
+    await getConsumersBaseCached(today, 'all', null, nickMap);
+    await getConsumersBaseCached(r7d, 'all', null, nickMap);
     const todayStr = shYmd(Date.now());
-    await cachedJson(`digest:${todayStr}`, 30000, () => buildDigest(todayStr));
-    log('[cache] warmed hot caches (overview, consumers today/7d, digest)');
+    await cachedRaw(`digest:${todayStr}`, 30000, () => buildDigest(todayStr));
+    log('[cache] warmed raw hot caches (overview, consumersBase today/7d, digest)');
   } catch (e) {
     log(`[cache] warm error: ${e && e.message || e}`);
   }
