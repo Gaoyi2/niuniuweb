@@ -322,7 +322,7 @@ footer .foot-admin{font-size:12px;color:var(--ink-dim)}
  .scene .portrait.christmas{left:12%;width:88%;object-position:50% 35%;mask-image:linear-gradient(90deg,transparent,#000 24%)}
 }
 [data-scene=christmas] figure::after{
- background:linear-gradient(90deg,#34101dfc 0%,#491422ee 27%,#4b112794 43%,transparent 56%,transparent 69%,#142b26bf 91%,#0b2823e0),linear-gradient(#290b1ba6,transparent 26%,transparent 65%,#330d1daa)
+ background:radial-gradient(ellipse at 18% 37%,#bd244533,transparent 37%),linear-gradient(90deg,#340918fc,#541323f2 27%,#4b112794 43%,transparent 56%,transparent 69%,#142b26bf 91%,#0b2823e0),linear-gradient(#290b1ba6,transparent 26%,transparent 65%,#330d1daa)
 }
 .winter{position:absolute;inset:0 0 calc(-1 * var(--up));overflow:hidden;pointer-events:none;z-index:1}
 .winter b{position:absolute;top:-10px;aspect-ratio:1;border-radius:50%;background:#fffdf5;animation:snowfall linear infinite}
@@ -346,10 +346,10 @@ footer .foot-admin{font-size:12px;color:var(--ink-dim)}
 /* 圣诞开场只占用一次短暂的全屏动画。 */
 #noel{position:fixed;inset:0;width:100%;height:100%;max-width:none;max-height:none;margin:0;padding:0;border:0;overflow:hidden;color:#f2f8ff;background:linear-gradient(#020512,#071125 65%,#020917);text-align:center}
 #noel[data-palette=rose]{color:#fff0e9;background:linear-gradient(#130611,#260917 65%,#140610);--wish-glow:#ff899daa}
-#noel[open]:not(.pinned){animation:noel-out .65s 6.15s ease both}
+#noel[open]:not(.pinned){animation:noel-out .65s 7.75s ease both}
 #noel::backdrop{background:transparent}
 #noel canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
-#noel .wish{position:absolute;inset:83% 0 auto;animation:noel-wish 1s 2.6s ease both}
+#noel .wish{position:absolute;inset:83% 0 auto;animation:noel-wish 1s 4.8s ease both}
 #noel em{display:block;font:italic min(9vw,6svh,68px)/1.3 "Edwardian Script ITC","Snell Roundhand","Times New Roman",serif;letter-spacing:.035em;text-shadow:0 0 16px var(--wish-glow,#abcdefaa),0 2px 7px #000}
 #noel button{position:absolute;right:4vw;top:max(16px,env(safe-area-inset-top));padding:12px 16px;background:none;color:inherit;border:0;opacity:.72;font-size:14px;letter-spacing:.12em}
 #noel button:hover{opacity:1}
@@ -383,3 +383,74 @@ html:has(#noel[open]){overflow:hidden}
 }
 @media(max-width:360px){body .chapter{gap:4px}body .brand{font-size:14px}body .chapter [data-choice=auto]{gap:4px;white-space:nowrap;font-size:11px}body .brand svg{width:22px}body{--pad:3vw}}
 @media(max-height:370px){.tree-options{max-height:calc(100dvh - 80px);overflow:auto}}
+
+.tree-options [data-tree=violet]:before{background:radial-gradient(circle at 35% 25%,white,#a375ff)}
+.tree-options [data-tree=ruby]:before{background:radial-gradient(circle at 35% 25%,#ffdc9f,#cd1131)}
+#noel[data-palette=violet]{background:linear-gradient(#090518,#201139 68%,#0c061c);--wish-glow:#d18fffaa}
+#noel[data-palette=ruby]{background:linear-gradient(#12040a,#27080e 68%,#100407);color:#ffdfad;--wish-glow:#ff875588}
+#noel canvas.ready{pointer-events:auto}
+#noel.pinned .wish{top:81%}
+#noel.pinned .wish em{font-size:min(8vw,4.6svh,54px)}
+#noel .dedication{display:none}
+#noel.pinned .dedication{display:flex;justify-content:center;align-items:center;gap:1em;font: min(3.5vw,2svh,18px) var(--serif);letter-spacing:.16em;animation:noel-wish 1s 5.55s both}
+#noel .dedication b{font:italic 1.65em var(--hand);letter-spacing:0;transform:rotate(-7deg);padding:.2em;animation:sign-wish 1.45s 5.9s both}
+@keyframes sign-wish{from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0)}}
+
+.tree-options [data-tree=ice]:before{background:radial-gradient(circle at 35% 25%,white,#78aebe)}
+#noel[data-palette=ice]{background:linear-gradient(#030409,#0c1219 67%,#05080e);--wish-glow:#c6edf689}
+
+/* Frosted edges on the Christmas controls, with no full-screen blur. */
+[data-scene=christmas] body::after{opacity:.045}
+[data-scene=christmas] .winter b{background:#fffdf5;box-shadow:0 0 6px #fff3d69c}
+[data-scene=christmas] .eyebrow .winter-title{display:flex;align-items:center;gap:.8em;font-size:.92em}
+.winter-title:before{content:"✧";font:1.9em/1 Georgia;text-shadow:0 0 10px #fff5d7}
+.winter-title:after{content:"";width:6em;height:1px;background:linear-gradient(90deg,#ffdf9c9c,transparent)}
+[data-scene=christmas] .name-cn{
+ background-image:linear-gradient(162deg,#fff 15%,#efc2bd 38%,#fff8ed 40%,#fffdf9 48%,#eeb9b9 73%,#fff9ec 88%);
+ background-size:100% 100%;filter:drop-shadow(0 1px 1px #fff4e077) drop-shadow(0 0 16px #ffc19c40)}
+[data-scene=christmas] h1 em{filter:drop-shadow(0 0 9px #ffce7c80)}
+[data-scene=christmas] .intro .bio{color:#ffede5}
+[data-scene=christmas] :is(.intro .button,.tree-player,.reel button,.pet-keys button),
+[data-scene=christmas] :is(#ambience,#fullPhoto,#noel button){
+ background:linear-gradient(124deg,#ffffff3d,transparent 32%,#fff2ee12 48%,transparent 50%,#ffd9b929),
+   linear-gradient(175deg,#ffffff19,#fff1df05 46%,#38000e17 52%,#ffffff16),#420a1e47;
+ border:1px solid #ffe7db61;border-top-color:#fff8ecb0;border-bottom-color:#ffdbbc88;
+ -webkit-backdrop-filter:blur(9px) saturate(145%);backdrop-filter:blur(9px) saturate(145%);box-shadow:inset 0 1px #fff4,inset 0 -1px #ffe2cb26,0 6px 22px #20000b26;
+ color:#fffbf6}
+[data-scene=christmas] .intro .button{border-radius:30px;text-decoration:none;padding-inline:1.55em}
+[data-scene=christmas] .intro .button.primary{
+ background:linear-gradient(165deg,#fffef4 2%,#ffedbe 32%,#fff9dc 41%,#edc087 68%,#ffeab6 93%);color:#431020;
+ box-shadow:inset 0 1px 3px white,0 0 24px #ffca9338}
+[data-scene=christmas] .intro .button:hover{color:#3c0e18;background:#fff6ed}
+[data-scene=christmas] .reel button{padding:5px;transform:none;border-radius:14px}
+[data-scene=christmas] .reel img{border-radius:10px}
+[data-scene=christmas] .reel span{color:#fffaf6;font:500 13px/1.4 var(--sans);letter-spacing:.13em;padding:6px 0 1px}
+[data-scene=christmas] .reel button:hover{transform:translateY(-5px)}
+[data-scene=christmas] .reel button:is(.current,[aria-pressed=true]){
+ transform:translateY(-7px);outline:0;border-color:#fff8da;background:linear-gradient(135deg,#fff5df68,#ffb18330);
+ box-shadow:0 0 20px #ffd48057,inset 0 0 12px #ffecc05e}
+[data-scene=christmas] .m-today{--ink-dim:#774150;color:#4a1522;border-radius:20px;rotate:0;
+ background:linear-gradient(125deg,#fffefaeb,#fff3e2a8);backdrop-filter:blur(12px);border:1px solid white;box-shadow:0 12px 38px #78212b21,inset 0 0 16px white}
+[data-scene=christmas] .m-today:before{display:none}
+[data-scene=christmas] :is(.m-shot,.m-first-pic,.m-letter){border-radius:14px;box-shadow:0 10px 34px #64102421}
+[data-scene=christmas] .m-frame{border-radius:9px}
+[data-scene=christmas] .tree-options{background:linear-gradient(135deg,#521225f7,#240814fa);border-color:#ffdeba66}
+[data-scene=christmas] :is(.tree-options strong,.tree-options button:after){color:#ffe2b7}
+[data-scene=christmas] :is(#tree-play:hover,#tree-menu[open] summary,#tree-menu summary:hover){background:#fff8eb30;color:white}
+[data-scene=christmas] #noel button{border-radius:30px;padding:9px 16px}
+@media(max-width:860px){
+ [data-scene=christmas] .reel button{border-radius:10px;padding:3px}
+ [data-scene=christmas] .reel img{border-radius:7px}
+ [data-scene=christmas] .intro .button{padding-inline:1em}
+ [data-scene=christmas] .winter-title:after{width:3em}
+ [data-scene=christmas] body:not(.inside):not(.past) #companion .pet-line[href]{
+   position:fixed;inset:112px 5vw auto auto;left:auto!important;transform:none;translate:none!important;
+   padding:7px 12px;font-size:12px;background:#460f20d9;border:1px solid #ffecdd66}
+}
+
+html[data-arriving]::after{content:"";position:fixed;inset:0;z-index:9999;background:var(--shade,#101824);pointer-events:none}
+#noel.arrival[open]:not(.pinned){animation:none}
+#noel.arrival .wish{display:none}
+#noel.arrival #tree-exit{border:1px solid #ffffff47;border-radius:30px;background:#fff1;padding:9px 16px}
+
+body:has(#noel[open]) :is(.weather,.atmosphere,.winter,#companion) *{animation-play-state:paused!important}
