@@ -470,12 +470,13 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
       let cur = byLogin.get(key);
       if (!cur) {
         const validGh = /^[a-zA-Z0-9-]{1,39}$/.test(String(login || '')) ? String(login) : '';
+        const avVer = Math.floor(Date.now() / 3600000);
         cur = {
           login: validGh || String(displayName || ''),
           name: String(displayName || validGh || ''),
           github: validGh,
           html_url: validGh ? `https://github.com/${encodeURIComponent(validGh)}` : `https://github.com/${GH_REPO}`,
-          avatar_proxy: validGh ? `/api/gh-avatar/${encodeURIComponent(validGh)}` : '/assets/logo.png',
+          avatar_proxy: validGh ? `/api/gh-avatar/${encodeURIComponent(validGh)}?v=${avVer}` : '/assets/logo.png',
           contributions: 0,
           role: '社区共建者',
           note: '',
@@ -545,13 +546,15 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
     const cacheFile = path.join(ghAvatarDir, `${login.toLowerCase()}.img`);
     try {
       const st = fs.statSync(cacheFile);
-      if (st.isFile() && st.size > 100 && (Date.now() - st.mtimeMs) < 7 * 24 * 3600 * 1000) {
+      if (st.isFile() && st.size > 100 && (Date.now() - st.mtimeMs) < 3600 * 1000) {
         const buf = fs.readFileSync(cacheFile);
         const info = detectImageType(buf);
+        const etag = `"ghav-${crypto.createHash('sha1').update(buf).digest('hex').slice(0, 12)}"`;
         res.writeHead(200, {
           'Content-Type': (info && info.ct) || 'image/png',
           'Content-Length': buf.length,
-          'Cache-Control': 'public, max-age=86400',
+          'ETag': etag,
+          'Cache-Control': 'public, max-age=600, must-revalidate',
         });
         res.end(req.method === 'HEAD' ? undefined : buf);
         return;
@@ -579,10 +582,12 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
         return;
       }
       try { fs.writeFileSync(cacheFile, buf); } catch {}
+      const etag = `"ghav-${crypto.createHash('sha1').update(buf).digest('hex').slice(0, 12)}"`;
       res.writeHead(200, {
         'Content-Type': info.ct,
         'Content-Length': buf.length,
-        'Cache-Control': 'public, max-age=86400',
+        'ETag': etag,
+        'Cache-Control': 'public, max-age=600, must-revalidate',
       });
       res.end(req.method === 'HEAD' ? undefined : buf);
     } catch {
