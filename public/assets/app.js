@@ -1724,10 +1724,9 @@
     if (state.roomSearch.rangeOverride) return 'range=' + encodeURIComponent(state.roomSearch.rangeOverride);
     return currentRangeQuery();
   }
-  function roomSearchHTML(d) {
+  function roomSearchBodyHTML(d) {
     var S = state.roomSearch;
     var roomId = (d && d.room && d.room.room_id) || state.route.id || '';
-    var ph = S.mode === 'chats' ? '输入弹幕关键词（支持中文全文检索）…' : '输入水友昵称或 UID 搜本房用户…';
     var q = S.q || '';
     var body = '';
     var revHidden = !!(d && d.revenue_hidden);
@@ -1792,6 +1791,12 @@
             '<tbody>' + urows + '</tbody></table></div>';
       }
     }
+    return body;
+  }
+  function roomSearchHTML(d) {
+    var S = state.roomSearch;
+    var ph = S.mode === 'chats' ? '输入弹幕关键词（支持中文全文检索）…' : '输入水友昵称或 UID 搜本房用户…';
+    var q = S.q || '';
     return '<div class="rs-wrap">' +
       '<div class="rs-bar">' +
         '<div class="rs-modes" role="group" aria-label="检索类型">' +
@@ -1800,24 +1805,31 @@
         '</div>' +
         '<div class="rs-inp-box">' + IC.search +
           '<input id="roomSearchQ" class="rs-inp" type="text" placeholder="' + esc(ph) + '" value="' + esc(q) + '" autocomplete="off" spellcheck="false">' +
-          (q ? '<button type="button" class="rs-clear" data-action="rs-clear" aria-label="清空">' + IC_SM.x + '</button>' : '') +
+          '<button type="button" class="rs-clear" data-action="rs-clear" aria-label="清空"' + (q ? '' : ' hidden') + '>' + IC_SM.x + '</button>' +
         '</div>' +
       '</div>' +
-      '<div id="roomSearchBody">' + body + '</div>' +
+      '<div id="roomSearchBody">' + roomSearchBodyHTML(d) + '</div>' +
     '</div>';
   }
   function renderRoomSearchBody() {
     var el = document.getElementById('roomSearchBody');
     if (!el || state.tab !== 'search') return;
-    var wrap = document.getElementById('rankPanel');
-    if (!wrap) return;
+    // 仅更新结果容器与控件状态，绝不替换 <input id="roomSearchQ">，避免打断中文输入法组合态
+    el.innerHTML = roomSearchBodyHTML(state.data);
+    var S = state.roomSearch;
+    var ph = S.mode === 'chats' ? '输入弹幕关键词（支持中文全文检索）…' : '输入水友昵称或 UID 搜本房用户…';
     var inp = document.getElementById('roomSearchQ');
-    var hadFocus = inp && document.activeElement === inp;
-    var s0 = hadFocus ? inp.selectionStart : null, s1 = hadFocus ? inp.selectionEnd : null;
-    wrap.innerHTML = roomSearchHTML(state.data);
-    if (hadFocus) {
-      var ni = document.getElementById('roomSearchQ');
-      if (ni) { ni.focus({ preventScroll: true }); try { ni.setSelectionRange(s0, s1); } catch (e) {} }
+    if (inp) {
+      if (inp.placeholder !== ph) inp.placeholder = ph;
+      if (!imeComposing && document.activeElement !== inp && inp.value !== (S.q || '')) {
+        inp.value = S.q || '';
+      }
+    }
+    var clr = document.querySelector('#rankPanel [data-action="rs-clear"]');
+    if (clr) clr.hidden = !(S.q || '');
+    var modes = document.querySelectorAll('#rankPanel [data-action="rs-mode"]');
+    for (var i = 0; i < modes.length; i++) {
+      modes[i].classList.toggle('is-on', modes[i].dataset.mode === S.mode);
     }
   }
   function runRoomSearch(append) {
@@ -4277,6 +4289,22 @@
       '</div>';
     }
 
+    var existingCm = document.getElementById('cmSearchQ');
+    if (existingCm && !focusInput && oldBody) {
+      var pillEls = modalRoot.querySelectorAll('[data-action="cm-range"]');
+      for (var pi = 0; pi < pillEls.length; pi++) {
+        pillEls[pi].classList.toggle('is-on', pillEls[pi].dataset.range === C.range);
+      }
+      var tmpDiv = document.createElement('div');
+      tmpDiv.innerHTML = body;
+      var newBody = tmpDiv.firstElementChild;
+      if (newBody) {
+        oldBody.parentNode.replaceChild(newBody, oldBody);
+        if (prevScroll > 0) newBody.scrollTop = prevScroll;
+      }
+      return;
+    }
+
     modalRoot.innerHTML = '<div class="overlay" data-overlay="chat-modal"><div class="um" role="dialog" aria-modal="true" aria-labelledby="cmTitle">' +
       '<div class="um-head">' +
         '<div class="um-id"><h2 class="um-nick" id="cmTitle">全站弹幕检索</h2><div class="um-sub">' + esc(historyWindowHint()) + ' · 点用户名可看 TA 的全部记录</div></div>' +
@@ -5141,9 +5169,9 @@
       case 'rs-clear': {
         state.roomSearch.q = '';
         state.roomSearch.rangeOverride = '';
-        runRoomSearch(false);
         var ri = document.getElementById('roomSearchQ');
-        if (ri) { try { ri.focus(); } catch (err) {} }
+        if (ri) { ri.value = ''; try { ri.focus(); } catch (err) {} }
+        runRoomSearch(false);
         break;
       }
       case 'rs-more': runRoomSearch(true); break;
@@ -5183,9 +5211,11 @@
       case 'pal-opt': activatePaletteOption(Number(actEl.dataset.opt)); break;
     }
   }
+  var imeComposing = false;
   function onInput(e) {
     var t = e.target;
     if (!t || !t.id) return;
+    if (imeComposing || e.isComposing) return;
     if (t.id === 'filterQ') {
       state.q = t.value;
       var cb = document.querySelector('.fclear');
@@ -5342,6 +5372,11 @@
     if (IS_MAC) $$('.kbd-btn').forEach(function (k) { k.textContent = '⌘K'; });
 
     document.addEventListener('click', onClick);
+    document.addEventListener('compositionstart', function () { imeComposing = true; });
+    document.addEventListener('compositionend', function (e) {
+      imeComposing = false;
+      onInput(e);
+    });
     document.addEventListener('input', onInput);
     document.addEventListener('change', function (e) {
       var t = e.target;
