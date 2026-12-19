@@ -47,11 +47,11 @@
 .w-open:hover i{rotate:90deg}
 .w-blank.is-open{--r:0deg!important;background:var(--card)}
 .w-blank form{padding:36px 22px 18px}
-.w-blank label{display:block;margin:0 0 2px;font-size:14px;font-weight:600}
-.w-blank label small{display:inline-block;font-weight:400;font-size:13px;color:var(--ink-dim)}
-.w-blank :is(input,textarea){display:block;width:100%;margin:0 0 18px;padding:6px 2px;border:0;border-bottom:2px solid var(--accent);border-radius:0;background:none;color:var(--ink);font:16px/1.6 var(--sans)}
-.w-blank input{min-height:44px}
-.w-blank textarea{margin:0;min-height:146px;padding:0 2px;line-height:36px;resize:vertical;background:repeating-linear-gradient(transparent 0 35px,var(--line) 35px 36px) local}
+:is(.w-blank,.s-form) label{display:block;margin:0 0 2px;font-size:14px;font-weight:600}
+:is(.w-blank,.s-form) label small{display:inline-block;font-weight:400;font-size:13px;color:var(--ink-dim)}
+:is(.w-blank,.s-form) :is(input,textarea){display:block;width:100%;margin:0 0 18px;padding:6px 2px;border:0;border-bottom:2px solid var(--accent);border-radius:0;background:none;color:var(--ink);font:16px/1.6 var(--sans)}
+:is(.w-blank,.s-form) input{min-height:44px}
+:is(.w-blank,.s-form) textarea{margin:0;min-height:146px;padding:0 2px;line-height:36px;resize:vertical;background:repeating-linear-gradient(transparent 0 35px,var(--line) 35px 36px) local}
 .w-blank textarea[aria-invalid=true]{border-color:var(--ink)}
 .w-hint{display:flex;justify-content:space-between;gap:12px;min-height:24px;margin:6px 0 12px;font-size:14px;line-height:24px}
 .w-hint span{color:var(--accent-strong);font-weight:700}

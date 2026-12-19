@@ -1,6 +1,6 @@
 // 应援墙：一根绳子，便签一张张夹在上面。
 window.BangbangWall = (() => {
-  const {esc, arrow, heading, enter} = BangbangPages;
+  const {esc, arrow, heading, enter, monthDay} = BangbangPages;
   const LIMIT = 120, LIKED = 'bangbang.likedNotes';
 
   // 只记在这台设备上，防止手滑连点；存不了（隐私模式）也不影响使用
@@ -15,7 +15,7 @@ window.BangbangWall = (() => {
     if (isNaN(at)) return '';
     const days = Math.round((new Date(now).setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 864e5);
     return days <= 0 ? '今天' : days === 1 ? '昨天'
-      : `${at.getFullYear() === now.getFullYear() ? '' : at.getFullYear() + '年'}${at.getMonth() + 1}月${at.getDate()}日`;
+      : monthDay(time);
   }
 
   const heart = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.3C6.4 16 3 12.9 3 9.1 3 6.3 5.1 4.4 7.6 4.4c1.8 0 3.4 1 4.4 2.7 1-1.7 2.6-2.7 4.4-2.7C18.9 4.4 21 6.3 21 9.1c0 3.8-3.4 6.9-9 11.2z"/></svg>';

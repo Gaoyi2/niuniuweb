@@ -61,5 +61,36 @@ window.BangbangPages = (() => {
   }), {rootMargin: '0px 0px -6% 0px'});
   const enter = root => root.querySelectorAll('.rise').forEach(el => seen.observe(el));
 
-  return {esc, correct, tidy, sortNotices, noticeLink, arrow, scribble, heading, enter};
+  // 有些交互会整页重画：已经在这一页就只换变了的几块，键盘焦点也留在原处
+  function swap(view, html, root, parts) {
+    const next = document.createElement('template');
+    next.innerHTML = html;
+    const fresh = parts.map(p => next.content.querySelector(p));
+    const marks = fresh.map(el => el && el.outerHTML);
+    const same = view.querySelector(root);
+    if (!same) view.replaceChildren(next.content);
+    else parts.forEach((p, i) => {
+      const old = view.querySelector(p);
+      if (!old || !fresh[i] || old.mark === marks[i]) return;
+      const key = old.contains(document.activeElement) && [...document.activeElement.attributes].find(a => a.name.startsWith('data-'));
+      old.replaceWith(fresh[i]);
+      if (key) fresh[i].querySelector(`[${key.name}="${CSS.escape(key.value)}"]`)?.focus({preventScroll: true});
+    });
+    fresh.forEach((el, i) => { if (el?.isConnected) el.mark = marks[i]; });
+    enter(view);
+    return !same;
+  }
+  // 瀑布流：按高宽比依次放进最短的一列
+  function masonry(items, cols) {
+    const tall = Array(cols).fill(0), html = Array(cols).fill('');
+    items.forEach(x => {
+      const i = tall.findIndex(h => h <= Math.min(...tall) + .02);
+      tall[i] += x.ratio + .25;
+      html[i] += x.html;
+    });
+    return `<div class="g-cols" style="--cols:${cols}">${html.map(h => `<div>${h}</div>`).join('')}</div>`;
+  }
+  const monthDay = time => { const d = new Date(Number(time) || NaN); return isNaN(d) ? '' : `${d.getFullYear() === new Date().getFullYear() ? '' : d.getFullYear() + '年'}${d.getMonth() + 1}月${d.getDate()}日`; };
+
+  return {esc, safeLink, swap, masonry, monthDay, correct, tidy, sortNotices, noticeLink, arrow, scribble, heading, enter};
 })();

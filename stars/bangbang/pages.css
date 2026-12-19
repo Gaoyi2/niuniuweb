@@ -1,18 +1,4 @@
-/* 内页样式。公共模块 star-modules.css 里写死的颜色在这里换成四景变量，只影响邦邦。 */
-:is(.sm-btn-solid,.sm-fpill.is-on,.sm-sub-tab.is-on,.sm-pass-bar,.sm-acc-no,.sm-mile-yr){color:var(--on-accent)}
-.sm-btn-solid:hover{color:var(--on-accent)}
-
-/* 用户写的标题字不在标题字体子集里，用正文字体避免一句话两种字形 */
-:is(.sm-clip-t,.sm-bc-title,.sm-gal-t){font-family:var(--sans)}
-
-
-.sm-bili-card:hover{box-shadow:var(--shadow)}
-.sm-bc-plat.is-bili{color:var(--accent-strong)}
-.sm-bc-dur{background:color-mix(in srgb,var(--veil) 78%,transparent);color:var(--on-photo)}
-.sm-clip-badge{background:var(--surface)}
-.sm-clip-cov.is-vid{background:var(--shade)}
-
+/* 内页零碎：表单占位字、焦点框、加载失败时的按钮。 */
 :is(input,textarea)::placeholder{color:var(--ink-dim);opacity:1}
-
 #bbView .button{border-color:var(--line);background:var(--surface)}
 #bbView :focus-visible{outline:2px solid var(--accent-strong);outline-offset:2px}

@@ -54,9 +54,6 @@ footer{justify-content:center;gap:14px;font-size:13px;margin:40px auto}
 .ni-ico{width:1em;height:1em}
 dialog{width:min(840px,92vw);border:0;border-radius:18px;background:var(--bg)}
 dialog::backdrop{background:color-mix(in srgb,var(--veil) 50%,transparent)}
-#lbClose{float:right;font-size:24px}
-#lbBody{text-align:center}
-#lbBody img{max-width:100%;max-height:70vh}
 #bbToast{position:fixed;bottom:30px;left:50%;transform:translateX(-50%);background:var(--shade);color:var(--on-photo);border-radius:14px;padding:12px 20px;z-index:99}
 .weather,.weather > div {position:absolute;inset:0;pointer-events:none;overflow:hidden}
 .weather > div {display:none}
@@ -154,11 +151,6 @@ h1 em{position:relative}
 #fullPhoto:hover{transform:translateY(-2px);background:color-mix(in srgb,var(--shade) 40%,transparent)}
 .reel button:is(.current,[aria-pressed=true]){box-shadow:0 0 22px color-mix(in srgb,var(--light) 28%,transparent)}
 .reel button:is(.current,[aria-pressed=true]):after{content:"";position:absolute;right:9px;top:8px;width:7px;height:7px;border-radius:50%;background:var(--on-photo);box-shadow:0 0 8px var(--on-photo)}
-#lightboxDialog{width:fit-content;max-width:95vw;background:color-mix(in srgb,var(--veil) 93%,transparent);color:var(--on-photo);padding:16px 20px;border:1px solid color-mix(in srgb,var(--on-photo) 19%,transparent)}
-#lightboxDialog::backdrop{background:color-mix(in srgb,var(--veil) 81%,transparent);backdrop-filter:blur(14px)}
-#lbBody img{max-height:72svh;max-width:84vw}
-#lbTitle{margin:5px 40px 15px 0;font-size:16px}
-#lbClose{width:36px;height:36px}
 @media(max-width:860px){#fullPhoto{top:118px}}
 @media(max-width:680px){
  #fullPhoto{padding:7px 11px;font-size:11px;gap:5px}

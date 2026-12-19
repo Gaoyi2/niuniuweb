@@ -4,13 +4,10 @@
   var SLUG = 'bangbang';
   var view = document.getElementById('bbView');
 
-  var lightboxDialog = document.getElementById('lightboxDialog');
-  var lbTitle = document.getElementById('lbTitle');
-  var lbBody = document.getElementById('lbBody');
   var toastEl = document.getElementById('bbToast');
 
   var state = { data: null, route: 'home' };
-  var ui = { clipPlat: 'all', galFilter: 'all', memeQ: '', memeCat: 'all', openMemeId: 0, submitKind: 'clip' };
+  var ui = { clipPlat: 'all', galFilter: 'all', memeQ: '', memeCat: 'all', openMemeId: 0, submitKind: '' };
   var toastTimer = null;
 
   function esc(s) {
@@ -21,25 +18,23 @@
     if (toastTimer) clearTimeout(toastTimer);
     toastTimer = setTimeout(function () { toastEl.hidden = true; }, 3200);
   }
-  if (document.getElementById('lbClose')) document.getElementById('lbClose').onclick = function () { lightboxDialog.close(); };
 
-  function openLightbox(item) {
-    if (!lightboxDialog || !item) return;
-    lbTitle.textContent = item.title || '画作预览';
-    lbBody.innerHTML = '<img src="' + esc(item.image_url) + '" alt="' + esc(item.title) + '"><div style="margin-top:14px"><a class="button primary" href="' + esc(item.image_url) + '" download>下载原图<svg class="ni-ico ni-ico-d" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3.2v6.6"/><path d="M5 7.2l3 3 3-3"/><path d="M3.2 12.6h9.6"/></svg></a></div>';
-    lightboxDialog.showModal();
-  }
-
+  const openLightbox = BangbangLightbox.open;
   document.getElementById("fullPhoto").onclick = () => {
     const photo = document.querySelector(".portrait[aria-hidden=false]");
     openLightbox({title: photo.alt, image_url: photo.dataset.full});
   };
-  lightboxDialog.addEventListener("click", event => {
-    if (event.target === lightboxDialog) lightboxDialog.close();
-  });
+  // 公共模块只给出点中的那一张，这里补上同一组的其它张，好左右翻
+  function openWork(item) {
+    const groups = [BangbangWorks.works(state.data, ui.galFilter), state.data.stickers || []];
+    openLightbox(item, groups.find(list => list.includes(item)));
+  }
 
   function parseRoute() {
-    var h = (location.hash || '#/home').replace(/^#\/?/, '').split('?')[0].toLowerCase();
+    var parts = (location.hash || '#/home').replace(/^#\/?/, '').split('?');
+    var h = parts[0].toLowerCase();
+    // 「投一张写真」这类入口带着类型过来，直接展开对应表单
+    if (h === 'submit') ui.submitKind = new URLSearchParams(parts[1]).get('kind') || '';
     if (h === 'memes') return 'archive';
     if (h === 'stickers') return 'clips';
     return ['home', 'archive', 'clips', 'gallery', 'wall', 'submit'].indexOf(h) >= 0 ? h : 'home';
@@ -56,10 +51,10 @@
   const pages = {
     home: BangbangHome.home,
     archive: BangbangArchive.archive,
-    clips: modules.renderClipsPage,
-    gallery: modules.renderGalleryPage,
+    clips: BangbangWorks.clips,
+    gallery: BangbangWorks.gallery,
     wall: BangbangWall.wall,
-    submit: (data, ui) => BangbangPages.tidy(modules.renderSubmitPage(data, ui))
+    submit: BangbangWorks.submit
   };
 
   function render() {
@@ -73,7 +68,9 @@
         if (view.shown !== html) BangbangHome.paint(view, html, openLightbox);
       } else if (state.route === 'archive') BangbangArchive.paint(view, html);
       else if (state.route === 'wall') BangbangWall.paint(view, html, state.data, toast);
-      else view.innerHTML = html;
+      else if (state.route === 'clips') BangbangWorks.paintClips(view, html, render);
+      else if (state.route === 'gallery') BangbangWorks.paintGallery(view, html, openLightbox);
+      else BangbangWorks.paintSubmit(view, html);
       view.shown = html;
       return;
     } else if (state.error) {
@@ -161,7 +158,7 @@
   }
 
   modules.bindInteractions({
-    root: view, slug: SLUG, getData: () => state.data, ui, rerender: render, openLightbox,
+    root: view, slug: SLUG, getData: () => state.data, ui, rerender: render, openLightbox: openWork,
     toast: message => { toast(message); BangbangWall.settle(); }
   });
   window.addEventListener('hashchange', () => {
@@ -176,6 +173,7 @@
     const rest = () => Object.keys(greetings).forEach(key => dayCycle.loadPhoto(key));
     window.requestIdleCallback ? requestIdleCallback(rest, {timeout: 4000}) : setTimeout(rest, 1500);
   });
+  BangbangWorks.watch(render);
   state.route = parseRoute();
   load();
   setInterval(() => {
