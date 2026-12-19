@@ -787,6 +787,9 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
       .filter((x) => !x.hidden)
       .sort((a, b) => {
         if (a.is_founder !== b.is_founder) return a.is_founder ? -1 : 1;
+        const aIsGh = a.contributions > 0 || Boolean(a.github);
+        const bIsGh = b.contributions > 0 || Boolean(b.github);
+        if (aIsGh !== bIsGh) return aIsGh ? -1 : 1;
         if (a.sort_order !== b.sort_order) return a.sort_order - b.sort_order;
         if (b.stars.length !== a.stars.length) return b.stars.length - a.stars.length;
         return b.contributions - a.contributions;

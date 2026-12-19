@@ -633,7 +633,7 @@
           '</div>' +
           '<div class="a-grid-2">' +
             '<div class="a-field"><label>GitHub 用户名（选填，用于合并提交数）</label><input class="a-inp" name="github" maxlength="39" value="' + esc(ed ? (ed.github || '') : '') + '" placeholder="非代码贡献者可留空"></div>' +
-            '<div class="a-field"><label>排序权重（数字越小越靠前，发起人固定第 1）</label><input class="a-inp" type="number" name="sort_order" min="-999" max="9999" value="' + esc(ed && ed.sort_order != null ? ed.sort_order : 100) + '"></div>' +
+            '<div class="a-field"><label>排序权重（同组内越小越靠前；GitHub 贡献者始终排在非代码贡献者前）</label><input class="a-inp" type="number" name="sort_order" min="-999" max="9999" value="' + esc(ed && ed.sort_order != null ? ed.sort_order : 100) + '"></div>' +
           '</div>' +
           '<div class="a-field"><label>一句话贡献说明（选填）</label><input class="a-inp" name="note" maxlength="200" value="' + esc(ed ? (ed.note || '') : '') + '" placeholder="例如：长期整理邦邦直播间切片与高清素材"></div>' +
           '<div class="a-grid-2" style="align-items:end">' +
