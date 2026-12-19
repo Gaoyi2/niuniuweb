@@ -478,18 +478,24 @@ export function sliceConsumersBase(base, opts = {}) {
     ? (revenueSorts.includes(requestedSort) ? requestedSort : 'spend')
     : (publicSorts.includes(requestedSort) ? requestedSort : 'roi_desc');
 
+  // 盲盒回报率排序门槛：门票投入 ≥ ¥50 优先参与 ROI 排行，避免 1 毛 / 1 块钱极小分母飙出数万% 失真霸榜
+  const MIN_ROI_TICKET_YUAN = 50;
+  const roiTier = (u) => {
+    if (u.roi_pct == null) return 0;
+    return u.ticket_spend >= MIN_ROI_TICKET_YUAN ? 2 : 1;
+  };
   const sortRoiDesc = (a, b) => {
-    const aHas = a.roi_pct != null;
-    const bHas = b.roi_pct != null;
-    if (aHas && bHas) return (b.roi_pct - a.roi_pct) || (b.count - a.count);
-    if (aHas !== bHas) return aHas ? -1 : 1;
+    const ta = roiTier(a);
+    const tb = roiTier(b);
+    if (ta !== tb) return tb - ta;
+    if (ta > 0) return (b.roi_pct - a.roi_pct) || (b.count - a.count);
     return b.count - a.count;
   };
   const sortRoiAsc = (a, b) => {
-    const aHas = a.roi_pct != null;
-    const bHas = b.roi_pct != null;
-    if (aHas && bHas) return (a.roi_pct - b.roi_pct) || (b.count - a.count);
-    if (aHas !== bHas) return aHas ? -1 : 1;
+    const ta = roiTier(a);
+    const tb = roiTier(b);
+    if (ta !== tb) return tb - ta;
+    if (ta > 0) return (a.roi_pct - b.roi_pct) || (b.count - a.count);
     return b.count - a.count;
   };
 
@@ -620,25 +626,12 @@ export function sliceConsumersBase(base, opts = {}) {
     };
   };
 
-  // 6. 从 visibleBase 重算 luckiest / unluckiest
+  // 6. 从 visibleBase 统一按真实净盈亏重算 luckiest / unluckiest（游客视图经 projectRow 投影后仅展示匿名与回报率，不暴露 ¥ 金额）
   let luckiest = null;
   let unluckiest = null;
-  if (effectiveCanSeeRevenue) {
-    for (const u of visibleBase) {
-      if (u._pnlFen > 0 && (!luckiest || u._pnlFen > luckiest._pnlFen)) luckiest = u;
-      if (u._pnlFen < 0 && (!unluckiest || u._pnlFen < unluckiest._pnlFen)) unluckiest = u;
-    }
-  } else {
-    for (const u of visibleBase) {
-      if (u.ticket_spend > 0 && u.roi_pct != null) {
-        if (!luckiest || u.roi_pct > luckiest.roi_pct || (u.roi_pct === luckiest.roi_pct && u.count > luckiest.count)) {
-          luckiest = u;
-        }
-        if (!unluckiest || u.roi_pct < unluckiest.roi_pct || (u.roi_pct === unluckiest.roi_pct && u.count > unluckiest.count)) {
-          unluckiest = u;
-        }
-      }
-    }
+  for (const u of visibleBase) {
+    if (u._pnlFen > 0 && (!luckiest || u._pnlFen > luckiest._pnlFen)) luckiest = u;
+    if (u._pnlFen < 0 && (!unluckiest || u._pnlFen < unluckiest._pnlFen)) unluckiest = u;
   }
 
   const summary = effectiveCanSeeRevenue

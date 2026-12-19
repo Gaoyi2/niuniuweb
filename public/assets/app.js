@@ -3528,7 +3528,7 @@
       ? ('<div class="cs-summary">' +
           '<div class="card cs-kpi"><span class="cs-kpi-k">参与人数</span><span class="cs-kpi-v">' + fmtInt(S.spender_count) + '</span><span class="cs-kpi-s">当前区间有互动送礼的水友总数</span></div>' +
           '<div class="card cs-kpi"><span class="cs-kpi-k">整体盲盒回报率</span><span class="cs-kpi-v" style="color:var(--accent-text)">' + (S.overall_roi_pct != null ? (num(S.overall_roi_pct).toFixed(1) + '%') : '—') + '</span><span class="cs-kpi-s">全站盲盒开出 / 门票投入综合比例</span></div>' +
-          '<div class="card cs-kpi"><span class="cs-kpi-k">隐私与金额说明</span><span class="cs-kpi-s" style="color:var(--text-2);line-height:1.5;margin-top:4px">默认隐藏他人具体金额，绑定虎牙后可在 <a class="dc-notice-link" href="#/me">我的账本</a> 查看本人完整 ¥ 账单。</span></div>' +
+          '<div class="card cs-kpi"><span class="cs-kpi-k">隐私与金额说明</span><span class="cs-kpi-s" style="color:var(--text-2);line-height:1.5;margin-top:4px;white-space:normal;overflow:visible">默认隐藏他人具体金额，绑定虎牙后可在 <a class="dc-notice-link" href="#/me">我的账本</a> 查看本人完整 ¥ 账单。</span></div>' +
           '<div class="card cs-kpi"><span class="cs-kpi-k">当期欧皇 & 非酋</span>' + luckHTML + unluckHTML + '</div>' +
         '</div>')
       : ('<div class="cs-summary">' +
