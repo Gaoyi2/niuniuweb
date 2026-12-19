@@ -16,8 +16,6 @@
   function esc(s) {
     return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   }
-  function fmtDur(sec) { var s = Math.max(0, Math.round(Number(sec) || 0)); if (s <= 0) return '未开播'; if (s < 60) return '1 分钟'; var h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60); return h > 0 ? (m > 0 ? h + '小时' + m + '分' : h + '小时') : (m + ' 分钟'); }
-  function fmtInt(n) { return (Number(n) || 0).toLocaleString('zh-CN'); }
   function toast(msg) {
     toastEl.textContent = msg; toastEl.hidden = false;
     if (toastTimer) clearTimeout(toastTimer);
@@ -34,7 +32,7 @@
 
   document.getElementById("fullPhoto").onclick = () => {
     const photo = document.querySelector(".portrait[aria-hidden=false]");
-    openLightbox({title: photo.alt, image_url: photo.src});
+    openLightbox({title: photo.alt, image_url: photo.dataset.full});
   };
   lightboxDialog.addEventListener("click", event => {
     if (event.target === lightboxDialog) lightboxDialog.close();
@@ -56,7 +54,7 @@
 
   const modules = window.NiuniuStarModules;
   const pages = {
-    home: modules.renderHomeExtras,
+    home: BangbangPages.home,
     archive: modules.renderArchivePage,
     clips: modules.renderClipsPage,
     gallery: modules.renderGalleryPage,
@@ -69,38 +67,45 @@
     home.hidden = state.route !== 'home';
     document.body.classList.toggle('inside', home.hidden);
     if (state.data) {
-      view.innerHTML = pages[state.route](state.data, ui);
+      const html = pages[state.route](state.data, ui);
+      // 首页每分钟刷新一次数据，内容没变就不重画，避免闪动
+      if (state.route !== 'home' || view.shown !== html) view.innerHTML = html;
+      view.shown = html;
+      return;
     } else if (state.error) {
       view.innerHTML = '<p class="message">档案数据暂时无法加载。 <button class="button" id="retry">重新连接</button></p>';
       document.getElementById('retry').onclick = load;
     } else {
       view.innerHTML = '<p class="message">正在加载档案动态…</p>';
     }
+    view.shown = null;
   }
 
   const themes = {
     summer: {
       title: '早呀，和邦邦去吹吹风', en: 'SUNNY BREEZE & BLUE SKY LOOKBOOK',
-      caption: ['05:00 — 11:00', '01 / SUNNY BREEZE'], on: '晴日直播中', off: '清晨休息中'
+      caption: ['05:00 — 11:00', '01 / SUNNY BREEZE'], on: '晴日直播中'
     },
     sea: {
       title: '正午，去海边看白鸥', en: 'CLEAR SEA & SEAGULL JOURNAL',
-      caption: ['11:00 — 17:00', '02 / CLEAR SEA'], on: '海岸直播中', off: '晴海未开播'
+      caption: ['11:00 — 17:00', '02 / CLEAR SEA'], on: '海岸直播中'
     },
     sunset: {
       title: '陪邦邦等一场日落', en: 'GOLDEN HOUR & SUNSET SALON',
-      caption: ['17:00 — 22:00', '03 / GOLDEN HOUR'], on: '黄昏直播中', off: '黄昏休息中'
+      caption: ['17:00 — 22:00', '03 / GOLDEN HOUR'], on: '黄昏直播中'
     },
     night: {
       title: '夜深了，听一会儿雨', en: 'RAINY NIGHT & AMBER LOUNGE',
-      caption: ['22:00 — 05:00', '04 / AMBER LOUNGE'], on: '深夜直播中', off: '深夜休息中'
+      caption: ['22:00 — 05:00', '04 / AMBER LOUNGE'], on: '深夜直播中'
     }
   };
   const root = document.documentElement;
   const choices = document.querySelectorAll('[data-choice]');
-  let liveStatus;
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  let liveStatus, nextLive = '晚间';
   function setTheme(key) {
     const theme = themes[key];
+    dayCycle.loadPhoto(key);
     dayCycle.apply(key);
     document.querySelector('.pager span').textContent = theme.caption[1].slice(0,2) + '  /  04';
     document.querySelector('.greeting').textContent = theme.title;
@@ -108,6 +113,9 @@
     document.querySelectorAll('figcaption span').forEach((el, i) => el.textContent = theme.caption[i]);
     document.querySelectorAll('.portrait').forEach(img => img.setAttribute('aria-hidden', !img.classList.contains(key)));
     renderStatus();
+    // 手机上缩略图是横滑的，把当前景滑到中间
+    const reel = document.querySelector('.reel'), frame = reel.querySelector('[data-choice=' + key + ']');
+    reel.scrollTo({left: frame.offsetLeft - (reel.clientWidth - frame.offsetWidth) / 2, behavior: reduced.matches ? 'auto' : 'smooth'});
   }
   const clock = document.querySelector('.chapter time');
   function syncDay() {
@@ -142,15 +150,43 @@
   function renderStatus() {
     const theme = themes[root.dataset.theme];
     const status = document.getElementById('status');
-    status.classList.toggle('live', liveStatus === 'ON');
-    status.textContent = liveStatus === 'ON' ? theme.on : liveStatus === 'OFF' ? theme.off
-      : liveStatus === undefined ? '连接中…' : '暂无数据';
+    const live = liveStatus === 'ON';
+    status.classList.toggle('live', live);
+    const text = live ? '<i></i>LIVE<small>' + theme.on + '</small>'
+      : liveStatus === undefined ? '连接中…'
+      : liveStatus === null ? '暂无数据'
+      : '<small>下次开播</small>' + BangbangPages.esc(nextLive);
+    if (status.shown !== text) status.innerHTML = status.shown = text;
   }
 
-  function updateLive(live) {
-    document.getElementById('duration').textContent = live?.live_seconds == null ? '—' : fmtDur(live.live_seconds);
-    document.getElementById('chats').textContent = live?.chats == null ? '—' : fmtInt(live.chats);
+  const units = {
+    duration(sec) {
+      const min = sec > 0 ? Math.max(1, Math.floor(sec / 60)) : 0, h = Math.floor(min / 60);
+      return (h ? h + '<small>小时</small>' : '') + (h && !(min % 60) ? '' : min % 60 + '<small>分钟</small>');
+    },
+    chats: n => Math.round(n).toLocaleString('zh-CN') + '<small>条</small>'
+  };
+  // 数字从旧值滚到新值
+  function roll(id, value) {
+    const el = document.getElementById(id);
+    cancelAnimationFrame(el.frame);
+    if (value == null) { el.value = null; el.textContent = '—'; return; }
+    const from = el.value || 0, to = Number(value) || 0, start = performance.now();
+    el.value = to;
+    if (from === to || reduced.matches || document.hidden) { el.innerHTML = units[id](to); return; }
+    (function step(now) {
+      const t = Math.min(1, Math.max(0, now - start) / 900);
+      el.innerHTML = units[id](from + (to - from) * (1 - (1 - t) ** 3));
+      if (t < 1) el.frame = requestAnimationFrame(step);
+    })(start);
+  }
+
+  function updateLive(star) {
+    const live = star?.live;
+    roll('duration', live?.live_seconds);
+    roll('chats', live?.chats);
     liveStatus = live?.live_status ?? null;
+    nextLive = (star?.schedule_text || '').replace(/(常驻|不定期)?开播$/, '') || '晚间';
     renderStatus();
   }
 
@@ -167,7 +203,7 @@
       for (const notice of data.star.notices || []) {
         notice.text = notice.text.replace('欢迎步入邦邦的法式玫瑰花园！', '欢迎来到「邦邦 · 一日四景」！');
       }
-      updateLive(data.star.live);
+      updateLive(data.star);
       if (!state.data || state.route === 'home') {
         state.data = data;
         render();
@@ -190,6 +226,12 @@
     render();
     window.scrollTo(0, 0);
     if (state.route === 'home') load();
+  });
+  document.querySelector('.scroll-hint').onclick = () =>
+    document.querySelector('.hud').scrollIntoView({block: 'start', behavior: reduced.matches ? 'auto' : 'smooth'});
+  window.addEventListener('load', () => {
+    const rest = () => Object.keys(themes).forEach(key => dayCycle.loadPhoto(key));
+    window.requestIdleCallback ? requestIdleCallback(rest, {timeout: 4000}) : setTimeout(rest, 1500);
   });
   state.route = parseRoute();
   load();

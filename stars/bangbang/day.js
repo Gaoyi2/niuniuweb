@@ -25,10 +25,20 @@ const dayCycle = (() => {
     root.dataset.theme = key;
   }
 
+  // 四张大图只先下载当前景，其余等切换到或页面空闲时再取。
+  function loadPhoto(key, urgent) {
+    const img = document.querySelector('.portrait.' + key);
+    if (!img || img.srcset) return;
+    if (urgent) img.fetchPriority = 'high';
+    img.srcset = img.dataset.srcset;
+    img.src = img.dataset.full;
+  }
+
   apply(resolve(new Date()));
   return {
     resolve,
     apply,
+    loadPhoto,
     get mode() { return mode; },
     select(value) {
       if (!modes.includes(value)) return;
