@@ -190,6 +190,39 @@ async function cachedRaw(key, ttlMs, computeFn, staleMs = Math.max(ttlMs * 10, 3
   return triggerRawRefresh(key, ttlMs, staleMs, computeFn);
 }
 
+// ---------- 个人账本短缓存（按用户隔离 + 单飞去重，避免冲掉 rawCache 热点） ----------
+const ledgerCache = new Map();
+const ledgerInFlight = new Map();
+const LEDGER_CACHE_MAX = 120;
+async function cachedLedger(key, ttlMs, computeFn) {
+  const now = Date.now();
+  const hit = ledgerCache.get(key);
+  if (hit && hit.exp > now) {
+    ledgerCache.delete(key);
+    ledgerCache.set(key, hit);
+    return hit.val;
+  }
+  let p = ledgerInFlight.get(key);
+  if (p) return p;
+  p = Promise.resolve()
+    .then(() => computeFn())
+    .then((val) => {
+      const doneAt = Date.now();
+      if (ledgerCache.has(key)) ledgerCache.delete(key);
+      if (ledgerCache.size >= LEDGER_CACHE_MAX) {
+        const oldest = ledgerCache.keys().next().value;
+        if (oldest !== undefined) ledgerCache.delete(oldest);
+      }
+      ledgerCache.set(key, { val, exp: doneAt + ttlMs });
+      return val;
+    })
+    .finally(() => {
+      ledgerInFlight.delete(key);
+    });
+  ledgerInFlight.set(key, p);
+  return p;
+}
+
 // ---------- 轻量单 IP 限流（防扫描器刷爆检索接口，容量上限 50000 防 OOM） ----------
 const rateBuckets = new Map();
 const RATE_BUCKETS_MAX = 50000;
@@ -2779,7 +2812,9 @@ async function buildConsumerDetail(uid, range, opts = {}) {
 
   const [prof, userFull, startedAt, retentionDays] = await Promise.all([
     getLatestUserProfile(id, range.from, range.to, null),
-    buildUserDetail(id, range, { chatLimit: 1, giftLimit: 1, vctx }),
+    opts.preloadedUserFull
+      ? Promise.resolve(opts.preloadedUserFull)
+      : buildUserDetail(id, range, { chatLimit: 1, giftLimit: 1, vctx }),
     getCollectionStartedAt(),
     getRetentionDays(),
   ]);
@@ -4103,23 +4138,58 @@ const server = http.createServer(async (req, res) => {
       const room = String(url.searchParams.get('room') || '').trim() || null;
       const group = String(url.searchParams.get('group') || 'all').trim() || 'all';
       const sort = url.searchParams.get('sort') === 'output' ? 'output' : 'spend';
-      const [user_detail, consumer_detail] = await Promise.all([
-        buildUserDetail(vctx.selfHuyaUid, range, {
-          roomId: room,
-          chatBeforeId: url.searchParams.get('chat_before_id'),
-          giftBeforeId: url.searchParams.get('gift_before_id'),
-          chatLimit: url.searchParams.get('chat_limit'),
-          giftLimit: url.searchParams.get('gift_limit'),
-          chatQ: url.searchParams.get('q'),
-          vctx,
-        }),
-        buildConsumerDetail(vctx.selfHuyaUid, range, { group, sort, vctx }),
-      ]);
+      const chatBeforeId = url.searchParams.get('chat_before_id');
+      const giftBeforeId = url.searchParams.get('gift_before_id');
+      const chatLimit = url.searchParams.get('chat_limit');
+      const giftLimit = url.searchParams.get('gift_limit');
+      const chatQ = url.searchParams.get('q');
+      const canCacheLedger = !chatBeforeId && !giftBeforeId && !chatQ;
+      const computeLedger = async () => {
+        if (!room) {
+          const user_detail = await buildUserDetail(vctx.selfHuyaUid, range, {
+            roomId: null,
+            chatBeforeId,
+            giftBeforeId,
+            chatLimit,
+            giftLimit,
+            chatQ,
+            vctx,
+          });
+          const consumer_detail = await buildConsumerDetail(vctx.selfHuyaUid, range, {
+            group,
+            sort,
+            vctx,
+            preloadedUserFull: user_detail,
+          });
+          return { user_detail, consumer_detail };
+        }
+        const [user_detail, consumer_detail] = await Promise.all([
+          buildUserDetail(vctx.selfHuyaUid, range, {
+            roomId: room,
+            chatBeforeId,
+            giftBeforeId,
+            chatLimit,
+            giftLimit,
+            chatQ,
+            vctx,
+          }),
+          buildConsumerDetail(vctx.selfHuyaUid, range, { group, sort, vctx }),
+        ]);
+        return { user_detail, consumer_detail };
+      };
+      let ledgerData;
+      if (canCacheLedger) {
+        const lKey = `ledger:${vctx.selfHuyaUid}:${range.key}:${range.from}:${range.closed ? range.to : ''}:${room || 'all'}:${group}:${sort}:${chatLimit || ''}:${giftLimit || ''}`;
+        const lTtl = range.closed ? 60000 : 30000;
+        ledgerData = await cachedLedger(lKey, lTtl, computeLedger);
+      } else {
+        ledgerData = await computeLedger();
+      }
       sendJson(res, 200, {
         member: vctx.member,
         range: { key: range.key, from: range.from, to: range.to, label: range.label },
-        user_detail,
-        consumer_detail,
+        user_detail: ledgerData.user_detail,
+        consumer_detail: ledgerData.consumer_detail,
       });
       return;
     }
