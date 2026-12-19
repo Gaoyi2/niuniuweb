@@ -17,7 +17,7 @@
   function esc(s) {
     return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   }
-  function fmtMoney(n) { return (Number(n) || 0).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+  function fmtDur(sec) { var s = Math.max(0, Math.round(Number(sec) || 0)); if (s <= 0) return '未开播'; if (s < 60) return '1 分钟'; var h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60); return h > 0 ? (m > 0 ? h + '小时' + m + '分' : h + '小时') : (m + ' 分钟'); }
   function fmtInt(n) { return (Number(n) || 0).toLocaleString('zh-CN'); }
   function toast(msg) {
     toastEl.textContent = msg; toastEl.hidden = false;
@@ -60,7 +60,7 @@
           '<h1>软萌治愈系 · 花生米的活页手账</h1>' +
           '<p>' + esc(s.bio) + '</p>' +
           '<div class="stamp-row">' +
-            '<div class="stamp"><small>今日营收</small><strong>¥' + fmtMoney(s.live ? s.live.revenue : 0) + '</strong></div>' +
+            '<div class="stamp"><small>今日直播时长</small><strong>' + esc(fmtDur(s.live ? s.live.live_seconds : 0)) + '</strong></div>' +
             '<div class="stamp"><small>今日弹幕</small><strong>' + fmtInt(s.live ? s.live.chats : 0) + '</strong></div>' +
             '<div class="stamp"><small>手账状态</small><strong>' + (liveOn ? '开播中' : '休息中') + '</strong></div>' +
           '</div>' +
@@ -82,7 +82,7 @@
     if (liveEl) {
       var on = d.star.live && d.star.live.live_status === 'ON';
       liveEl.classList.toggle('is-on', on);
-      liveEl.innerHTML = '<i></i>' + (on ? ('直播中 · ¥' + fmtMoney(d.star.live.revenue)) : ('休息中 · 今日 ¥' + fmtMoney(d.star.live ? d.star.live.revenue : 0)));
+      liveEl.innerHTML = '<i></i>' + (on ? ('直播中 · ' + fmtDur(d.star.live.live_seconds)) : ('休息中 · 今日弹幕 ' + fmtInt(d.star.live ? d.star.live.chats : 0)));
     }
     var M = window.NiuniuStarModules;
     var html = '';

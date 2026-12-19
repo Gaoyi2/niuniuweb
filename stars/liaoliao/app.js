@@ -20,7 +20,7 @@
       .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   }
-  function fmtMoney(n) { return (Number(n) || 0).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+  function fmtDur(sec) { var s = Math.max(0, Math.round(Number(sec) || 0)); if (s <= 0) return '未开播'; if (s < 60) return '1 分钟'; var h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60); return h > 0 ? (m > 0 ? h + '小时' + m + '分' : h + '小时') : (m + ' 分钟'); }
   function fmtInt(n) { return (Number(n) || 0).toLocaleString('zh-CN'); }
   function toast(msg) {
     toastEl.textContent = msg;
@@ -68,7 +68,7 @@
             '<a class="z-btn" href="#/wall">写张信签</a>' +
           '</div>' +
           '<div class="cs-telemetry">' +
-            '<div class="cst-cell"><div class="cst-k">今日官方营收</div><div class="cst-v">¥' + fmtMoney(s.live ? s.live.revenue : 0) + '</div></div>' +
+            '<div class="cst-cell"><div class="cst-k">今日直播时长</div><div class="cst-v">' + esc(fmtDur(s.live ? s.live.live_seconds : 0)) + '</div></div>' +
             '<div class="cst-cell"><div class="cst-k">今日实时弹幕</div><div class="cst-v">' + fmtInt(s.live ? s.live.chats : 0) + '</div></div>' +
             '<div class="cst-cell"><div class="cst-k">当前状态</div><div class="cst-v">' + (liveOn ? 'LIVE' : 'OFFLINE') + '</div></div>' +
           '</div>' +
@@ -98,8 +98,8 @@
       var on = d.star.live && d.star.live.live_status === 'ON';
       liveStatusEl.classList.toggle('is-on', on);
       liveStatusEl.textContent = on
-        ? ('● 正在直播 · 今日 ¥' + fmtMoney(d.star.live.revenue))
-        : ('● 休息中 · 今日营收 ¥' + fmtMoney(d.star.live ? d.star.live.revenue : 0));
+        ? ('● 正在直播 · 今日 ' + fmtDur(d.star.live.live_seconds))
+        : ('● 休息中 · 今日弹幕 ' + fmtInt(d.star.live ? d.star.live.chats : 0));
     }
     var M = window.NiuniuStarModules;
     var html = '';

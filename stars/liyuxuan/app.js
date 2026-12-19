@@ -17,7 +17,7 @@
   function esc(s) {
     return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   }
-  function fmtMoney(n) { return (Number(n) || 0).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+  function fmtDur(sec) { var s = Math.max(0, Math.round(Number(sec) || 0)); if (s <= 0) return '未开播'; if (s < 60) return '1 分钟'; var h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60); return h > 0 ? (m > 0 ? h + '小时' + m + '分' : h + '小时') : (m + ' 分钟'); }
   function fmtInt(n) { return (Number(n) || 0).toLocaleString('zh-CN'); }
   function toast(msg) {
     toastEl.textContent = msg; toastEl.hidden = false;
@@ -68,7 +68,7 @@
         '</div>' +
       '</div></div>' +
       '<div class="kz-metrics">' +
-        '<div class="km-box"><div class="km-k">今日官方营收</div><div class="km-v">¥' + fmtMoney(s.live ? s.live.revenue : 0) + '</div></div>' +
+        '<div class="km-box"><div class="km-k">今日直播时长</div><div class="km-v">' + esc(fmtDur(s.live ? s.live.live_seconds : 0)) + '</div></div>' +
         '<div class="km-box"><div class="km-k">今日弹幕数</div><div class="km-v">' + fmtInt(s.live ? s.live.chats : 0) + '</div></div>' +
         '<div class="km-box"><div class="km-k">直播间状态</div><div class="km-v">' + (liveOn ? '开播中' : '休息中') + '</div></div>' +
         '<div class="km-box"><div class="km-k">已收录内容</div><div class="km-v">' + (d.clips.length + d.wallpapers.length + d.stickers.length + d.memes.length) + ' 项</div></div>' +
@@ -84,7 +84,7 @@
     if (krLive) {
       var on = d.star.live && d.star.live.live_status === 'ON';
       krLive.classList.toggle('is-on', on);
-      krLive.innerHTML = '<i></i><span>' + (on ? ('直播中 · ¥' + fmtMoney(d.star.live.revenue)) : ('休息中 · 今日 ¥' + fmtMoney(d.star.live ? d.star.live.revenue : 0))) + '</span>';
+      krLive.innerHTML = '<i></i><span>' + (on ? ('直播中 · ' + fmtDur(d.star.live.live_seconds)) : ('休息中 · 今日弹幕 ' + fmtInt(d.star.live ? d.star.live.chats : 0))) + '</span>';
     }
     var M = window.NiuniuStarModules;
     var html = '';

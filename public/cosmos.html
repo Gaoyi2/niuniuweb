@@ -143,8 +143,8 @@
     <!-- 5 格今日公会实时脉搏条 -->
     <section class="swiss-strip" aria-label="今日实时数据摘要">
       <div class="swiss-cell">
-        <div class="swiss-k">今日公会总流水</div>
-        <div class="swiss-v is-accent" id="tbRevenue">¥--</div>
+        <div class="swiss-k">今日累计直播时长</div>
+        <div class="swiss-v is-accent" id="tbRevenue">--</div>
       </div>
       <div class="swiss-cell">
         <div class="swiss-k">正在营业直播间</div>
@@ -195,16 +195,16 @@
           </div>
         </div>
 
-        <!-- 右上 8 列：老板 vs 牛牛员工 今日 KPI 实时拉锯战 + 全员直达 -->
+        <!-- 右上 8 列：老板 vs 牛牛员工 今日热度占比战报 + 全员直达 -->
         <div class="bento span-8 dot-bg telemetry-bento">
           <div class="bento-kicker">
-            <span>老板 vs 全员 · 今日 KPI 实时战报</span>
+            <span>老板 vs 全员 · 今日热度占比战报</span>
             <span class="duel-quote-pill" id="duelHeadline">正在统计今日实时战况…</span>
           </div>
           <div class="tel-top">
             <div>
-              <div class="big-num" id="bentoTotalRev">¥--</div>
-              <div class="tel-sub" id="bentoSubText">正在同步 10 间虎牙直播间官方实时流水与弹幕…</div>
+              <div class="big-num" id="bentoTotalRev">-- 条弹幕</div>
+              <div class="tel-sub" id="bentoSubText">正在同步 10 间虎牙直播间今日弹幕与直播时长…</div>
             </div>
             <div class="tel-mini-kpis">
               <div><div class="swiss-k">今日活跃水友</div><div class="mono tel-mini-v" id="bentoActiveUsers">--</div></div>
@@ -212,15 +212,15 @@
             </div>
           </div>
 
-          <!-- 三方 KPI 实时拉锯条（黑心大老板 vs 牛牛老板 vs 牛牛员工） -->
+          <!-- 三方今日热度占比进度条（黑心大老板 vs 牛牛老板 vs 牛牛员工，仅展示百分比） -->
           <div class="duel-box" id="bossDuelBox"></div>
 
-          <!-- 全员 10 格流水占比微条 + 头像直达 -->
+          <!-- 全员 10 格热度占比微条 + 头像直达 -->
           <div class="seg-head">
-            <span>全员今日流水占比</span>
+            <span>全员今日热度占比</span>
             <span class="mono" id="segHoverHint">悬停色块查看每位主播占比，点击直达</span>
           </div>
-          <div class="seg-bar" id="revSegBar" aria-label="各主播流水占比分段条"></div>
+          <div class="seg-bar" id="revSegBar" aria-label="各主播热度占比分段条"></div>
           <div class="family-roster" id="familyRoster"></div>
         </div>
 

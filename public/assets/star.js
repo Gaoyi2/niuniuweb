@@ -23,8 +23,12 @@
       .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   }
-  function fmtMoney(n) {
-    return (Number(n) || 0).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  function fmtDur(sec) {
+    var s = Math.max(0, Math.round(Number(sec) || 0));
+    if (s <= 0) return '未开播';
+    if (s < 60) return '1 分钟';
+    var h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
+    return h > 0 ? (m > 0 ? h + '小时' + m + '分' : h + '小时') : (m + ' 分钟');
   }
   function fmtInt(n) {
     return (Number(n) || 0).toLocaleString('zh-CN');
@@ -122,7 +126,7 @@
       '</div>' +
       '<aside class="sh-stats">' +
         '<div class="sh-st-grid">' +
-          '<div class="sh-st"><div class="sh-st-k">今日营收（官方经验）</div><div class="sh-st-v">¥' + fmtMoney(star.live ? star.live.revenue : 0) + '</div></div>' +
+          '<div class="sh-st"><div class="sh-st-k">今日直播时长</div><div class="sh-st-v">' + esc(fmtDur(star.live ? star.live.live_seconds : 0)) + '</div></div>' +
           '<div class="sh-st"><div class="sh-st-k">今日弹幕</div><div class="sh-st-v">' + fmtInt(star.live ? star.live.chats : 0) + '</div></div>' +
           '<div class="sh-st"><div class="sh-st-k">直播状态</div><div class="sh-st-v">' + (liveOn ? '直播中' : '休息中') + '</div></div>' +
           '<div class="sh-st"><div class="sh-st-k">房间号</div><div class="sh-st-v">' + esc(star.room_id) + '</div></div>' +
@@ -169,7 +173,7 @@
         '<section class="core-preview">' +
           '<div class="cp-eyebrow">BINARY CORE STAR · 双核恒星专属分站预告</div>' +
           '<h2 class="cp-title">' + esc(star.name) + ' · 恒星殿堂筹备中</h2>' +
-          '<p class="cp-desc">作为牛牛宇宙的同级双核主星，本期优先完成 8 位环绕行星主播的专属差异化分站建设。你可以先通过上方入口查看实时营收、弹幕高光与欧非消费榜，也可以在协作后台预先编辑公告与档案！</p>' +
+          '<p class="cp-desc">作为牛牛宇宙的同级双核主星，本期优先完成 8 位环绕行星主播的专属差异化分站建设。你可以先通过上方入口查看实时弹幕高光与数据看板，也可以在协作后台预先编辑公告与档案！</p>' +
           '<div style="display:flex;justify-content:center;gap:10px;flex-wrap:wrap">' +
             '<a class="s-btn s-btn-primary" href="/data#/room/' + encodeURIComponent(star.room_id) + '">查看完整实时数据<svg class="ni-ico ni-ico-r" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8h9"/><path d="M8.5 4l4 4-4 4"/></svg></a>' +
             '<a class="s-btn s-btn-soft" href="/">返回牛牛宇宙星图</a>' +

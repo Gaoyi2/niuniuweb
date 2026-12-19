@@ -491,7 +491,7 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
     return { url: `/uploads/${fname}`, bytes: buf.length, ct: info.ct };
   }
 
-  function serializeStarProfile(row, liveRoom) {
+  function serializeStarProfile(row, liveRoom, totalRevForShare = 0) {
     const roster = STAR_BY_SLUG.get(row.slug) || {};
     const lr = liveRoom || null;
     const isCore = Number(row.is_core) === 1;
@@ -502,6 +502,8 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
     const parsedNotices = safeJsonParse(row.notices_json, null);
     const parsedPersona = safeJsonParse(row.persona_json, null);
     const parsedMilestones = safeJsonParse(row.milestones_json, null);
+    const rev = lr ? (Number(lr.revenue) || 0) : 0;
+    const sharePct = totalRevForShare > 0 ? Math.round((rev / totalRevForShare) * 1000) / 10 : 0;
     return {
       slug: row.slug,
       room_id: row.room_id,
@@ -532,18 +534,16 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
         live_status: lr.live_status || 'OFF',
         online_now: Number(lr.online_now) || 0,
         fans: Number(lr.fans) || 0,
-        revenue: Number(lr.revenue) || 0,
-        gift_revenue: lr.gift_revenue != null ? Number(lr.gift_revenue) : Number(lr.revenue) || 0,
-        revenue_source: lr.revenue_source || 'gift',
+        live_seconds: Number(lr.live_seconds) || 0,
+        share_pct: sharePct,
         chats: Number(lr.chats) || 0,
         title: lr.title || '',
       } : {
         live_status: 'OFF',
         online_now: 0,
         fans: 0,
-        revenue: 0,
-        gift_revenue: 0,
-        revenue_source: 'gift',
+        live_seconds: 0,
+        share_pct: 0,
         chats: 0,
         title: '',
       },
@@ -612,8 +612,14 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
       }
     }
 
+    let sumRevAll = 0;
+    for (const row of rows) {
+      const lr = byRoom.get(String(row.room_id));
+      sumRevAll += lr ? (Number(lr.revenue) || 0) : 0;
+    }
+
     const stars = rows.map((row) => ({
-      ...serializeStarProfile(row, byRoom.get(String(row.room_id))),
+      ...serializeStarProfile(row, byRoom.get(String(row.room_id)), sumRevAll),
       counts: countMap.get(row.slug) || { memes: 0, clips: 0, gallery: 0, notes: 0 },
     }));
 
@@ -632,39 +638,64 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
     const latestNotes = latestNotesRaw.map((r) => ({ ...r, star: starNameMap.get(r.star_slug) || null }));
 
     const T = (overview && overview.totals) || {};
-    const topRoom = (overview && Array.isArray(overview.rooms) && overview.rooms.length && Number(overview.rooms[0].revenue) > 0)
-      ? { nick: overview.rooms[0].nick, revenue: overview.rooms[0].revenue, slug: (STAR_BY_ROOM.get(String(overview.rooms[0].room_id)) || {}).slug || '' }
+    const topRoomRaw = (overview && Array.isArray(overview.rooms) && overview.rooms.length && Number(overview.rooms[0].revenue) > 0)
+      ? overview.rooms[0]
+      : null;
+    const topRoom = topRoomRaw
+      ? {
+          nick: topRoomRaw.nick,
+          share_pct: sumRevAll > 0 ? Math.round((Number(topRoomRaw.revenue) / sumRevAll) * 1000) / 10 : 0,
+          slug: (STAR_BY_ROOM.get(String(topRoomRaw.room_id)) || {}).slug || '',
+        }
       : null;
 
-    // 老板 vs 牛牛全员实时 KPI 战报
-    const duelBehind = { slug: 'dank1ng', name: 'DANK1NG', role: '黑心大老板', rev: 0, chats: 0, live: 0 };
-    const duelBoss = { slug: 'sudi', name: 'Karsamzing苏弟', role: '牛牛老板', rev: 0, chats: 0, live: 0 };
-    const duelStaff = { rev: 0, chats: 0, live: 0, count: 0, top: null };
-    for (const st of stars) {
-      const rev = Number(st.live && st.live.revenue) || 0;
-      const chats = Number(st.live && st.live.chats) || 0;
-      const isLive = st.live && st.live.live_status === 'ON' ? 1 : 0;
-      if (st.slug === 'dank1ng') {
-        duelBehind.rev = rev; duelBehind.chats = chats; duelBehind.live = isLive;
-      } else if (st.slug === 'sudi') {
-        duelBoss.rev = rev; duelBoss.chats = chats; duelBoss.live = isLive;
+    // 老板 vs 牛牛全员实时热度占比战报（仅对外输出相对占比与直播时长，不输出具体金额）
+    let revBehind = 0;
+    let revBoss = 0;
+    let revStaff = 0;
+    let topStaffRev = 0;
+    const duelBehind = { slug: 'dank1ng', name: 'DANK1NG', role: '黑心大老板', pct: 0, chats: 0, live: 0, live_seconds: 0 };
+    const duelBoss = { slug: 'sudi', name: 'Karsamzing苏弟', role: '牛牛老板', pct: 0, chats: 0, live: 0, live_seconds: 0 };
+    const duelStaff = { pct: 0, chats: 0, live: 0, live_seconds: 0, count: 0, top: null };
+    for (const row of rows) {
+      const lr = byRoom.get(String(row.room_id));
+      const rev = lr ? (Number(lr.revenue) || 0) : 0;
+      const chats = lr ? (Number(lr.chats) || 0) : 0;
+      const liveSec = lr ? (Number(lr.live_seconds) || 0) : 0;
+      const isLive = lr && lr.live_status === 'ON' ? 1 : 0;
+      if (row.slug === 'dank1ng') {
+        revBehind = rev; duelBehind.chats = chats; duelBehind.live = isLive; duelBehind.live_seconds = liveSec;
+      } else if (row.slug === 'sudi') {
+        revBoss = rev; duelBoss.chats = chats; duelBoss.live = isLive; duelBoss.live_seconds = liveSec;
       } else {
-        duelStaff.rev += rev; duelStaff.chats += chats; duelStaff.live += isLive; duelStaff.count++;
-        if (!duelStaff.top || rev > duelStaff.top.rev) {
-          duelStaff.top = { slug: st.slug, name: st.name.replace(/【牛牛】/g, ''), rev };
+        revStaff += rev; duelStaff.chats += chats; duelStaff.live += isLive; duelStaff.live_seconds += liveSec; duelStaff.count++;
+        if (rev > topStaffRev) {
+          topStaffRev = rev;
+          duelStaff.top = {
+            slug: row.slug,
+            name: row.name.replace(/【牛牛】/g, ''),
+            pct: sumRevAll > 0 ? Math.round((rev / sumRevAll) * 1000) / 10 : 0,
+          };
         }
       }
     }
+    const duelTotal = revBehind + revBoss + revStaff;
+    if (duelTotal > 0) {
+      duelBehind.pct = Math.round((revBehind / duelTotal) * 1000) / 10;
+      duelBoss.pct = Math.round((revBoss / duelTotal) * 1000) / 10;
+      duelStaff.pct = Math.max(0, Math.round((100 - duelBehind.pct - duelBoss.pct) * 10) / 10);
+    }
+
     let duelHeadline = '牛牛全员齐心营业中，今天谁能拿下榜一？';
-    if (duelBehind.rev > duelBoss.rev + duelStaff.rev && duelBehind.rev > 0) {
+    if (revBehind > revBoss + revStaff && revBehind > 0) {
       duelHeadline = '黑心大老板降维打击，全员瑟瑟发抖';
-    } else if (duelStaff.rev > duelBoss.rev && duelStaff.rev >= duelBehind.rev && duelStaff.rev > 0) {
-      duelHeadline = duelStaff.top && duelStaff.top.rev > 0
+    } else if (revStaff > revBoss && revStaff >= revBehind && revStaff > 0) {
+      duelHeadline = duelStaff.top && topStaffRev > 0
         ? `牛牛员工倒反天罡，${duelStaff.top.name} 带头反向养老板！`
         : '牛牛员工倒反天罡，正在反向养老板！';
     } else if (duelBoss.live === 0 && duelBehind.live === 0 && duelStaff.live > 0) {
       duelHeadline = '两位老板带薪摸鱼中，全靠员工苦苦支撑';
-    } else if (duelBoss.rev >= duelStaff.rev && duelBoss.rev > 0) {
+    } else if (revBoss >= revStaff && revBoss > 0) {
       duelHeadline = '苏老板亲自下场扛 KPI，带头冲锋中';
     } else if (duelBoss.live === 0 && duelBehind.live === 0 && duelStaff.live === 0) {
       duelHeadline = '全员休整蓄力中，晚间黄金档见分晓';
@@ -673,8 +704,9 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
     const pulseSafe = rawPulse || { chats: [], gifts: [] };
     const enrichPulse = (item) => {
       const meta = STAR_BY_ROOM.get(String(item.room_id));
+      const { amount, ...rest } = item;
       return {
-        ...item,
+        ...rest,
         star_slug: meta ? meta.slug : '',
         star_name: meta ? meta.name.replace(/【牛牛】/g, '') : '',
         accent_color: meta ? meta.accent_color : '#FF6A1A',
@@ -684,9 +716,7 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
     return {
       generated_at: Date.now(),
       telemetry: {
-        revenue: Number(T.revenue) || 0,
-        gift_revenue: T.gift_revenue != null ? Number(T.gift_revenue) : (Number(T.revenue) || 0),
-        revenue_source: T.revenue_source || 'gift',
+        live_seconds: Number(T.live_seconds) || 0,
         chats: Number(T.chats) || 0,
         live_rooms: Number(T.live_rooms) || 0,
         total_rooms: stars.length,
@@ -694,10 +724,10 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
         top_room: topRoom,
       },
       boss_duel: {
+        has_data: duelTotal > 0,
         behind: duelBehind,
         boss: duelBoss,
         staff: duelStaff,
-        total_rev: duelBehind.rev + duelBoss.rev + duelStaff.rev,
         headline: duelHeadline,
       },
       pulse: {

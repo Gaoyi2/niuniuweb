@@ -42,8 +42,16 @@
       .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   }
-  function fmtMoney(n) { return (Number(n) || 0).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
   function fmtInt(n) { return (Number(n) || 0).toLocaleString('zh-CN'); }
+  function fmtDur(sec, isTotal) {
+    var s = Math.max(0, Math.round(Number(sec) || 0));
+    if (s <= 0) return isTotal ? '0 分钟' : '未开播';
+    if (s < 60) return '1 分钟';
+    var h = Math.floor(s / 3600);
+    var m = Math.floor((s % 3600) / 60);
+    if (h > 0) return m > 0 ? (h + '小时' + m + '分') : (h + '小时');
+    return m + ' 分钟';
+  }
   function starHref(s) { return s.is_core ? s.huya_url : ('/star/' + encodeURIComponent(s.slug)); }
 
   function syncMotionUi() {
@@ -209,7 +217,7 @@
         '</div>' +
         '<div class="sc-tag">' + esc(subText) + '</div>' +
         '<div class="sc-metrics">' +
-          '<div><div class="sc-mk">今日流水</div><div class="sc-mv">¥' + fmtMoney(s.live ? s.live.revenue : 0) + '</div></div>' +
+          '<div><div class="sc-mk">今日直播时长</div><div class="sc-mv">' + fmtDur(s.live ? s.live.live_seconds : 0) + '</div></div>' +
           '<div><div class="sc-mk">今日弹幕</div><div class="sc-mv">' + fmtInt(s.live ? s.live.chats : 0) + '</div></div>' +
         '</div>' +
         '<div class="sc-acts">' +
@@ -302,12 +310,12 @@
       '<div class="mob-cores">' + cores.map(function (s) {
         return '<a class="mob-core-card" href="' + esc(s.huya_url) + '" target="_blank" rel="noopener noreferrer">' +
           '<img src="' + esc(s.avatar_proxy) + '" alt="' + esc(s.name) + '">' +
-          '<div><div class="mob-p-name">' + esc(s.name) + '<svg class="ni-ico ni-ico-ur" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.8 11.2L11.2 4.8"/><path d="M5.8 4.8h5.4v5.4"/></svg></div><div class="mob-p-sub">¥' + fmtMoney(s.live ? s.live.revenue : 0) + '</div></div></a>';
+          '<div><div class="mob-p-name">' + esc(s.name) + '<svg class="ni-ico ni-ico-ur" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.8 11.2L11.2 4.8"/><path d="M5.8 4.8h5.4v5.4"/></svg></div><div class="mob-p-sub">' + esc(fmtDur(s.live ? s.live.live_seconds : 0)) + '</div></div></a>';
       }).join('') + '</div>' +
       '<div class="mob-planets">' + planets.map(function (s) {
         return '<a class="mob-p-card" href="/star/' + encodeURIComponent(s.slug) + '">' +
           '<img src="' + esc(s.avatar_proxy) + '" alt="' + esc(s.name) + '">' +
-          '<div><div class="mob-p-name">' + esc(s.name.replace(/【牛牛】/g, '')) + '</div><div class="mob-p-sub">¥' + fmtMoney(s.live ? s.live.revenue : 0) + '</div></div></a>';
+          '<div><div class="mob-p-name">' + esc(s.name.replace(/【牛牛】/g, '')) + '</div><div class="mob-p-sub">' + esc(fmtDur(s.live ? s.live.live_seconds : 0)) + '</div></div></a>';
       }).join('') + '</div>';
   }
 
@@ -352,7 +360,7 @@
             '<div class="tw-content-pills">' + cpills.join('') + '</div>' +
           '</div>' +
           '<div>' +
-            '<div class="tw-metrics"><span>今日流水 <b>¥' + fmtMoney(s.live ? s.live.revenue : 0) + '</b></span><span>弹幕 <b>' + fmtInt(s.live ? s.live.chats : 0) + '</b></span></div>' +
+            '<div class="tw-metrics"><span>今日弹幕 <b>' + fmtInt(s.live ? s.live.chats : 0) + '</b></span><span>直播时长 <b>' + esc(fmtDur(s.live ? s.live.live_seconds : 0)) + '</b></span></div>' +
             '<div class="tw-actions">' +
               '<a class="btn btn-cta" href="/star/' + encodeURIComponent(s.slug) + '">进入主页' + ICO_UR + '</a>' +
               '<a class="btn btn-outline" href="' + esc(s.huya_url) + '" target="_blank" rel="noopener noreferrer">虎牙</a>' +
@@ -453,7 +461,7 @@
     if (cur.kind === 'gift') {
       track.innerHTML = '<a class="pulse-dock-item" href="' + roomHref + '">' +
         '<span class="pd-room">' + esc(d.star_name || '直播间') + '</span>' +
-        '<span><b>' + esc(d.nick) + '</b> 送出 <b>' + esc(d.item_name) + ' ×' + esc(d.count) + '</b> · ¥' + fmtMoney(d.amount) + '</span>' +
+        '<span><b>' + esc(d.nick) + '</b> 送出 <b>' + esc(d.item_name) + ' ×' + esc(d.count) + '</b></span>' +
       '</a>';
     } else {
       track.innerHTML = '<a class="pulse-dock-item" href="' + roomHref + '">' +
@@ -654,43 +662,42 @@
     if (duel) {
       if (duelHead) duelHead.textContent = duel.headline || '全员实时营业中';
       if (topStaffEl) {
-        topStaffEl.textContent = (duel.staff && duel.staff.top && duel.staff.top.rev > 0)
-          ? (duel.staff.top.name + ' · ¥' + fmtMoney(duel.staff.top.rev))
+        topStaffEl.textContent = (duel.staff && duel.staff.top && duel.staff.top.pct > 0)
+          ? (duel.staff.top.name + ' · 占比 ' + duel.staff.top.pct.toFixed(1) + '%')
           : '蓄力中';
       }
       if (duelBox) {
-        var tot = Number(duel.total_rev) || 0;
-        var pBehind = tot > 0 ? (duel.behind.rev / tot * 100) : 33.3;
-        var pBoss = tot > 0 ? (duel.boss.rev / tot * 100) : 33.3;
-        var pStaff = tot > 0 ? Math.max(0, 100 - pBehind - pBoss) : 33.4;
+        var hasData = !!duel.has_data;
+        var pBehind = hasData ? (Number(duel.behind.pct) || 0) : 33.3;
+        var pBoss = hasData ? (Number(duel.boss.pct) || 0) : 33.3;
+        var pStaff = hasData ? (Number(duel.staff.pct) || 0) : 33.4;
         duelBox.innerHTML =
           '<div class="duel-bar">' +
-            '<div class="duel-seg is-behind" style="width:' + Math.max(tot > 0 && duel.behind.rev > 0 ? 3 : 0, pBehind).toFixed(1) + '%"></div>' +
-            '<div class="duel-seg is-boss" style="width:' + Math.max(tot > 0 && duel.boss.rev > 0 ? 3 : 0, pBoss).toFixed(1) + '%"></div>' +
-            '<div class="duel-seg is-staff" style="width:' + Math.max(tot > 0 && duel.staff.rev > 0 ? 3 : 0, pStaff).toFixed(1) + '%"></div>' +
+            '<div class="duel-seg is-behind" style="width:' + Math.max(hasData && pBehind > 0 ? 3 : 0, pBehind).toFixed(1) + '%"></div>' +
+            '<div class="duel-seg is-boss" style="width:' + Math.max(hasData && pBoss > 0 ? 3 : 0, pBoss).toFixed(1) + '%"></div>' +
+            '<div class="duel-seg is-staff" style="width:' + Math.max(hasData && pStaff > 0 ? 3 : 0, pStaff).toFixed(1) + '%"></div>' +
           '</div>' +
           '<div class="duel-legend">' +
-            '<div class="duel-leg-item"><span class="duel-leg-k"><i class="duel-leg-dot" style="background:#09090B"></i>黑心大老板 · DANK1NG</span><span class="duel-leg-v">¥' + fmtMoney(duel.behind.rev) + '<small>' + pBehind.toFixed(1) + '%</small></span></div>' +
-            '<div class="duel-leg-item"><span class="duel-leg-k"><i class="duel-leg-dot" style="background:#FF6A1A"></i>牛牛老板 · 苏弟</span><span class="duel-leg-v">¥' + fmtMoney(duel.boss.rev) + '<small>' + pBoss.toFixed(1) + '%</small></span></div>' +
-            '<div class="duel-leg-item"><span class="duel-leg-k"><i class="duel-leg-dot" style="background:#10B981"></i>牛牛 8 位主力员工</span><span class="duel-leg-v">¥' + fmtMoney(duel.staff.rev) + '<small>' + pStaff.toFixed(1) + '%</small></span></div>' +
+            '<div class="duel-leg-item"><span class="duel-leg-k"><i class="duel-leg-dot" style="background:#09090B"></i>黑心大老板 · DANK1NG</span><span class="duel-leg-v">' + pBehind.toFixed(1) + '%</span></div>' +
+            '<div class="duel-leg-item"><span class="duel-leg-k"><i class="duel-leg-dot" style="background:#FF6A1A"></i>牛牛老板 · 苏弟</span><span class="duel-leg-v">' + pBoss.toFixed(1) + '%</span></div>' +
+            '<div class="duel-leg-item"><span class="duel-leg-k"><i class="duel-leg-dot" style="background:#10B981"></i>牛牛 8 位主力员工</span><span class="duel-leg-v">' + pStaff.toFixed(1) + '%</span></div>' +
           '</div>';
       }
     }
 
-    /* 1. Unkey 风格 10 格主播营收占比分段条 */
+    /* 1. Unkey 风格 10 格主播今日占比分段条（仅展示占比，不展示具体金额） */
     var segBar = document.getElementById('revSegBar');
     var segHint = document.getElementById('segHoverHint');
     if (segBar) {
-      var sortedByRev = stars.slice().sort(function (a, b) {
-        return (Number(b.live && b.live.revenue) || 0) - (Number(a.live && a.live.revenue) || 0);
+      var sortedByShare = stars.slice().sort(function (a, b) {
+        return (Number(b.live && b.live.share_pct) || 0) - (Number(a.live && a.live.share_pct) || 0);
       });
-      var sumRev = sortedByRev.reduce(function (acc, s) { return acc + (Number(s.live && s.live.revenue) || 0); }, 0) || 1;
-      segBar.innerHTML = sortedByRev.map(function (s, idx) {
-        var rev = Number(s.live && s.live.revenue) || 0;
-        var pct = Math.round((rev / sumRev) * 100);
-        var cls = idx === 0 && rev > 0 ? ' is-on' : (idx < 3 && rev > 0 ? ' is-mid' : (rev > 0 ? ' is-soft' : ''));
+      segBar.innerHTML = sortedByShare.map(function (s, idx) {
+        var pct = Number(s.live && s.live.share_pct) || 0;
+        var cls = idx === 0 && pct > 0 ? ' is-on' : (idx < 3 && pct > 0 ? ' is-mid' : (pct > 0 ? ' is-soft' : ''));
         var cn = s.name.replace(/【牛牛】/g, '');
-        return '<a class="seg-cell' + cls + '" href="' + esc(starHref(s)) + '"' + (s.is_core ? ' target="_blank" rel="noopener noreferrer"' : '') + ' data-seg-info="' + esc(cn + ' · ¥' + fmtMoney(rev) + ' (' + pct + '%)') + '" title="' + esc(cn + ' ¥' + fmtMoney(rev)) + '"></a>';
+        var infoTxt = cn + ' · 今日占比 ' + pct.toFixed(1) + '%';
+        return '<a class="seg-cell' + cls + '" href="' + esc(starHref(s)) + '"' + (s.is_core ? ' target="_blank" rel="noopener noreferrer"' : '') + ' data-seg-info="' + esc(infoTxt) + '" title="' + esc(infoTxt) + '"></a>';
       }).join('');
       segBar.onmouseover = function (e) {
         var cell = e.target.closest('[data-seg-info]');
@@ -729,7 +736,7 @@
             '</div>' +
           '</div>' +
           '<div class="boss-stats">' +
-            '<div class="boss-stat-box"><small>今日实时流水</small><strong>¥' + fmtMoney(s.live ? s.live.revenue : 0) + '</strong></div>' +
+            '<div class="boss-stat-box"><small>今日直播时长</small><strong>' + esc(fmtDur(s.live ? s.live.live_seconds : 0)) + '</strong></div>' +
             '<div class="boss-stat-box"><small>今日实时弹幕</small><strong>' + fmtInt(s.live ? s.live.chats : 0) + '</strong></div>' +
           '</div>' +
           '<div class="boss-acts">' +
@@ -856,16 +863,16 @@
     var elActive = document.getElementById('bentoActiveUsers');
     var elSub = document.getElementById('bentoSubText');
 
-    var moneyStr = '¥' + fmtMoney(t.revenue);
-    if (elRev) elRev.textContent = moneyStr;
-    if (elBentoRev) elBentoRev.textContent = moneyStr;
+    var durStr = fmtDur(t.live_seconds, true);
+    if (elRev) elRev.textContent = durStr;
+    if (elBentoRev) elBentoRev.textContent = fmtInt(t.chats) + ' 条弹幕';
     if (elLive) elLive.textContent = (t.live_rooms || 0) + ' / ' + (t.total_rooms || 10);
     if (elChats) elChats.textContent = fmtInt(t.chats);
     if (elActive) elActive.textContent = fmtInt(t.active_users || 0);
-    if (elChamp) elChamp.textContent = t.top_room ? (t.top_room.nick.replace(/【牛牛】/g, '') + ' · ¥' + fmtMoney(t.top_room.revenue)) : '蓄力中';
-    if (elSum) elSum.textContent = '当前 ' + (t.live_rooms || 0) + ' 位直播中 · 今日营收 ' + moneyStr;
+    if (elChamp) elChamp.textContent = (t.top_room && t.top_room.share_pct > 0) ? (t.top_room.nick.replace(/【牛牛】/g, '') + ' · 占比 ' + Number(t.top_room.share_pct).toFixed(1) + '%') : '蓄力中';
+    if (elSum) elSum.textContent = '当前 ' + (t.live_rooms || 0) + ' 位直播中 · 今日弹幕 ' + fmtInt(t.chats) + ' 条';
     if (elBadgeTxt) elBadgeTxt.textContent = (t.live_rooms || 0) + ' / ' + (t.total_rooms || 10) + ' 直播中';
-    if (elSub) elSub.textContent = '10 间直播间累计弹幕 ' + fmtInt(t.chats) + ' 条 · 活跃水友 ' + fmtInt(t.active_users || 0) + ' 人 · 点击色块直达主播';
+    if (elSub) elSub.textContent = '10 间直播间累计开播 ' + durStr + ' · 活跃水友 ' + fmtInt(t.active_users || 0) + ' 人 · 进度条仅展示相对占比';
   }
 
   /* ---------- 筛选控件 + 全家福弹窗 + ⌘K 快捷面板 ---------- */
