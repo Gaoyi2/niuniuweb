@@ -1201,10 +1201,10 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
       const w1 = chars.slice(0, 2).join('');
       const w2 = chars.slice(2, 4).join('');
       const w3 = chars.slice(4, 6).join('');
-      return `^\\s*${prefix}[\\s：:，,、\\-—]*${w1}\\s*${w2}\\s*${w3}[\\s[:punct:]！。？，、~～!?.]*$`;
+      return `^\\s*(?:${prefix}[\\s：:，,、\\-—]*)?${w1}\\s*${w2}\\s*${w3}[\\s[:punct:]！。？，、~～!?.]*$`;
     }
     const escRe = c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    return `^\\s*${prefix}[\\s：:，,、\\-—]*${escRe}[\\s[:punct:]！。？，、~～!?.]*$`;
+    return `^\\s*(?:${prefix}[\\s：:，,、\\-—]*)?${escRe}[\\s[:punct:]！。？，、~～!?.]*$`;
   }
 
   async function getBindRoomsAndHealth() {

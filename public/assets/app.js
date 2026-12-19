@@ -2092,7 +2092,10 @@
         } else if (P.hasHistoryMatches) {
           selRow({ kind: 'cmd', cmd: { kind: 'user-expand', label: '扩大到「近 ' + (state.retentionDays || 60) + ' 天历史」搜水友「' + q + '」', sub: '当前时间范围内无记录，历史共找到 ' + fmtInt(P.historyCount) + ' 位匹配', hint: '全部', ic: 'clock' } });
         } else {
-          rows.push({ kind: 'note', label: '没有匹配的水友', spin: false });
+          var noUserHint = (!state.memberAuth || !state.memberAuth.is_super_admin)
+            ? '没有匹配的水友（默认隐私保护：仅支持搜已公开档案的水友或绑定的本人虎牙昵称）'
+            : '没有匹配的水友';
+          rows.push({ kind: 'note', label: noUserHint, spin: false });
         }
       }
       group('弹幕全文检索', '全公会');
@@ -2133,7 +2136,7 @@
         var u = row.user;
         h += '<div class="pal-opt" role="option" id="pal-opt-' + row.opt + '" data-action="pal-opt" data-opt="' + row.opt + '" aria-selected="false">' +
           avatarHTML(u.avatar, u.nick, 'av-28') +
-          '<div class="po-main"><div class="po-t">' + esc(u.nick || '未知用户') + '</div><div class="po-s">弹幕 ' + fmtInt(u.chat_count) + ' · 送礼 ' + fmtInt(u.gift_count) + ' 次 · ¥' + money(u.amount) + '</div></div>' +
+          '<div class="po-main"><div class="po-t">' + esc(u.nick || '未知用户') + '</div><div class="po-s">弹幕 ' + fmtInt(u.chat_count) + ' · 送礼 ' + fmtInt(u.gift_count) + ' 次' + (u.amount != null ? (' · ¥' + money(u.amount)) : '') + '</div></div>' +
           '<span class="po-tag mono">明细</span><span class="po-enter mono" aria-hidden="true">↵</span></div>';
       } else if (row.kind === 'cmd') {
         var c = row.cmd;
@@ -4362,7 +4365,7 @@
           }
         }, 1000);
         B.pollTimer = setInterval(function () {
-          if (state.route.name !== 'me' || B.pollCount >= 30) {
+          if (state.route.name !== 'me' || B.pollCount >= 60) {
             stopMeBindTimers();
             if (state.route.name === 'me') renderMeContent();
             return;
@@ -4436,7 +4439,7 @@
           if (state.route.name === 'me') renderMeContent();
         } else {
           var stEl = document.getElementById('meBindPollStatus');
-          if (stEl) stEl.textContent = '自动检测中（第 ' + B.pollCount + ' / 30 次）· 等待弹幕入库…';
+          if (stEl) stEl.textContent = '自动检测中（第 ' + B.pollCount + ' / 60 次）· 发完切回本页会立刻核验…';
         }
       })
       .catch(function () {
@@ -4610,6 +4613,8 @@
           '</div>' +
         '</div>' +
         '<div class="me-hero-acts">' +
+          '<button type="button" class="btn btn-ink btn-sm" data-action="view-user" data-uid="' + esc(member.huya_uid) + '" data-nick="' + esc(member.huya_nick || member.username) + '" data-avatar="' + esc(safeAvatar(member.huya_avatar)) + '">搜我的全部弹幕 &amp; 明细</button>' +
+          '<button type="button" class="btn btn-ghost btn-sm" data-action="reload-me">刷新账本</button>' +
           '<button type="button" class="btn btn-ghost btn-sm" data-action="me-unbind">解绑虎牙</button>' +
           '<button type="button" class="btn btn-ghost btn-sm" data-action="open-member-delete">注销账号</button>' +
         '</div>' +
@@ -4669,11 +4674,14 @@
           '</div>';
         var dnaHTML = userDnaCardHTML(ud);
         var tab = M.tab || 'rooms';
+        if (tab === 'rooms' && !rooms.length && chats.length > 0 && !M._tabChosen) {
+          tab = 'chats';
+        }
         var tabBtns = [
           ['rooms', '跨房账单 (' + rooms.length + ')'],
           ['roi', '盲盒回报率 (' + rois.length + ')'],
           ['gifts', '最近送礼 (' + gifts.length + ')'],
-          ['chats', '最近弹幕 (' + chats.length + ')']
+          ['chats', '最近弹幕 (' + fmtInt(ust.chat_count || chats.length) + ')']
         ].map(function (t) {
           return '<button type="button" class="rk-mode' + (tab === t[0] ? ' is-on' : '') + '" data-action="me-tab" data-tab="' + t[0] + '">' + t[1] + '</button>';
         }).join('');
@@ -4707,10 +4715,13 @@
               }).join('') + '</ul>')
             : panelEmpty(IC.gift, '暂无送礼明细', '当前时间范围内暂无送礼记录');
         } else {
+          var chatFooter = (ud.has_more_chats || num(ust.chat_count) > chats.length)
+            ? ('<div style="padding:10px 14px;text-align:center;border-top:1px solid var(--line-soft)"><button type="button" class="btn btn-ghost btn-sm" data-action="view-user" data-uid="' + esc(member.huya_uid) + '" data-nick="' + esc(member.huya_nick || member.username) + '" data-avatar="' + esc(safeAvatar(member.huya_avatar)) + '">共 ' + fmtInt(ust.chat_count) + ' 条弹幕 · 点击搜索关键词与翻页查看全部</button></div>')
+            : '';
           tabBody = chats.length
             ? ('<ul class="um-list">' + chats.map(function (c) {
                 return '<li><span class="um-time">' + esc(fmtMDHM(c.ts)) + '</span><span class="um-detail">' + esc(c.content || '') + (c.room_nick ? ('<span class="um-room">' + esc(c.room_nick) + '</span>') : '') + '</span></li>';
-              }).join('') + '</ul>')
+              }).join('') + '</ul>' + chatFooter)
             : panelEmpty(IC.message, '暂无弹幕记录', '当前时间范围内暂无弹幕记录');
         }
         ledgerBody = kpisHTML +
@@ -5033,6 +5044,7 @@
       }
       case 'me-tab': {
         state.me.tab = actEl.dataset.tab || 'rooms';
+        state.me._tabChosen = true;
         renderMeContent();
         break;
       }
@@ -5312,6 +5324,16 @@
     window.addEventListener('hashchange', onRouteChange);
     window.addEventListener('resize', onResize);
     document.addEventListener('visibilitychange', onVisibility);
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState === 'visible' && state.route.name === 'me' && state.me.bind.polling && state.me.bind.codeText && !state.me.bind.verifying) {
+        verifyMeBind(true);
+      }
+    });
+    window.addEventListener('focus', function () {
+      if (state.route.name === 'me' && state.me.bind.polling && state.me.bind.codeText && !state.me.bind.verifying) {
+        verifyMeBind(true);
+      }
+    });
 
     setInterval(function () {
       if (document.hidden || state.paused || state.tab === 'search' || state.modal.open || state.chatModal.open || state.palette.open) return;
