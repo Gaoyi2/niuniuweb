@@ -1,70 +1,105 @@
-<!DOCTYPE html>
-<html lang="zh-CN">
+<!doctype html>
+<html lang="zh-CN" data-theme="summer">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>邦邦 · 法式玫瑰花房沙龙 | 牛牛宇宙</title>
-  <meta name="description" content="邦邦独立多页法式玫瑰花房沙龙 — 策展壁纸画廊、名场面沙龙放映、表情包收藏匣、i邦辞典与复古明信片应援墙。">
-  <link rel="icon" type="image/png" href="/assets/logo.png">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 100 100%27%3E%3Ctext y=%2785%27 font-size=%2780%27%3E🐼%3C/text%3E%3C/svg%3E">
+  <title>邦邦【牛牛】· 一日四景</title>
+  <meta name="description" content="牛牛传媒 CS2 主播邦邦的一日四景。来逛名场面切片、高清壁纸库与粉丝留言墙。">
+  <script src="/stars/bangbang/day.js"></script>
   <link rel="stylesheet" href="/assets/star-modules.css?v=20261219c">
   <link rel="stylesheet" href="/stars/bangbang/style.css">
+  <script defer src="/assets/star-modules.js?v=20261219d"></script>
+  <script defer src="/stars/bangbang/app.js"></script>
+  <script defer src="/stars/bangbang/effects.js"></script>
+  <script defer src="/stars/bangbang/ambience.js"></script>
+  <link rel="stylesheet" href="/stars/bangbang/pet.css">
+  <script defer src="/stars/bangbang/pet.js"></script>
 </head>
 <body>
-  <div class="bb-strip">
-    <a href="/"><svg class="ni-ico ni-ico-l" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.5 8H3.5"/><path d="M7.5 4L3.5 8l4 4"/></svg>返回牛牛宇宙</a>
-    <span class="bb-live" id="bbLive"><i></i>正在连接花房沙龙…</span>
-    <div class="bb-strip-r">
-      <a href="https://www.huya.com/31460373" target="_blank" rel="noopener noreferrer">虎牙 31460373<svg class="ni-ico ni-ico-ur" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.8 11.2L11.2 4.8"/><path d="M5.8 4.8h5.4v5.4"/></svg></a>
-      <a href="/data">数据观测台</a>
-      <a href="/admin">后台</a>
-    </div>
-  </div>
-
-  <!-- Split-Center Classical Salon Header -->
-  <header class="bb-salon-head">
-    <nav class="bb-nav-half" aria-label="左侧沙龙导航">
-      <a href="#/home" data-route="home">首页</a>
-      <a href="#/archive" data-route="archive">档案入坑</a>
-      <a href="#/clips" data-route="clips">切片与表情</a>
+  <header>
+    <a class="brand" href="#/home"><svg viewBox="0 0 44 40" aria-hidden="true" fill="currentColor"><circle cx="8" cy="9" r="8"/><circle cx="36" cy="9" r="8"/><ellipse cx="22" cy="22" rx="20" ry="17"/><g fill="#15222e"><ellipse cx="13" cy="21" rx="5" ry="7" transform="rotate(35 13 21)"/><ellipse cx="31" cy="21" rx="5" ry="7" transform="rotate(-35 31 21)"/><path d="M18 27Q22 25 26 27Q22 34 18 27"/></g><circle cx="15" cy="20" r="1.6"/><circle cx="29" cy="20" r="1.6"/></svg> Bangbang</a>
+    <div class="site-links"><a href="/">← 牛牛宇宙</a><a href="/data#/room/31460373">直播数据 ↗</a></div>
+    <nav aria-label="站内导航">
+      <a href="#/home" data-route="home">首页</a><a href="#/archive" data-route="archive">认识邦邦</a>
+      <a href="#/clips" data-route="clips">名场面</a><a href="#/gallery" data-route="gallery">写真集</a>
+      <a href="#/wall" data-route="wall">应援墙</a><a href="#/submit" data-route="submit">投稿</a>
     </nav>
-    <a class="bb-crest" href="#/home">
-      <span class="bb-crest-en">MAISON BANGBANG</span>
-      <strong class="bb-crest-cn">邦邦 · 玫瑰花房</strong>
-    </a>
-    <nav class="bb-nav-half bb-nav-r" aria-label="右侧沙龙导航">
-      <a href="#/gallery" data-route="gallery">写真画廊</a>
-      <a href="#/wall" data-route="wall">应援墙</a>
-      <a href="#/submit" data-route="submit">水友投稿</a>
-    </nav>
+    <div class="chapter"><button id="ambience" aria-pressed="false" aria-label="开启环境音"><span aria-hidden="true"><b></b><b></b><b></b><b></b><b></b></span></button><time></time><button data-choice="auto" title="按设备时间自动换景">自动换景<i></i></button></div>
   </header>
+  <main>
+    <div id="home">
+      <div class="film-light" aria-hidden="true"></div>
+      <figure>
+        <div class="scene">
+            <img class="portrait summer" src="/stars/bangbang/assets/hero-summer.jpg" alt="草帽与晴空 · 邦邦写真">
+            <img class="portrait sea" src="/stars/bangbang/assets/hero-sea.jpg" alt="海岸与白鸥 · 邦邦写真">
+            <img class="portrait sunset" src="/stars/bangbang/assets/hero-sunset.jpg" alt="落日与鸡蛋花 · 邦邦写真">
+            <img class="portrait night" src="/stars/bangbang/assets/hero-night.jpg" alt="雨夜与暖灯 · 邦邦写真">
+            <div class="weather" aria-hidden="true"></div>
+          </div>
 
-  <main class="bb-main" id="bbView">
-    <div class="bb-loading">正在推开邦邦的玫瑰花房雕花木门…</div>
+        <figcaption><span></span><span></span></figcaption>
+      </figure>
+      <div class="atmosphere" aria-hidden="true">
+        <svg class="tide" viewBox="0 0 900 220" preserveAspectRatio="none">
+          <defs><linearGradient id="tint"><stop stop-color="currentColor"/><stop offset="1" stop-color="currentColor" stop-opacity="0"/></linearGradient></defs>
+          <g fill="none" stroke="url(#tint)"></g>
+        </svg>
+      </div>
+      <button id="fullPhoto" aria-label="查看当前写真原图"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 9V3H9M15 3H21V9M21 15V21H15M9 21H3V15"/></svg>看原图</button>
+      <section class="intro">
+        <div class="eyebrow"><svg class="orbit" viewBox="0 0 50 50" aria-hidden="true" stroke="currentColor" fill="none"><circle cx="25" cy="25" r="10" stroke-width="1.6"/><circle cx="25" cy="25" r="18" stroke-dasharray="1.4 5.67" stroke-width="6"/><path d="M2 29H48M10 34H40" stroke-width="1.6"/></svg> 一日四景 <span> / </span> <span class="subtitle"></span></div>
+        <h1>邦邦 <em>Bangbang<svg class="flourish" aria-hidden="true" viewBox="0 0 290 55" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"><path pathLength="1" d="M3 38Q84 14 226 28Q245 30 206 32Q138 33 91 47Q208 28 250 33C239 10 251 5 257 19C272-5 284 14 250 33Q266 31 286 22"/></svg></em></h1>
+        <p class="greeting"></p>
+        <p class="bio">牛牛传媒 CS2 主播 <span>·</span> 粉丝团 i邦 <span>·</span> 虎牙 31460373</p>
+        <div class="actions">
+          <a class="button primary" href="https://www.huya.com/31460373" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 20 20" width="17" fill="currentColor"><path d="M5 2 18 10 5 18Z"/></svg>前往直播间</a>
+          <a class="button" href="#/wall"><svg viewBox="0 0 24 24" width="18" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 21 3 12C-3 4 7 0 12 6 17 0 27 4 21 12Z"/></svg>写应援便签</a>
+        </div>
+      </section>
+      <div class="reel" role="group" aria-label="手动选择场景">
+        <button data-choice="summer"><img src="/stars/bangbang/assets/hero-summer.jpg" alt=""><span>01　清晨</span></button>
+        <button data-choice="sea"><img src="/stars/bangbang/assets/hero-sea.jpg" alt=""><span>02　正午</span></button>
+        <button data-choice="sunset"><img src="/stars/bangbang/assets/hero-sunset.jpg" alt=""><span>03　黄昏</span></button>
+        <button data-choice="night"><img src="/stars/bangbang/assets/hero-night.jpg" alt=""><span>04　深夜</span></button>
+      </div>
+      <div class="pager"><span></span><button aria-label="上一景">←</button><button aria-label="下一景">→</button></div>
+    </div>
+          <dl aria-live="polite">
+            <div><dt>今日直播时长</dt><dd id="duration">—</dd></div>
+            <div><dt>今日弹幕</dt><dd id="chats">—</dd></div>
+            <div><dt>直播状态</dt><dd id="status">连接中…</dd></div>
+          </dl>
+
+    <div id="bbView"></div>
   </main>
-
-  <footer class="bb-foot">
-    <span>MAISON BANGBANG · 邦邦法式玫瑰花房独立站</span>
-    <span><a href="/data">数据看板</a> · <a href="/admin">管理员后台</a> · <a href="/">双星主宇宙</a></span>
-  </footer>
-
-  <dialog class="bb-dialog" id="submitDialog">
-    <div class="bd-head">
-      <h3 id="sdTitle">向花房沙龙投稿</h3>
-      <button type="button" class="bd-x" id="sdClose" aria-label="关闭">✕</button>
-    </div>
-    <form class="bd-body" id="submitForm"></form>
+  <footer><a href="/">返回牛牛宇宙</a> · <a href="/data">数据看板</a> · <a href="/admin">管理员后台</a></footer>
+  <dialog id="pandaCard" aria-labelledby="cardTitle">
+    <form method="dialog"><button aria-label="收起明信片">×</button></form>
+    <div class="stamp">🐼</div>
+    <small>FROM BANGBANG　/　<span></span></small>
+    <h2 id="cardTitle">给今天的你</h2>
+    <p></p>
+    <em>Bangbang ♡</em>
   </dialog>
-
-  <dialog class="bb-dialog bb-dialog-wide" id="lightboxDialog">
-    <div class="bd-head">
-      <h3 id="lbTitle">策展画作预览</h3>
-      <button type="button" class="bd-x" id="lbClose" aria-label="关闭">✕</button>
-    </div>
-    <div class="bd-lb" id="lbBody"></div>
+  <dialog id="lightboxDialog" aria-labelledby="lbTitle">
+    <button id="lbClose" aria-label="关闭">×</button>
+    <h3 id="lbTitle"></h3><div id="lbBody"></div>
   </dialog>
-
-  <div class="bb-toast" id="bbToast" hidden></div>
-  <script src="/assets/star-modules.js?v=20261219d" defer></script>
-  <script src="/stars/bangbang/app.js" defer></script>
+  <div id="bbToast" role="status" hidden></div>
+  <aside id="companion" aria-label="邦邦桌宠">
+    <button class="pet-actor" aria-label="和邦邦互动，可拖动" title="摸摸头，或拖动我"><span class="pet-art"></span></button>
+    <button class="pet-menu" aria-haspopup="dialog" aria-label="切换桌宠与动作"></button>
+    <span class="pet-line" role="status"></span>
+  </aside>
+  <dialog id="petPanel" aria-labelledby="petTitle">
+    <form method="dialog"><button aria-label="关闭">×</button></form>
+    <h2 id="petTitle">今天谁陪你？</h2>
+    <div class="pet-list"></div>
+    <div class="pet-options"><button data-mode="auto">跟随四景</button><button id="petReset">回到原位</button><button id="petMin">收起桌宠</button></div>
+    <p>摸摸头，试着连戳三下，或把我拎起来。</p>
+    <div class="pet-poses"></div>
+  </dialog>
 </body>
 </html>
