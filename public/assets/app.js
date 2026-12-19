@@ -3391,7 +3391,7 @@
         avatarHTML(d.avatar, d.nick, 'av-64') +
         '<div class="cd-id">' +
           '<h1 class="cd-nick">' + esc(d.nick || d.uid) + '</h1>' +
-          '<div class="cd-sub">UID ' + esc(d.uid) + ' · ' + esc(d.range ? d.range.label : '') + ' · 投喂 ' + fmtInt(S.room_count) + ' 位主播' + (S.roi_pct != null ? (' · 综合爆率 ' + num(S.roi_pct).toFixed(1) + '%') : '') + '</div>' +
+          '<div class="cd-sub">UID ' + esc(d.uid_masked || d.uid) + ' · ' + esc(d.range ? d.range.label : '') + ' · 投喂 ' + fmtInt(S.room_count) + ' 位主播' + (S.roi_pct != null ? (' · 综合爆率 ' + num(S.roi_pct).toFixed(1) + '%') : '') + '</div>' +
           tagsHTML +
         '</div>' +
       '</div>' +

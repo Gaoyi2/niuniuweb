@@ -422,6 +422,21 @@ export function buildConsumersBase(giftRows, opts = {}) {
   };
 }
 
+export function maskConsumerNick(nick) {
+  const chars = Array.from(String(nick == null ? '' : nick).trim());
+  if (!chars.length) return '匿名';
+  if (chars.length === 1) return '*';
+  if (chars.length === 2) return `${chars[0]}*`;
+  if (chars.length <= 4) return `${chars[0]}**${chars[chars.length - 1]}`;
+  return `${chars[0]}***${chars[chars.length - 1]}`;
+}
+
+export function maskUid(uid) {
+  const s = String(uid == null ? '' : uid).trim();
+  if (s.length <= 4) return '****';
+  return `${s.slice(0, 3)}***${s.slice(-2)}`;
+}
+
 export function sliceConsumersBase(base, opts = {}) {
   const q = String(opts.q || '').trim().toLowerCase();
   const hidden = opts.hiddenUids && opts.hiddenUids.size ? opts.hiddenUids : null;
@@ -441,8 +456,13 @@ export function sliceConsumersBase(base, opts = {}) {
     list.sort((a, b) => (b._spendFen - a._spendFen) || (b._outputFen - a._outputFen));
   }
 
-  let summary = base.summary;
-  if (hidden && ((summary.luckiest && hidden.has(summary.luckiest.uid)) || (summary.unluckiest && hidden.has(summary.unluckiest.uid)))) {
+  const maskSummaryUser = (u) => (u ? { ...u, nick: maskConsumerNick(u.nick), uid_masked: maskUid(u.uid) } : null);
+  let summary = {
+    ...base.summary,
+    luckiest: maskSummaryUser(base.summary.luckiest),
+    unluckiest: maskSummaryUser(base.summary.unluckiest),
+  };
+  if (hidden && ((base.summary.luckiest && hidden.has(base.summary.luckiest.uid)) || (base.summary.unluckiest && hidden.has(base.summary.unluckiest.uid)))) {
     let luckiest = null;
     let unluckiest = null;
     for (const u of visibleBase) {
@@ -454,8 +474,8 @@ export function sliceConsumersBase(base, opts = {}) {
     summary = {
       ...summary,
       spender_count: visibleBase.length,
-      luckiest: luckiest ? { uid: luckiest.uid, nick: luckiest.nick, avatar: luckiest.avatar, pnl: luckiest.pnl, roi_pct: luckiest.roi_pct } : null,
-      unluckiest: unluckiest ? { uid: unluckiest.uid, nick: unluckiest.nick, avatar: unluckiest.avatar, pnl: unluckiest.pnl, roi_pct: unluckiest.roi_pct } : null,
+      luckiest: luckiest ? { uid: luckiest.uid, uid_masked: maskUid(luckiest.uid), nick: maskConsumerNick(luckiest.nick), avatar: luckiest.avatar, pnl: luckiest.pnl, roi_pct: luckiest.roi_pct } : null,
+      unluckiest: unluckiest ? { uid: unluckiest.uid, uid_masked: maskUid(unluckiest.uid), nick: maskConsumerNick(unluckiest.nick), avatar: unluckiest.avatar, pnl: unluckiest.pnl, roi_pct: unluckiest.roi_pct } : null,
     };
   }
 
@@ -466,7 +486,11 @@ export function sliceConsumersBase(base, opts = {}) {
   const startIdx = (page - 1) * pageSize;
   const items = list.slice(startIdx, startIdx + pageSize).map((u) => {
     const { _spendFen, _outputFen, _pnlFen, _nickLower, _uidLower, ...clean } = u;
-    return clean;
+    return {
+      ...clean,
+      nick: maskConsumerNick(clean.nick),
+      uid_masked: maskUid(clean.uid),
+    };
   });
 
   return {

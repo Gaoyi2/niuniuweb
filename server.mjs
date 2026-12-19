@@ -16,6 +16,8 @@ import {
   computeRoomOutputMap,
   discoverUncatalogedPairs,
   loadLotteryCatalog,
+  maskConsumerNick,
+  maskUid,
   sliceConsumersBase,
 } from './spending.mjs';
 
@@ -2474,7 +2476,8 @@ async function buildConsumerDetail(uid, range, opts = {}) {
 
   return {
     uid: id,
-    nick: (userFull && userFull.nick) || prof.nick,
+    uid_masked: maskUid(id),
+    nick: maskConsumerNick((userFull && userFull.nick) || prof.nick),
     avatar: (userFull && userFull.avatar) || prof.avatar,
     group,
     sort: opts.sort || 'spend',
@@ -2756,7 +2759,7 @@ function getPageHtml(filename, vars) {
   return entry;
 }
 
-function sendHtmlPage(req, res, filename, vars) {
+function sendHtmlPage(req, res, filename, vars, extraHeaders = null) {
   let entry;
   try {
     entry = getPageHtml(filename, vars);
@@ -2768,6 +2771,7 @@ function sendHtmlPage(req, res, filename, vars) {
     'Content-Type': 'text/html; charset=utf-8',
     'Cache-Control': 'no-cache',
     'ETag': entry.etag,
+    ...(extraHeaders || {}),
   };
   const rawHash = entry.etag.slice(1, -1);
   const inm = String(req.headers['if-none-match'] || '').trim();
@@ -2879,6 +2883,7 @@ function sendJson(res, status, body, extraHeaders = null) {
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
+    'X-Robots-Tag': 'noindex, nofollow',
     ...(extraHeaders || {}),
   });
   res.end(payload);
@@ -2898,6 +2903,24 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       sendJson(res, 405, { error: 'method not allowed' });
+      return;
+    }
+
+    if (pathname === '/robots.txt') {
+      const body = [
+        'User-agent: *',
+        'Allow: /',
+        'Allow: /star/',
+        'Disallow: /data',
+        'Disallow: /admin',
+        'Disallow: /api/',
+        '',
+      ].join('\n');
+      res.writeHead(200, {
+        'Content-Type': 'text/plain; charset=utf-8',
+        'Cache-Control': 'public, max-age=3600',
+      });
+      res.end(req.method === 'HEAD' ? undefined : body);
       return;
     }
 
@@ -2925,7 +2948,7 @@ const server = http.createServer(async (req, res) => {
         __V_CSS__: 'app.css',
         __V_JS__: 'app.js',
         __V_LOGO__: 'logo.png',
-      });
+      }, { 'X-Robots-Tag': 'noindex, nofollow, noarchive' });
       return;
     }
 
@@ -2983,7 +3006,7 @@ const server = http.createServer(async (req, res) => {
         __V_ADMIN_CSS__: 'admin.css',
         __V_ADMIN_JS__: 'admin.js',
         __V_LOGO__: 'logo.png',
-      });
+      }, { 'X-Robots-Tag': 'noindex, nofollow, noarchive' });
       return;
     }
 
