@@ -71,8 +71,25 @@ export function createDbPool(opts = {}) {
     };
   }
 
+  function isPgConnError(err) {
+    if (!err) return false;
+    const code = String(err.code || '');
+    if (code === '57P01' || code === '57P02' || code === '57P03' || code === '08000' || code === '08003' || code === '08006' || code === 'ECONNRESET' || code === 'EPIPE' || code === 'ETIMEDOUT') {
+      return true;
+    }
+    return /Connection terminated|terminating connection|Client has encountered a connection error|socket hang up/i.test(String(err.message || ''));
+  }
+
   async function withTx(fn) {
     const client = await pool.connect();
+    let clientErr = null;
+    let txErr = null;
+    const onClientError = (err) => {
+      clientErr = err || new Error('pg client error');
+      console.error('[pg-client] active tx client error:', clientErr.message || clientErr);
+    };
+    // pool.on('error') 不覆盖已被借出的活动连接；不挂载监听会在 PG 重启/断开时升级为 uncaughtException
+    client.on('error', onClientError);
     try {
       await client.query('BEGIN');
       const tx = {
@@ -89,13 +106,21 @@ export function createDbPool(opts = {}) {
         },
       };
       const res = await fn(tx);
+      if (clientErr) throw clientErr;
       await client.query('COMMIT');
       return res;
     } catch (e) {
-      try { await client.query('ROLLBACK'); } catch {}
+      txErr = e;
+      if (!clientErr && !isPgConnError(e)) {
+        try { await client.query('ROLLBACK'); } catch {}
+      }
       throw e;
     } finally {
-      client.release();
+      if (typeof client.removeListener === 'function') {
+        client.removeListener('error', onClientError);
+      }
+      const destroyErr = clientErr || (isPgConnError(txErr) ? txErr : undefined);
+      client.release(destroyErr);
     }
   }
 
