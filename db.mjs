@@ -328,6 +328,18 @@ export async function initPgSchema(db, opts = {}) {
       created_at BIGINT NOT NULL,
       PRIMARY KEY (star_slug, bvid)
     );
+
+    CREATE TABLE IF NOT EXISTS banned_ips (
+      ip_hash TEXT PRIMARY KEY,
+      reason TEXT NOT NULL DEFAULT '',
+      banned_by TEXT NOT NULL DEFAULT '',
+      expires_at BIGINT NOT NULL,
+      created_at BIGINT NOT NULL
+    );
+
+    ALTER TABLE memes ADD COLUMN IF NOT EXISTS ip_hash TEXT NOT NULL DEFAULT '';
+    ALTER TABLE clips ADD COLUMN IF NOT EXISTS ip_hash TEXT NOT NULL DEFAULT '';
+    ALTER TABLE gallery_items ADD COLUMN IF NOT EXISTS ip_hash TEXT NOT NULL DEFAULT '';
   `);
 
   // ===== 3. 轻索引（始终建立） =====
@@ -343,6 +355,7 @@ export async function initPgSchema(db, opts = {}) {
     CREATE INDEX IF NOT EXISTS idx_wall_star_status ON wall_notes(star_slug, status, pinned DESC, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_admin_sessions_exp ON admin_sessions(expires_at);
     CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs(created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_banned_ips_exp ON banned_ips(expires_at);
   `);
 
   if (!skipHeavyIndexes) {

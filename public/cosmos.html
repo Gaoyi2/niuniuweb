@@ -9,12 +9,18 @@
 <meta name="description" content="牛牛宇宙（NIUNIU COSMOS）：牛牛传媒实时虎牙数据中心与主播专属独立内容站。">
 <link rel="icon" type="image/png" href="/assets/logo.png?v=__V_LOGO__">
 <link rel="apple-touch-icon" href="/assets/logo.png?v=__V_LOGO__">
+<link rel="preconnect" href="https://huyaimg.msstatic.com">
+<link rel="preload" as="image" href="/assets/cosmos-bg.jpg?v=__V_COSMOS_BG__" fetchpriority="high">
 <script>
 (function () {
   var h = location.hash || '';
   if (/^#\/(room|highlights|arena|gifters|gifter|digest)\b/.test(h)) {
     location.replace('/data' + h);
+    return;
   }
+  try {
+    window.__COSMOS_PREFETCH__ = fetch('/api/cosmos/home', { cache: 'no-store', headers: { Accept: 'application/json' } });
+  } catch (e) {}
 })();
 </script>
 <link rel="stylesheet" href="/assets/cosmos.css?v=__V_COSMOS_CSS__">
@@ -180,7 +186,7 @@
             <span class="badge badge-accent">团魂纪念</span>
           </div>
           <button type="button" class="family-frame" id="familyPosterBtn" aria-label="点击全屏查看牛牛传媒全家福">
-            <img src="/assets/niuniu-family.jpg" alt="牛牛传媒全员全家福海报" loading="lazy" width="1080" height="1920">
+            <img src="/assets/niuniu-family.jpg" alt="牛牛传媒全员全家福海报" loading="lazy" decoding="async" width="1080" height="1920">
             <span class="family-zoom">点击放大预览</span>
           </button>
           <div class="family-foot">
@@ -327,7 +333,7 @@
     </div>
   </div>
   <div class="nd-body">
-    <img id="dialogImg" src="/assets/niuniu-family.jpg" alt="大图预览">
+    <img id="dialogImg" src="/assets/niuniu-family.jpg" alt="大图预览" loading="lazy" decoding="async">
   </div>
 </dialog>
 

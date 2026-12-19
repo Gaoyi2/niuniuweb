@@ -873,3 +873,14 @@ a:hover > .ni-ico-l, button:hover > .ni-ico-l, a:hover .ni-ico-l { transform: tr
 a:hover > .ni-ico-r, button:hover > .ni-ico-r, a:hover .ni-ico-r { transform: translateX(2.5px); }
 a:hover > .ni-ico-ur, button:hover > .ni-ico-ur, a:hover .ni-ico-ur { transform: translate(1.8px, -1.8px); }
 a:hover > .ni-ico-d, button:hover > .ni-ico-d, a:hover .ni-ico-d { transform: translateY(2px); }
+
+/* 首屏渲染优化：折叠下方重卡片区启用 content-visibility，减少移动端首屏绘制与滚动卡顿 */
+#worlds, #cinema {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 760px;
+}
+@media (max-width: 760px) {
+  .mob-subnav { -webkit-overflow-scrolling: touch; scroll-snap-type: x proximity; }
+  .mob-subnav .ms-link { scroll-snap-align: start; min-height: 32px; display: inline-flex; align-items: center; }
+  .cosmos-stage { min-height: calc(100svh - 92px); }
+}

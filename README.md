@@ -2,7 +2,7 @@
 
 一个面向直播公会与粉丝社区的 **实时直播数据看板 + 8 座可由粉丝独立 Fork 共建的主播内容站 + B站切片自动聚合 + 水友协作后台** 全栈开源项目。
 
-> 零前端构建依赖（纯原生 ES / HTML / CSS）、零重型中间件（Node.js 22 内置 `node:sqlite` + FTS5 中文全文检索）、Docker Compose + Caddy 一键部署上线。
+> 零前端构建依赖（纯原生 ES / HTML / CSS）、**PostgreSQL 16 + `pg_trgm` GIN 中文全文检索**、**Caddy 静态直出 + SWR 后台静默刷新缓存**、Docker Compose 一键部署上线。
 
 ---
 
@@ -61,11 +61,12 @@
 - 每位主播拥有独立的明亮美学主题与专属导航结构，默认内置 6 大社区频道（`#/home`、`#/archive`、`#/clips`、`#/gallery`、`#/wall`、`#/submit`），同时支持粉丝完全推倒自定义页面风格。
 
 ### 3. 实时虎牙数据中心（`/data`）
-- **零丢包常驻采集器（`collector.mjs`）**：订阅虎牙 WebSocket 实时推送，500ms 批量事务写入 SQLite，支持 5 分钟 Make-before-break 无缝重连、每日永久汇总表与 60 天明细滚动清理。
-- **5 大数据分析频道**：总览与 FTS5 中文弹幕检索、高光密度突刺雷达、双主播 PK 与 60 天出勤热力图、欧非消费榜（活动门票/产出防双算归因）、每日晚报及 Canvas 2D 高清 PNG 战报导出。
+- **零丢包常驻采集器（`collector.mjs`）**：订阅虎牙 WebSocket 实时推送，500ms 批量事务写入 PostgreSQL 16，支持 5 分钟 Make-before-break 无缝重连、主播经验增量对齐、每日永久汇总表与 60 天明细滚动清理。
+- **5 大数据分析频道**：总览与 `pg_trgm` GIN 中文弹幕检索、高光密度突刺雷达、双主播 PK 与 60 天出勤热力图、欧非消费榜（活动门票/产出防双算归因 + 共享底表缓存）、每日晚报及 Canvas 2D 高清 PNG 战报导出。
+- **高并发低延迟**：全异步 `pg.Pool` 连接池 + SWR（Stale-While-Revalidate）后台静默刷新缓存 + Caddy 静态资源直出。
 
 ### 4. 多水友管理员 RBAC 协作后台（`/admin`）
-- 独立社区数据库 `cosmos.db`（与 `niuniu.db` 物理隔离），支持多水友管理员权限隔离、实拍封面上传、公告/人设/里程碑编辑、一键触发 B站切片同步、删除屏蔽记忆与操作审计日志。
+- 基于统一 PostgreSQL 16 社区业务表，支持多水友管理员权限隔离、实拍封面上传、公告/人设/里程碑编辑、一键触发 B站切片同步、先发后审投稿巡检（内置广告/敏感词/隐私号码拦截、一键下架与 24h IP 封禁、孤儿上传文件清理）与操作审计日志。
 
 ---
 
@@ -91,10 +92,11 @@
 ├── assets/screenshots/        # README 实拍展示图
 ├── openspec/                  # 功能演进规范归档
 ├── dev-preview.mjs            # ★ 粉丝 10 秒免数据库本地预览脚本（npm run preview）
-├── server.mjs                 # Web 与 API 服务
+├── db.mjs                     # PostgreSQL 16 异步连接池、建表与 pg_trgm 索引初始化
+├── server.mjs                 # Web 与 API 服务（全异步 + SWR 后台静默刷新缓存）
 ├── collector.mjs              # 虎牙 WebSocket 实时采集器
-├── cosmos.mjs                 # 社区后端（cosmos.db、上传托管、RBAC、B站自动同步）
-├── jce.mjs / rollup.mjs / spending.mjs / migrate.mjs
+├── cosmos.mjs                 # 社区后端（投稿防线、IP 封禁、上传托管、RBAC、B站自动同步）
+├── jce.mjs / rollup.mjs / spending.mjs / migrate-pg.mjs
 ├── config.json / lottery_catalog.json
 ├── CONTRIBUTING.md            # ★ 粉丝认领与共建指南
 └── LICENSE                    # MIT License
@@ -115,10 +117,11 @@ node dev-preview.mjs
 
 ### 方式 2：完整本地全栈运行
 
-要求 **Node.js >= 22.5**（内置 `node:sqlite`）：
+要求 **Node.js >= 22** 与本地 **PostgreSQL 16**（支持 `pg_trgm` 扩展）：
 
 ```bash
 npm install
+export DATABASE_URL="postgres://niuniu:your_password@127.0.0.1:5432/niuniu"
 
 # 终端 1：启动实时采集器（可选）
 node collector.mjs
@@ -127,14 +130,14 @@ node collector.mjs
 node server.mjs
 ```
 
-### 方式 3：Docker Compose 生产部署
+### 方式 3：Docker Compose 生产部署（内置 PostgreSQL 16 + Caddy 静态直出）
 
-完整运维与备份说明见 [deploy/ops-README.md](deploy/ops-README.md)：
+完整运维与 `pg_dump` 备份说明见 [deploy/ops-README.md](deploy/ops-README.md)：
 
 ```bash
 cd deploy
 cp .env.example .env
-# 编辑 .env 设置你的 DOMAIN（例如 example.com）
+# 编辑 .env 设置 DOMAIN（例如 example.com）与 PG_PASSWORD（随机强密码）
 docker compose up -d --build
 ```
 

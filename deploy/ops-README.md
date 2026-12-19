@@ -7,14 +7,15 @@
 ```
 /opt/niuniu/
 ├── src/                 # 代码（仓库根目录全部内容，含 stars/、public/、deploy/）
-├── data/                # SQLite 数据（niuniu.db + -wal/-shm）
-├── backups/             # 数据库备份（niuniu-*.db，保留 14 天）
+├── pgdata/              # PostgreSQL 16 持久化数据目录
+├── data/                # 上传文件（uploads/）及历史 SQLite 只读归档
+├── backups/             # PostgreSQL 逻辑热备（niuniu-*.sql.gz，默认保留 7 天）
 └── caddy/
     ├── data/            # Caddy 证书与状态
     └── config/          # Caddy 配置缓存
 ```
 
-`deploy/.env` 保存 `DOMAIN=your-domain.example`、`TAG=latest`、目录路径等配置，不入库。
+`deploy/.env` 保存 `DOMAIN=your-domain.example`、`PG_PASSWORD=...`、`TAG=latest`、目录路径等配置，不入库。
 
 ## 日常命令
 
@@ -63,16 +64,14 @@ cron（每天 03:30）：
 30 3 * * * /opt/niuniu/src/deploy/backup.sh >> /opt/niuniu/backups/backup.log 2>&1
 ```
 
-手工备份（带前缀）：`./backup.sh pre-deploy` → `/opt/niuniu/backups/niuniu-pre-deploy-YYYYMMDD-HHMM.db`。脚本使用 SQLite 在线备份 API，可在运行中执行，自动清理 14 天前备份。
+手工备份（带前缀）：`./backup.sh pre-deploy` → `/opt/niuniu/backups/niuniu-pre-deploy-YYYYMMDD-HHMM.sql.gz`。脚本使用 `pg_dump | gzip` 在线热备并校验压缩完整性，自动清理超期备份。
 
 ## 恢复
 
 ```bash
 cd /opt/niuniu/src/deploy
 docker compose stop collector api
-cp /opt/niuniu/backups/niuniu-YYYYMMDD-HHMM.db /opt/niuniu/data/niuniu.db
-rm -f /opt/niuniu/data/niuniu.db-wal /opt/niuniu/data/niuniu.db-shm
-sudo chown 1000:1000 /opt/niuniu/data/niuniu.db
+gunzip -c /opt/niuniu/backups/niuniu-YYYYMMDD-HHMM.sql.gz | docker exec -i niuniu-postgres-1 psql -U niuniu -d niuniu
 docker compose up -d
 curl -fsS http://127.0.0.1:3210/api/health
 ```

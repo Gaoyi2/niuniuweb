@@ -955,10 +955,20 @@
     }
   });
 
+  var stageVisible = true;
+  if (stage && 'IntersectionObserver' in window) {
+    try {
+      var stageIo = new IntersectionObserver(function (entries) {
+        stageVisible = !!(entries[0] && entries[0].isIntersecting);
+      }, { threshold: 0.02 });
+      stageIo.observe(stage);
+    } catch (e) {}
+  }
+
   function loop(now) {
     var dt = Math.min(60, Math.max(0, now - lastFrameMs));
     lastFrameMs = now;
-    if (!document.hidden) {
+    if (!document.hidden && stageVisible) {
       renderCanvas(now, dt);
       positionNodes(dt);
       if (bgWrap && !motionPaused && !prefersReduced) {
@@ -971,7 +981,9 @@
   requestAnimationFrame(loop);
 
   function loadHome(initial) {
-    fetch('/api/cosmos/home', { cache: 'no-store' })
+    var reqP = (initial && window.__COSMOS_PREFETCH__) ? window.__COSMOS_PREFETCH__ : fetch('/api/cosmos/home', { cache: 'no-store' });
+    if (initial) window.__COSMOS_PREFETCH__ = null;
+    reqP
       .then(function (r) { return r.json(); })
       .then(function (d) {
         if (!d || !Array.isArray(d.stars)) return;

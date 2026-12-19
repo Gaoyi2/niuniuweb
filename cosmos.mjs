@@ -241,6 +241,31 @@ function safeStr(v, maxLen = 200) {
   return Array.from(String(v == null ? '' : v).trim()).slice(0, maxLen).join('');
 }
 
+function hashClientIp(ip) {
+  return crypto.createHash('sha1').update(String(ip || 'unknown')).digest('hex').slice(0, 12);
+}
+
+// 轻量内容防线：拦截广告引流、灰黑产违禁词与手机号/身份证隐私泄露
+const SPAM_AD_RE = /(加微|加v|威信|v信|微信号|wx[:：\s]*[a-z0-9_-]{5,}|代刷|代充|刷钻|外挂|透视自瞄|辅助软件|博彩|赌博|时时彩|棋牌代理|菠菜|裸聊|约炮|色情|刷单|兼职日结|网贷|办证|代开发票|telegram|t\.me\/|qq群\s*\d{6,}|加群\s*\d{6,})/i;
+const PHONE_LEAK_RE = /(?<!\d)1[3-9]\d{9}(?!\d)/;
+const IDCARD_LEAK_RE = /(?<!\d)[1-9]\d{5}(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{3}[\dXx](?!\d)/;
+const UNSAFE_URL_RE = /(?:https?:\/\/|www\.)\S+/i;
+
+function checkSubmissionSafety(fields, opts = {}) {
+  const joined = fields.map((x) => String(x || '')).join(' ');
+  const compact = joined.replace(/[\s\-_.*·•|\/\\]+/g, '');
+  if (SPAM_AD_RE.test(joined) || SPAM_AD_RE.test(compact)) {
+    return { ok: false, error: '内容包含疑似广告引流或违规词，请修改后再提交' };
+  }
+  if (PHONE_LEAK_RE.test(joined) || IDCARD_LEAK_RE.test(joined)) {
+    return { ok: false, error: '为保护隐私，请勿在公开投稿中包含手机号或身份证号' };
+  }
+  if (!opts.allowUrl && UNSAFE_URL_RE.test(joined)) {
+    return { ok: false, error: '应援留言/梗百科暂不支持附带外部网址链接哦' };
+  }
+  return { ok: true };
+}
+
 function safeHttpUrl(raw) {
   const s = String(raw == null ? '' : raw).trim();
   if (!s) return '';
@@ -1080,6 +1105,53 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
   }, 6000);
   const biliSyncTimer = setInterval(() => { syncBiliClips(); }, 2 * 3600 * 1000);
 
+  // 定期清理孤儿上传文件（数据库不再引用且超过 1 小时的 /uploads/* 文件）
+  async function cleanupOrphanUploads(minAgeMs = 3600 * 1000) {
+    let files = [];
+    try { files = fs.readdirSync(uploadsDir); } catch { return { scanned: 0, removed: 0, freed_bytes: 0 }; }
+    const [pRows, cRows, gRows] = await Promise.all([
+      db.qAll("SELECT cover_url FROM star_profiles WHERE cover_url LIKE '/uploads/%'"),
+      db.qAll("SELECT cover_url, url FROM clips WHERE cover_url LIKE '/uploads/%' OR url LIKE '/uploads/%'"),
+      db.qAll("SELECT image_url FROM gallery_items WHERE image_url LIKE '/uploads/%'"),
+    ]);
+    const used = new Set();
+    const mark = (u) => {
+      const s = String(u || '').trim();
+      if (s.startsWith('/uploads/')) used.add(path.basename(s.split('?')[0]));
+    };
+    for (const r of pRows) mark(r.cover_url);
+    for (const r of cRows) { mark(r.cover_url); mark(r.url); }
+    for (const r of gRows) mark(r.image_url);
+
+    const nowMs = Date.now();
+    let removed = 0;
+    let freedBytes = 0;
+    for (const name of files) {
+      if (!name || name.startsWith('.') || used.has(name)) continue;
+      const fp = path.join(uploadsDir, name);
+      try {
+        const st = fs.statSync(fp);
+        if (!st.isFile()) continue;
+        if (nowMs - st.mtimeMs < minAgeMs) continue;
+        fs.unlinkSync(fp);
+        removed++;
+        freedBytes += st.size;
+      } catch {}
+    }
+    return { scanned: files.length, removed, freed_bytes: freedBytes };
+  }
+  const orphanCleanTimer = setInterval(() => {
+    cleanupOrphanUploads().catch(() => {});
+  }, 6 * 3600 * 1000);
+  orphanCleanTimer.unref();
+
+  async function checkIpBanned(ip) {
+    const ipHash = hashClientIp(ip);
+    const nowMs = Date.now();
+    const row = await db.qGet('SELECT ip_hash, reason, expires_at FROM banned_ips WHERE ip_hash = ? AND expires_at > ?', ipHash, nowMs);
+    return { ipHash, ban: row || null };
+  }
+
   let homeCacheStr = '';
   let homeCacheAt = 0;
   let homeInFlight = null;
@@ -1145,8 +1217,13 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
       return true;
     }
 
-    // 轻量免注册水友投稿（先发后审：自动通过上架 + 限流，管理员后台可随时下架）
+    // 轻量免注册水友投稿（先发后审：内容防线 + IP 封禁校验 + 自动通过上架 + 管理员可随时下架）
     if (pathname === '/api/cosmos/submit/wall' && req.method === 'POST') {
+      const { ipHash, ban } = await checkIpBanned(ip);
+      if (ban) {
+        sendJson(res, 403, { error: '当前网络已被管理员临时限制投稿（24小时内），请文明发言' });
+        return true;
+      }
       if (!checkRateLimit(ip, 'cosmos_submit', 8, 10 * 60 * 1000)) {
         sendJson(res, 429, { error: '提交太频繁啦，请过几分钟再试' });
         return true;
@@ -1159,7 +1236,8 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
       if (!STAR_BY_SLUG.has(slug)) { sendJson(res, 400, { error: '无效的主播星球' }); return true; }
       if (!nick || nick.length < 1) { sendJson(res, 400, { error: '请填写你的昵称' }); return true; }
       if (!content || content.length < 2) { sendJson(res, 400, { error: '应援留言至少写 2 个字哦' }); return true; }
-      const ipHash = crypto.createHash('sha1').update(String(ip)).digest('hex').slice(0, 12);
+      const safeCheck = checkSubmissionSafety([nick, content], { allowUrl: false });
+      if (!safeCheck.ok) { sendJson(res, 400, { error: safeCheck.error }); return true; }
       const info = await db.qRun(`
         INSERT INTO wall_notes (star_slug, nick, huya_uid, content, pinned, likes, status, ip_hash, created_at)
         VALUES (?, ?, ?, ?, 0, 0, 'approved', ?, ?) RETURNING id
@@ -1169,6 +1247,11 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
     }
 
     if (pathname === '/api/cosmos/submit/meme' && req.method === 'POST') {
+      const { ipHash, ban } = await checkIpBanned(ip);
+      if (ban) {
+        sendJson(res, 403, { error: '当前网络已被管理员临时限制投稿（24小时内），请文明发言' });
+        return true;
+      }
       if (!checkRateLimit(ip, 'cosmos_submit', 8, 10 * 60 * 1000)) {
         sendJson(res, 429, { error: '投稿太频繁啦，请稍后再试' });
         return true;
@@ -1182,15 +1265,22 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
       const authorNick = safeStr(body.author_nick || '匿名水友', 24) || '匿名水友';
       if (!STAR_BY_SLUG.has(slug)) { sendJson(res, 400, { error: '无效的主播星球' }); return true; }
       if (!term || !meaning) { sendJson(res, 400, { error: '请填写梗名和解释' }); return true; }
+      const safeCheck = checkSubmissionSafety([term, meaning, example, authorNick], { allowUrl: false });
+      if (!safeCheck.ok) { sendJson(res, 400, { error: safeCheck.error }); return true; }
       const info = await db.qRun(`
-        INSERT INTO memes (star_slug, term, meaning, category, example, author_nick, status, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, 'approved', ?) RETURNING id
-      `, slug, term, meaning, category, example, authorNick, Date.now());
+        INSERT INTO memes (star_slug, term, meaning, category, example, author_nick, status, ip_hash, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, 'approved', ?, ?) RETURNING id
+      `, slug, term, meaning, category, example, authorNick, ipHash, Date.now());
       sendJson(res, 201, { ok: true, id: Number(info.lastInsertRowid), status: 'approved', message: '新梗已发布，已立刻收录到梗百科！' });
       return true;
     }
 
     if (pathname === '/api/cosmos/submit/clip' && req.method === 'POST') {
+      const { ipHash, ban } = await checkIpBanned(ip);
+      if (ban) {
+        sendJson(res, 403, { error: '当前网络已被管理员临时限制投稿（24小时内），请文明发言' });
+        return true;
+      }
       if (!checkRateLimit(ip, 'cosmos_submit', 8, 10 * 60 * 1000)) {
         sendJson(res, 429, { error: '投稿太频繁啦，请稍后再试' });
         return true;
@@ -1204,6 +1294,8 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
       const authorNick = safeStr(body.author_nick || '匿名水友', 24) || '匿名水友';
       if (!STAR_BY_SLUG.has(slug)) { sendJson(res, 400, { error: '无效的主播星球' }); return true; }
       if (!title || !clipUrl) { sendJson(res, 400, { error: '请填写切片标题与有效的 B站/抖音/虎牙 链接' }); return true; }
+      const safeCheck = checkSubmissionSafety([title, tags, authorNick], { allowUrl: true });
+      if (!safeCheck.ok) { sendJson(res, 400, { error: safeCheck.error }); return true; }
       let coverUrl = safeImageUrl(body.cover_url);
       if (!coverUrl && body.cover_data) {
         const up = saveUploadedImage(body.cover_data);
@@ -1212,14 +1304,19 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
       }
       const platform = safeStr(body.platform, 20) || detectPlatform(clipUrl);
       const info = await db.qRun(`
-        INSERT INTO clips (star_slug, title, platform, url, cover_url, duration, tags, featured, author_nick, status, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, 'approved', ?) RETURNING id
-      `, slug, title, platform, clipUrl, coverUrl, duration, tags, authorNick, Date.now());
+        INSERT INTO clips (star_slug, title, platform, url, cover_url, duration, tags, featured, author_nick, status, ip_hash, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, 'approved', ?, ?) RETURNING id
+      `, slug, title, platform, clipUrl, coverUrl, duration, tags, authorNick, ipHash, Date.now());
       sendJson(res, 201, { ok: true, id: Number(info.lastInsertRowid), status: 'approved', message: '名场面切片已发布，已立刻上架！' });
       return true;
     }
 
     if (pathname === '/api/cosmos/submit/gallery' && req.method === 'POST') {
+      const { ipHash, ban } = await checkIpBanned(ip);
+      if (ban) {
+        sendJson(res, 403, { error: '当前网络已被管理员临时限制投稿（24小时内），请文明发言' });
+        return true;
+      }
       if (!checkRateLimit(ip, 'cosmos_upload', 6, 10 * 60 * 1000)) {
         sendJson(res, 429, { error: '图片上传太频繁啦，请稍后再试' });
         return true;
@@ -1236,6 +1333,8 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
       const sourceUrl = safeHttpUrl(body.source_url);
       if (!STAR_BY_SLUG.has(slug)) { sendJson(res, 400, { error: '无效的主播星球' }); return true; }
       if (!title) { sendJson(res, 400, { error: '请给作品起个名字' }); return true; }
+      const safeCheck = checkSubmissionSafety([title, tags, authorNick], { allowUrl: false });
+      if (!safeCheck.ok) { sendJson(res, 400, { error: safeCheck.error }); return true; }
       let imageUrl = '';
       if (body.image_data) {
         const up = saveUploadedImage(body.image_data);
@@ -1246,9 +1345,9 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
       }
       if (!imageUrl) { sendJson(res, 400, { error: '请上传图片文件' }); return true; }
       const info = await db.qRun(`
-        INSERT INTO gallery_items (star_slug, kind, title, image_url, aspect, tags, author_nick, source_url, status, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'approved', ?) RETURNING id
-      `, slug, kind, title, imageUrl, aspect, tags, authorNick, sourceUrl, Date.now());
+        INSERT INTO gallery_items (star_slug, kind, title, image_url, aspect, tags, author_nick, source_url, status, ip_hash, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'approved', ?, ?) RETURNING id
+      `, slug, kind, title, imageUrl, aspect, tags, authorNick, sourceUrl, ipHash, Date.now());
       sendJson(res, 201, { ok: true, id: Number(info.lastInsertRowid), status: 'approved', message: '图片投稿成功，已立刻公开展示！' });
       return true;
     }
@@ -1404,6 +1503,7 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
       ].sort((a, b) => (Number(b.created_at) || 0) - (Number(a.created_at) || 0)).slice(0, 30);
 
       const approvedCount = filt(aNotes).length + filt(aMemes).length + filt(aClips).length + filt(aGal).length;
+      const activeBans = await db.qAll('SELECT ip_hash, reason, banned_by, expires_at, created_at FROM banned_ips WHERE expires_at > ? ORDER BY created_at DESC LIMIT 40', Date.now());
       sendJson(res, 200, {
         total: notes.length + memes.length + clips.length + gallery.length,
         approved_total: approvedCount,
@@ -1411,7 +1511,26 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
         notes, memes, clips, gallery,
         recent,
         takedowns,
+        active_bans: activeBans,
       });
+      return true;
+    }
+
+    // 管理员解封 IP / 手动清理孤儿上传文件
+    if (pathname === '/api/admin/bans/unban' && req.method === 'POST') {
+      const body = await readJsonBody(req, 16 * 1024);
+      const ipHash = safeStr(body.ip_hash, 32);
+      if (!ipHash) { sendJson(res, 400, { error: 'ip_hash required' }); return true; }
+      await db.qRun('DELETE FROM banned_ips WHERE ip_hash = ?', ipHash);
+      await addAudit(admin, 'unban_ip', 'ip', ipHash, '提前解封');
+      sendJson(res, 200, { ok: true });
+      return true;
+    }
+
+    if (pathname === '/api/admin/uploads/cleanup' && req.method === 'POST') {
+      const result = await cleanupOrphanUploads(5 * 60 * 1000);
+      await addAudit(admin, 'cleanup_uploads', 'uploads', 'all', `removed=${result.removed} freed=${result.freed_bytes}B`);
+      sendJson(res, 200, { ok: true, ...result });
       return true;
     }
 
@@ -1443,6 +1562,20 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
         if (tbl === 'clips' && item.bvid) {
           await db.qRun('INSERT INTO bili_blocked (star_slug, bvid, created_at) VALUES (?, ?, ?) ON CONFLICT (star_slug, bvid) DO NOTHING', item.star_slug, item.bvid, Date.now());
         }
+      } else if (action === 'ban_ip_24h') {
+        await db.qRun(`UPDATE ${tbl} SET status = 'rejected' WHERE id = ?`, id);
+        const targetHash = safeStr(item.ip_hash, 32);
+        if (!targetHash) {
+          sendJson(res, 400, { error: '该条历史投稿未记录来源标识，已下架内容但无法封禁 IP' });
+          return true;
+        }
+        const nowMs = Date.now();
+        const reason = safeStr(`${item.star_slug}: ${item.title || item.term || item.content || ''}`, 120);
+        await db.qRun(`
+          INSERT INTO banned_ips (ip_hash, reason, banned_by, expires_at, created_at)
+          VALUES (?, ?, ?, ?, ?)
+          ON CONFLICT (ip_hash) DO UPDATE SET reason = EXCLUDED.reason, banned_by = EXCLUDED.banned_by, expires_at = EXCLUDED.expires_at, created_at = EXCLUDED.created_at
+        `, targetHash, reason, admin.display_name || admin.username, nowMs + 24 * 3600 * 1000, nowMs);
       } else if (action === 'pin' && tbl === 'wall_notes') {
         await db.qRun('UPDATE wall_notes SET pinned = 1 WHERE id = ?', id);
       } else if (action === 'unpin' && tbl === 'wall_notes') {
@@ -1809,6 +1942,7 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
   function close() {
     clearTimeout(biliBootTimer);
     clearInterval(biliSyncTimer);
+    clearInterval(orphanCleanTimer);
   }
 
   return { handleRequest, close, syncBiliClips };

@@ -155,6 +155,7 @@
       acts =
         '<a class="a-btn a-btn-soft a-btn-sm" href="/star/' + encodeURIComponent(it.star_slug) + (hashMap[t] || '') + '" target="_blank">去前台看</a>' +
         '<button type="button" class="a-btn a-btn-danger a-btn-sm" data-mod="' + t + '|' + it.id + '|takedown">下架</button>' +
+        (it.ip_hash ? '<button type="button" class="a-btn a-btn-danger a-btn-sm" data-mod="' + t + '|' + it.id + '|ban_ip_24h" title="下架并封禁该来源 24 小时">封IP 24h</button>' : '') +
         '<button type="button" class="a-btn a-btn-soft a-btn-sm" data-mod="' + t + '|' + it.id + '|delete">删除</button>';
     } else {
       acts =
@@ -223,11 +224,23 @@
     }
 
     var recent = Array.isArray(P.recent) ? P.recent : [];
-    blocks += '<div class="a-card"><h2>最新自动上架的水友内容（先发后审 · 可随时一键下架） <span>' + recent.length + '</span></h2>' +
+    blocks += '<div class="a-card"><h2>最新自动上架的水友内容（先发后审 · 已开启广告/敏感词拦截）<span>' + recent.length + ' · <button type="button" class="a-btn a-btn-soft a-btn-sm" id="btnCleanupUploads" style="margin-left:6px">清理孤儿图片</button></span></h2>' +
       (recent.length
         ? '<div class="a-list">' + recent.map(function (it) { return renderModRow(it, 'recent'); }).join('') + '</div>'
         : '<div class="a-empty">暂时还没有水友投稿内容，水友提交后会自动公开展示在这里供巡检管理。</div>') +
     '</div>';
+
+    var activeBans = Array.isArray(P.active_bans) ? P.active_bans : [];
+    if (activeBans.length) {
+      blocks += '<div class="a-card"><h2>当前 24h 限制投稿名单 <span>' + activeBans.length + '</span></h2><div class="a-list">' +
+        activeBans.map(function (b) {
+          return '<div class="a-item"><div class="a-item-main">' +
+            '<div class="a-item-head"><span class="a-chip is-hot">IP #' + esc(b.ip_hash) + '</span><span>操作人 ' + esc(b.banned_by) + ' · 到期 ' + fmtTime(b.expires_at) + '</span></div>' +
+            '<div class="a-item-sub">' + esc(b.reason || '违规投稿') + '</div>' +
+          '</div><div class="a-item-acts"><button type="button" class="a-btn a-btn-soft a-btn-sm" data-unban-ip="' + esc(b.ip_hash) + '">解封</button></div></div>';
+        }).join('') +
+      '</div></div>';
+    }
 
     var takedowns = Array.isArray(P.takedowns) ? P.takedowns : [];
     if (takedowns.length) {
@@ -802,6 +815,7 @@
         if (mod.disabled) return;
         var parts = mod.getAttribute('data-mod').split('|');
         if (parts[2] === 'delete' && !confirm('确定永久删除这条内容吗？')) return;
+        if (parts[2] === 'ban_ip_24h' && !confirm('确定下架该内容并封禁该来源 IP 24 小时？')) return;
         mod.disabled = true;
         try {
           await api('/api/admin/moderate', {
@@ -809,13 +823,39 @@
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ type: parts[0], id: Number(parts[1]), action: parts[2] }),
           });
-          var actionMsg = { approve: '已上架展示', takedown: '已下架隐藏', reject: '已驳回下架', delete: '已彻底删除', pin: '已置顶', unpin: '已取消置顶', feature: '已设为精选', unfeature: '已取消精选' };
+          var actionMsg = { approve: '已上架展示', takedown: '已下架隐藏', reject: '已驳回下架', delete: '已彻底删除', ban_ip_24h: '已下架并封禁该来源 24 小时', pin: '已置顶', unpin: '已取消置顶', feature: '已设为精选', unfeature: '已取消精选' };
           toast(actionMsg[parts[2]] || '操作已完成');
           await refreshAll();
         } catch (err) {
           mod.disabled = false;
           toast(err.message);
         }
+        return;
+      }
+
+      var unban = e.target.closest('[data-unban-ip]');
+      if (unban) {
+        var iph = unban.getAttribute('data-unban-ip');
+        try {
+          await api('/api/admin/bans/unban', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ ip_hash: iph }),
+          });
+          toast('已提前解封 IP #' + iph);
+          await refreshAll();
+        } catch (err) { toast(err.message); }
+        return;
+      }
+
+      var cleanBtn = e.target.closest('#btnCleanupUploads');
+      if (cleanBtn) {
+        cleanBtn.disabled = true;
+        try {
+          var cr = await api('/api/admin/uploads/cleanup', { method: 'POST' });
+          toast('已扫描 ' + (cr.scanned || 0) + ' 个文件，清理孤儿图片 ' + (cr.removed || 0) + ' 个（释放 ' + Math.round((cr.freed_bytes || 0) / 1024) + ' KB）');
+        } catch (err) { toast(err.message); }
+        finally { cleanBtn.disabled = false; }
         return;
       }
 
