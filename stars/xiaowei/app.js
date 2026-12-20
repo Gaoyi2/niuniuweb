@@ -1627,7 +1627,7 @@
       img.alt = catNames[ci];
       catView(img, catNames[ci]);
     };
-    const movieURL = '/stars/xiaowei/assets/ruanruan.mp4';
+    const movieURL = '/stars/xiaowei/assets/ruanruan.mp4?v=7b5741571222';
     $('#movieBtn').onclick = () => {
       let video = document.createElement('video');
       video.controls = true;
