@@ -269,12 +269,23 @@
   }
 
   function bindWallBottles() {
-    view.querySelectorAll('[data-ly-bottle]').forEach(function (button) {
+    var notes = (state.data && Array.isArray(state.data.notes)) ? state.data.notes : [];
+    var bottleBtns = view.querySelectorAll('[data-ly-bottle]');
+    bottleBtns.forEach(function (button) {
       button.addEventListener('click', function () {
-        ui.selectedNoteId = Number(button.getAttribute('data-ly-bottle')) || 0;
-        render();
+        var nextId = Number(button.getAttribute('data-ly-bottle')) || 0;
+        ui.selectedNoteId = nextId;
+        bottleBtns.forEach(function (btn) {
+          btn.classList.toggle('is-selected', Number(btn.getAttribute('data-ly-bottle')) === nextId);
+        });
         var detail = document.getElementById('lyWallDetail');
-        if (detail) detail.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        if (detail) {
+          var selected = notes.find(function (n) { return Number(n.id) === nextId; }) || null;
+          detail.innerHTML = noteDetail(selected);
+          if (window.innerWidth < 900) {
+            detail.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+          }
+        }
       });
     });
     var empty = view.querySelector('[data-ly-empty-bottle]');
