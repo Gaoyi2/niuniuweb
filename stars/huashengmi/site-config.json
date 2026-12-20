@@ -37,23 +37,8 @@
   ],
   "bgm": {
     "defaultVolume": 0.05,
-    "autoPlay": true,
-    "tracks": [
-      {
-        "id": "track-200-percent",
-        "title": "200%",
-        "artist": "花生米 亲唱",
-        "subtitle": "进站自动轻柔首播 · 播完自动连播下一首",
-        "audio": "/stars/huashengmi/assets/bgm/200-percent.mp3"
-      },
-      {
-        "id": "track-best-part",
-        "title": "Best Part",
-        "artist": "花生米 亲唱",
-        "subtitle": "花生米亲唱 · 播完自动列表循环",
-        "audio": "/stars/huashengmi/assets/bgm/best-part.mp3"
-      }
-    ]
+    "autoPlay": false,
+    "tracks": []
   },
   "petDances": [
     {

@@ -205,10 +205,10 @@
   <dialog id="playlist" aria-labelledby="playlistTitle">
     <form method="dialog"><button type="submit" aria-label="关闭留声机">×</button></form>
     <h2 id="playlistTitle">🎧 花生米星光留声机</h2>
-    <p class="pl-sub">进站轻柔首播 · 播完自动下一首 · 内置 8 款治愈白噪音陪伴</p>
+    <p class="pl-sub">支持导入本机音频 · 内置 8 款治愈白噪音陪伴</p>
 
     <div class="bgm-mode-tabs" id="bgmModeTabs" role="group" aria-label="音乐频道">
-      <button type="button" data-bgm-tab="vocal" class="is-on">🎤 花生米亲唱</button>
+      <button type="button" data-bgm-tab="vocal" class="is-on">♪ 本地歌单</button>
       <button type="button" data-bgm-tab="noise">🌿 治愈白噪音（8款）</button>
     </div>
 
@@ -218,8 +218,8 @@
           <img src="/stars/huashengmi/assets/pet-peanut.webp" alt="">
         </div>
         <div class="bgm-meta">
-          <strong id="bgmTrackTitle">200%</strong>
-          <span id="bgmTrackSub">轻柔伴奏 · 播完自动切下一首</span>
+          <strong id="bgmTrackTitle">暂无托管曲目</strong>
+          <span id="bgmTrackSub">可导入本地音频播放，或切换治愈白噪音</span>
           <div class="bgm-controls">
             <button type="button" id="bgmPrevBtn" aria-label="上一首">⏮</button>
             <button type="button" id="bgmPlayBtn" class="is-main" aria-label="播放或暂停">▶ 播放</button>
@@ -236,6 +236,7 @@
 
       <!-- 频道 1：花生米亲唱 + 管理员审核通过曲目 -->
       <div id="bgmPaneVocal">
+        <div class="bgm-kpop-tip">ℹ️ 为尊重与保护音乐版权，站内暂不托管翻唱或商用歌曲音频。你仍可导入本机音频（仅保存在当前浏览器）或切换到「治愈白噪音」。</div>
         <div class="bgm-track-list" id="bgmTrackList"></div>
         <div class="bgm-submit-wrap">
           <button type="button" class="bgm-submit-toggle" id="bgmSubmitToggle">➕ 导入本地歌曲</button>
