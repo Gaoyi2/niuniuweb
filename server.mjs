@@ -3861,6 +3861,35 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    if (pathname === '/wallet' || pathname === '/wallet/') {
+      sendHtmlPage(req, res, 'wallet.html', {
+        __V_COSMOS_CSS__: 'cosmos.css',
+        __V_WALLET_CSS__: 'wallet.css',
+        __V_WALLET_JS__: 'wallet.js',
+        __V_MEMBER_UI_JS__: 'member-ui.js',
+        __V_LOGO__: 'logo.png',
+      });
+      return;
+    }
+
+    if (pathname === '/exam' || pathname === '/exam/') {
+      sendHtmlPage(req, res, 'exam.html', {
+        __V_COSMOS_CSS__: 'cosmos.css',
+        __V_EXAM_CSS__: 'exam.css',
+        __V_EXAM_JS__: 'exam.js',
+        __V_MEMBER_UI_JS__: 'member-ui.js',
+        __V_LOGO__: 'logo.png',
+      });
+      return;
+    }
+
+    if (pathname === '/coin-admin' || pathname === '/coin-admin/' || pathname === '/coin-admin.html') {
+      sendHtmlPage(req, res, 'coin-admin.html', {
+        __V_ADMIN_COINS_JS__: 'admin-coins.js',
+      }, { 'X-Robots-Tag': 'noindex, nofollow' });
+      return;
+    }
+
     if (pathname === '/data' || pathname === '/index.html') {
       if (req.method === 'GET' && typeof cosmos.recordSiteVisit === 'function') {
         cosmos.recordSiteVisit(req, getClientIp(req)).catch(() => {});

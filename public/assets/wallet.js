@@ -1,0 +1,58 @@
+(function(){
+'use strict';
+var $=function(id){return document.getElementById(id)};
+var content=$('walletContent'),gate=$('walletAuthGate'),toast=$('walletToast'),checkBtn=$('checkinBtn'),checkHint=$('checkinHint');
+var toastTimer=0, walletData=null;
+function showToast(msg){toast.textContent=msg;toast.classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(function(){toast.classList.remove('show')},2600)}
+function fmt(n){return new Intl.NumberFormat('zh-CN').format(Number(n)||0)}
+function dateTime(v){if(!v)return '—';var d=new Date(Number(v));if(!Number.isFinite(d.getTime()))return '—';return new Intl.DateTimeFormat('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).format(d)}
+function escapeHtml(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
+function setAuth(logged){gate.hidden=logged;content.hidden=!logged}
+function render(data){
+walletData=data;var w=data.wallet||{};
+$('coinBalance').textContent=fmt(w.balance);$('coinEarned').textContent=fmt(w.total_earned);$('coinSpent').textContent=fmt(w.total_spent);
+$('coinUpdated').textContent=dateTime(w.updated_at);var state=window.NNMemberUI?window.NNMemberUI.getState():{};
+$('walletUser').textContent=state.member?(state.member.display_name||state.member.username):'水友账户';
+var list=Array.isArray(data.transactions)?data.transactions:[];
+$('ledgerCount').textContent='最近 '+list.length+' 笔';
+$('ledgerList').innerHTML=list.length?list.map(function(t){var plus=Number(t.delta)>=0;return '<div class="ledger-row"><span class="ledger-symbol '+(plus?'':'minus')+'">'+(plus?'＋':'－')+'</span><div class="ledger-main"><span class="ledger-title">'+escapeHtml(t.title||'积分变动')+'</span><span class="ledger-time">'+dateTime(t.created_at)+'</span></div><strong class="ledger-delta '+(plus?'':'minus')+'">'+(plus?'+':'')+fmt(t.delta)+' 牛币</strong></div>'}).join(''):'<div class="ledger-empty">还没有牛币收支记录，完成每日签到开启你的积分旅程。</div>';
+if(data.daily_checkin_reward)document.querySelector('.checkin-reward strong').textContent='+'+fmt(data.daily_checkin_reward);
+}
+function loadLeaderboard(){
+return fetch('/api/member/coin-leaderboard?limit=20',{credentials:'same-origin',cache:'no-store'}).then(function(r){return r.json().then(function(d){if(!r.ok)throw new Error(d.error||'排行榜暂不可用');return d})}).then(function(d){
+var rows=Array.isArray(d.items)?d.items:[];
+$('coinLeaderboard').innerHTML=rows.length?rows.map(function(x){return '<div class="coin-rank-row"><span class="coin-rank-number">'+(x.rank<=3?['🥇','🥈','🥉'][x.rank-1]:'#'+x.rank)+'</span><b>'+escapeHtml(x.name)+'</b><span class="coin-rank-balance">'+fmt(x.balance)+' 牛币</span></div>'}).join(''):'<div class="ledger-empty">暂无公开上榜居民。你可以在会员资料隐私设置中选择是否公开。</div>';
+}).catch(function(e){$('coinLeaderboard').innerHTML='<div class="ledger-empty">'+escapeHtml(e.message)+'</div>'});
+}
+function load(){
+return fetch('/api/member/wallet',{credentials:'same-origin',cache:'no-store'}).then(function(r){return r.json().then(function(d){return {ok:r.ok,data:d}})}).then(function(x){
+if(!x.ok){if(x.data&&x.data.error==='请先登录水友账号'){setAuth(false);return null}throw new Error(x.data.error||'加载牛币账户失败')}
+setAuth(true);render(x.data);loadShop();loadLeaderboard();return x.data;
+}).catch(function(e){showToast(e.message||'网络开小差了');return null});
+}
+function claim(){
+if(!checkBtn||checkBtn.disabled)return;checkBtn.disabled=true;checkBtn.textContent='正在记账…';
+fetch('/api/member/wallet/checkin',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:'{}'}).then(function(r){return r.json().then(function(d){return {ok:r.ok,data:d}})}).then(function(x){if(!x.ok)throw new Error(x.data.error||'签到失败');showToast(x.data.message||'签到成功');checkHint.textContent=x.data.claimed?'今日奖励已到账，明天再来':'今天已经领取过啦';return load()}).catch(function(e){showToast(e.message||'签到失败')}).finally(function(){checkBtn.disabled=false;checkBtn.textContent='领取今日牛币'});
+}
+var shopItems=[],shopInventory=[],shopBalance=0,shopFilter='all';
+function shopPost(url,itemId){return fetch(url,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({item_id:itemId})}).then(function(r){return r.json().then(function(d){if(!r.ok)throw new Error(d.error||'操作失败');return d})})}
+function renderShop(data){
+if(Array.isArray(data.catalog))shopItems=data.catalog;
+if(Array.isArray(data.inventory))shopInventory=data.inventory;
+if(typeof data.balance==='number'&&Number.isFinite(data.balance))shopBalance=data.balance;
+$('coinBalance').textContent=fmt(shopBalance);
+var tabs=document.querySelectorAll('[data-shop-filter]');tabs.forEach(function(t){t.classList.toggle('active',t.getAttribute('data-shop-filter')===shopFilter)});
+var visible=shopItems.filter(function(x){return shopFilter==='all'||x.category===shopFilter});
+$('shopGrid').innerHTML=visible.map(function(x){var owned=x.owned;var category=x.category==='title'?'专属称号':x.category==='frame'?'头像框':'纪念勋章';return '<article class="shop-item '+(owned?'is-owned':'')+'"><div class="shop-item-art cat-'+x.category+'"><span>'+escapeHtml(x.icon)+'</span><small>'+escapeHtml(x.rarity)+'</small></div><div class="shop-item-body"><span class="shop-category">'+category+'</span><h3>'+escapeHtml(x.name)+'</h3><p class="shop-subtitle">'+escapeHtml(x.subtitle)+'</p><p class="shop-description">'+escapeHtml(x.description)+'</p><div class="shop-item-foot"><strong>✦ '+fmt(x.price)+' 牛币</strong><button class="shop-buy" data-buy="'+escapeHtml(x.id)+'" '+(owned?'disabled':'')+'>'+(owned?'已拥有':'立即兑换')+'</button></div></div></article>'}).join('')||'<div class="ledger-empty">这个分类暂时没有奖励。</div>';
+var inv=shopInventory;
+$('inventoryCount').textContent=inv.length+' 件已拥有';
+$('inventoryList').innerHTML=inv.length?inv.map(function(row){var x=row.item;if(!x)return '';return '<div class="inventory-item"><span class="inventory-icon">'+escapeHtml(x.icon)+'</span><div><b>'+escapeHtml(x.name)+'</b><small>'+ (x.category==='title'?'称号':x.category==='frame'?'头像框':'勋章') +' · '+fmt(x.price)+' 牛币</small></div><button data-equip="'+escapeHtml(x.id)+'">'+(row.equipped?'已装备':'装备')+'</button></div>'}).join(''):'<div class="ledger-empty">还没有收藏，去商城挑选第一件专属奖励吧。</div>';
+}
+function loadShop(){return fetch('/api/member/shop',{credentials:'same-origin',cache:'no-store'}).then(function(r){return r.json().then(function(d){if(!r.ok)throw new Error(d.error||'商城加载失败');return d})}).then(renderShop).catch(function(e){$('shopGrid').innerHTML='<div class="ledger-empty">'+escapeHtml(e.message)+'</div>'})}
+document.querySelectorAll('[data-shop-filter]').forEach(function(t){t.addEventListener('click',function(){shopFilter=t.getAttribute('data-shop-filter');if(shopItems.length)renderShop({});else loadShop()})});
+$('shopGrid').addEventListener('click',function(e){var b=e.target.closest('[data-buy]');if(!b||b.disabled)return;var id=b.getAttribute('data-buy');b.disabled=true;b.textContent='兑换中…';shopPost('/api/member/shop/redeem',id).then(function(d){window.__nnmCosmeticsCache=null;showToast('兑换成功：'+d.item.name);return Promise.all([load(),loadShop()])}).catch(function(err){showToast(err.message);b.disabled=false;b.textContent='立即兑换'})});
+$('inventoryList').addEventListener('click',function(e){var b=e.target.closest('[data-equip]');if(!b)return;b.disabled=true;shopPost('/api/member/shop/equip',b.getAttribute('data-equip')).then(function(){window.__nnmCosmeticsCache=null;showToast('装扮已装备');return loadShop()}).catch(function(err){showToast(err.message);b.disabled=false})});
+if(checkBtn)checkBtn.addEventListener('click',claim);
+$('walletLoginBtn').addEventListener('click',function(){if(window.NNMemberUI)window.NNMemberUI.openModal('login')});
+if(window.NNMemberUI){window.NNMemberUI.init({mount:'#memberNavSlot',onAuthChange:function(state){if(state&&state.logged_in)load();else setAuth(false)}}).then(function(state){if(state.logged_in)load();else setAuth(false)})}else{load()}
+})();

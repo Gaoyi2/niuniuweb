@@ -336,8 +336,15 @@
 
   function fillNote(element, note) {
     const date = new Date(note.created_at);
+    const author = element.querySelector('.note-author');
     element.querySelector('.note-text').textContent = note.content;
-    element.querySelector('.note-author').textContent = '@' + (note.nick || '匿名');
+    author.textContent = '@' + (note.nick || '匿名');
+    if (Number(note.member_verified) === 1) {
+      const badge = document.createElement('span');
+      badge.className = 'note-verified';
+      badge.textContent = '✓ 已认证虎牙';
+      author.appendChild(badge);
+    }
     element.querySelector('.note-date').textContent = note.pinned ? '置顶' :
       note.created_at && Number.isFinite(date.getTime()) ? noteDate.format(date) : '';
   }
@@ -536,7 +543,13 @@
       toast(result.message || '便签已发布');
       notePage = 0;
       if (result.status === 'approved' && result.id) {
-        recentNotes.unshift({ ...note, id: result.id, nick: result.member_verified ? '我' : note.nick, created_at: Date.now() });
+        recentNotes.unshift({
+          ...note,
+          id: result.id,
+          nick: result.member_verified ? '我' : note.nick,
+          member_verified: Number(result.member_verified) === 1 ? 1 : 0,
+          created_at: Date.now(),
+        });
         renderNotes(result.id);
       }
       if (loading) refreshAfterPublish = true;
