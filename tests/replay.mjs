@@ -249,9 +249,11 @@ await sandbox(async (db,connection) => {
         await db.qRun("DELETE FROM meta WHERE key='collector_heartbeat'");
         assert.equal((await read('health')).collector_heartbeat,null);
         await db.qRun("INSERT INTO meta VALUES ('collector_heartbeat', ?)",String(now));
-        await db.qRun("ALTER TABLE meta RENAME TO offline_meta");
+        // Keep the relation visible so a public.meta left by another isolated
+        // rehearsal cannot satisfy the query via PostgreSQL's search_path.
+        await db.qRun("ALTER TABLE meta RENAME COLUMN value TO offline_value");
         try { await read('health',{},500); }
-        finally { await db.qRun("ALTER TABLE offline_meta RENAME TO meta"); }
+        finally { await db.qRun("ALTER TABLE meta RENAME COLUMN offline_value TO value"); }
       });
       expected ??= result;
       assert.equal(result,expected);

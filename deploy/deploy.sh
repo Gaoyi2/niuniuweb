@@ -48,12 +48,6 @@ settings=$(mktemp .env.release.XXXXXXXX)
 trap 'rm -f -- "$settings"' EXIT
 sed -E '/^[[:space:]]*(export[[:space:]]+)?(TAG|NNCM_STATIC_ROOT)[[:space:]]*=/d' .env > "$settings"
 printf '\nTAG=%s\nNNCM_STATIC_ROOT=%s\n' "$TAG" "$snapshot" >> "$settings"
-compose up -d --no-deps --no-build --pull never --force-recreate api collector
-
-api=$(compose ps -q api)
-collector=$(compose ps -q collector)
-[[ -n $api && -n $collector ]] || fail 'application container missing'
-started=$(docker inspect -f '{{.State.StartedAt}}' "$collector")
 check_container() {
   local state
   state=$(docker inspect -f '{{.Image}} {{.State.Status}} {{.RestartCount}} {{.State.Health.Status}}' "$1")
@@ -63,6 +57,19 @@ check_container() {
     *) fail "unexpected container state $state" ;;
   esac
 }
+# Leave the old writer running if the new API cannot start.
+compose up -d --no-deps --no-build --pull never --force-recreate api
+api=$(compose ps -q api)
+[[ -n $api ]] || fail 'API container missing'
+deadline=$((SECONDS+90))
+until check_container "$api"; do
+  (( SECONDS < deadline )) || fail 'API startup timed out; collector unchanged'
+  sleep 3
+done
+compose up -d --no-deps --no-build --pull never --force-recreate collector
+collector=$(compose ps -q collector)
+[[ -n $collector ]] || fail 'collector container missing'
+started=$(docker inspect -f '{{.State.StartedAt}}' "$collector")
 deadline=$((SECONDS+150))
 first=0
 ready=0

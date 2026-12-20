@@ -8,7 +8,7 @@ import { spawnSync } from 'node:child_process';
 
 const bash=process.env.BASH_PATH || (process.platform==='win32'?'C:/Program Files/Git/bin/bash.exe':'bash');
 const fixture=`
-sleep(){ if [[ $SCENARIO == timeout ]]; then SECONDS=160; fi; }
+sleep(){ if [[ $SCENARIO == *timeout ]]; then SECONDS=160; fi; }
 docker(){
   echo "$*" >> calls
   case "$*" in
@@ -20,7 +20,8 @@ docker(){
     'inspect -f {{.State.StartedAt}} '*) echo 2026-12-20T01:00:00Z ;;
     'inspect -f {{.State.Status}} '*) echo running ;;
     'inspect -f '*)
-      if [[ $SCENARIO == restart && $4 == collector ]]; then echo 'sha256:test running 1 healthy'
+      if [[ $SCENARIO == api-timeout && $4 == api ]]; then echo 'sha256:test running 0 starting'
+      elif [[ $SCENARIO == restart && $4 == collector ]]; then echo 'sha256:test running 1 healthy'
       elif [[ $SCENARIO == mismatch ]]; then echo 'sha256:old running 0 healthy'
       else echo 'sha256:test running 0 healthy'; fi ;;
     'exec '*)
@@ -33,7 +34,7 @@ docker(){
 }
 source ./deploy.sh "$@"
 `;
-for (const scenario of ['new','rollback','missing','collision','restart','timeout','mismatch']) {
+for (const scenario of ['new','rollback','missing','collision','restart','timeout','mismatch','api-timeout']) {
   test('deployment script: '+scenario,t=>{
     const root=mkdtempSync(join(tmpdir(),'nncm-release-'));
     t.after(()=>rmSync(root,{recursive:true,force:true}));
@@ -56,10 +57,11 @@ for (const scenario of ['new','rollback','missing','collision','restart','timeou
     else assert.doesNotMatch(calls,/compose (build|pull)|image (tag|pull)/);
     if(!success) assert.equal(settings,original);
     if(['collision','missing'].includes(scenario)) assert.doesNotMatch(calls,/compose up/);
+    if(['mismatch','api-timeout'].includes(scenario)) assert.doesNotMatch(calls,/--force-recreate collector/);
     if(success){
       assert.match(settings,/KEY=preserve/);
       assert.match(settings,/TAG=test\nNNCM_STATIC_ROOT=.*releases/);
-      assert.match(calls,/--no-build --pull never --force-recreate api collector/);
+      assert.match(calls,/--no-build --pull never --force-recreate api\n[\s\S]+--no-build --pull never --force-recreate collector/);
       assert.match(calls,/--no-build --pull never caddy/);
       assert.match(calls,/exec .* 123/);
     }
