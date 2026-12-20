@@ -1774,7 +1774,13 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
     huashengmi: { queries: ['牛牛 花生米', '花生米 虎牙'], match: /花生米/ },
     xiaowei:    { queries: ['牛牛 小唯', '小唯 虎牙'], match: /小唯/ },
     bangbang:   { queries: ['牛牛 邦邦', '邦邦 虎牙'], match: /邦邦/ },
-    kevin:      { queries: ['扎啤哥 凯文', '牛牛 凯文'], match: /凯文|扎啤/ },
+    kevin:      {
+      queries: ['扎啤哥 凯文', '牛牛 凯文'],
+      match: /凯文|扎啤哥|扎啤帮/,
+      // 只认标题/简介里的牛牛系强上下文，避免多主播切片 UP（如「你似那璀璨星光」）把 AJ凯文 误归给凯文KING
+      contextRe: /扎啤哥|扎啤帮|凯文\s*king|牛牛|苏弟|苏哥|苏神|danking|蛋神|蛋总|蛋啃|蛋肯|蛋君王|蛋舰长|鲤鱼炫|乔乔|猛虎王|虎神|文杰|大权|aak|迷你|施姐|了了|邦邦|花生米|小唯|小爽|锅盖|冰川鱼|电饭煲|牛人|团播|八角笼|铁[o欧]/i,
+      badRe: /aj\s*凯文|扎啤圣诞帽|巅峰赛|绿裤子|悦桐|克里斯|女驸马/i,
+    },
     xiaoshuang: { queries: ['牛牛 小爽', '小爽 虎牙', '小爽 跑路'], match: /小爽/ },
   };
 
@@ -2068,6 +2074,8 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
           const hay = `${title} ${rawDesc} ${author} ${tag}`;
           if (!rule.match.test(`${title} ${rawDesc}`)) continue;
           if (!BILI_CONTEXT_RE.test(hay) || BILI_BAD_TITLE_RE.test(`${title} ${author}`)) continue;
+          if (rule.contextRe && !rule.contextRe.test(`${title} ${rawDesc}`)) continue;
+          if (rule.badRe && rule.badRe.test(`${title} ${rawDesc} ${author}`)) continue;
           const durSec = parseBiliDurSec(x.duration);
           if (durSec > 40 * 60 || BILI_VOD_RE.test(title)) continue;
           const cover = normalizeBiliCover(x.pic);
