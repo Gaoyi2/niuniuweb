@@ -63,7 +63,9 @@
 
   function render() {
     syncNav();
+    const back = home.hidden && state.route === 'home';
     home.hidden = state.route !== 'home';
+    if (back) requestAnimationFrame(() => centerFrame('auto'));
     if (!home.hidden) dayCycle.loadPhoto(document.documentElement.dataset.theme);
     document.body.classList.toggle('inside', home.hidden);
     if (state.data) {
@@ -118,6 +120,11 @@
       });
     }
   }
+  function centerFrame(behavior) {
+    const reel = document.querySelector('.reel'), frame = reel.querySelector('[data-choice=' + root.dataset.theme + ']');
+    if (home.hidden || reel.scrollWidth <= reel.clientWidth) return;
+    reel.scrollTo({left: frame.offsetLeft - (reel.clientWidth - frame.offsetWidth) / 2, behavior});
+  }
   function setTheme(key) {
     if (state.route === 'home' && parseRoute() === 'home') dayCycle.loadPhoto(key, true);
     dayCycle.apply(key);
@@ -129,11 +136,9 @@
       if (state.data && state.route === 'home') render();
     });
     // 手机上缩略图是横滑的，把当前景滑到中间
-    const reel = document.querySelector('.reel'), frame = reel.querySelector('[data-choice=' + key + ']');
-    requestAnimationFrame(() => {
-      if (home.hidden || root.dataset.theme !== key || reel.scrollWidth <= reel.clientWidth) return;
-      reel.scrollTo({left: frame.offsetLeft - (reel.clientWidth - frame.offsetWidth) / 2, behavior: reduced.matches ? 'auto' : 'smooth'});
-    });
+    // 刚打开时等主图出来再挪：开场动画盖着，看不到这一下
+    if (document.readyState === 'complete') requestAnimationFrame(() => centerFrame(reduced.matches ? 'auto' : 'smooth'));
+    else addEventListener('load', () => setTimeout(() => centerFrame('auto'), 300), {once: true});
   }
   const clock = document.querySelector('.chapter time');
   function syncDay() {

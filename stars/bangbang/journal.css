@@ -443,7 +443,7 @@ html:has(#noel[open]){overflow:hidden}
  [data-scene=christmas] .reel img{border-radius:7px}
  [data-scene=christmas] .intro .button{padding-inline:1em}
  [data-scene=christmas] .winter-title:after{width:3em}
- [data-scene=christmas] body:not(.inside):not(.past) #companion .pet-line[href]{
+ [data-scene=christmas] body:not(.inside):not(.past) #companion .pet-line[href]:not(.is-snug){
    position:fixed;inset:112px 5vw auto auto;left:auto!important;transform:none;translate:none!important;
    padding:7px 12px;font-size:12px;background:#460f20d9;border:1px solid #ffecdd66}
 }
@@ -454,3 +454,10 @@ html[data-arriving]::after{content:"";position:fixed;inset:0;z-index:9999;backgr
 #noel.arrival #tree-exit{border:1px solid #ffffff47;border-radius:30px;background:#fff1;padding:9px 16px}
 
 body:has(#noel[open]) :is(.weather,.atmosphere,.winter,#companion) *{animation-play-state:paused!important}
+
+/* 手机上的拍立得：五张排成一排左右滑。上下留白给翘起的当前张和影子，再用负边距收回来 */
+@media(max-width:680px){
+ .reel{justify-content:flex-start;gap:10px;overflow-x:auto;scroll-snap-type:x mandatory;scroll-padding-inline:var(--pad);-webkit-overflow-scrolling:touch;margin:6px 0 -18px;padding-block:18px 24px;padding-right:0}
+ .reel::after{content:"";flex:0 0 max(1px,calc(var(--pad) - 10px));height:1px}
+ .reel button{flex:none;width:clamp(80px,22.5vw,90px);scroll-snap-align:center}
+}
