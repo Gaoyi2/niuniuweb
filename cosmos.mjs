@@ -251,6 +251,8 @@ export const STAR_BY_ROOM = new Map(STAR_ROSTER.map((s) => [s.room_id, s]));
 
 const MAX_JSON_BODY = 12 * 1024 * 1024; // 12MB（支持最大 8MB 图片 base64 上传）
 const MAX_UPLOAD_BYTES = 8 * 1024 * 1024;
+const MAX_STATIC_UPLOAD_BYTES = 2 * 1024 * 1024;
+const MAX_GIF_UPLOAD_BYTES = 3 * 1024 * 1024;
 const SESSION_TTL_MS = 14 * 24 * 3600 * 1000;
 const MEMBER_SESSION_TTL_MS = 30 * 24 * 3600 * 1000;
 const HUYA_CODE_TTL_MS = 5 * 60 * 1000;
@@ -1275,6 +1277,12 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
     }
     const info = detectImageType(buf);
     if (!info) return { error: '无效的图片文件内容' };
+    if (info.ct === 'image/gif' && buf.length > MAX_GIF_UPLOAD_BYTES) {
+      return { error: '动图 GIF 大小不能超过 3MB' };
+    }
+    if (info.ct !== 'image/gif' && buf.length > MAX_STATIC_UPLOAD_BYTES) {
+      return { error: '静态图片大小不能超过 2MB，请先压缩或通过网页端上传' };
+    }
     const fname = `${Date.now().toString(36)}-${crypto.randomBytes(6).toString('hex')}${info.ext}`;
     fs.writeFileSync(path.join(uploadsDir, fname), buf);
     return { url: `/uploads/${fname}`, bytes: buf.length, ct: info.ct };
