@@ -18,7 +18,7 @@
   var reflectionTimer = null;
   var reflectionIndex = 0;
   var songState = { songs: [], activeId: '', ready: false, error: '', serverActiveId: '' };
-  var ui = { clipPlat: 'all', galFilter: 'all', memeQ: '', memeCat: 'all', openMemeId: 0, submitKind: 'clip', selectedNoteId: 0 };
+  var ui = { clipPlat: 'all', galFilter: 'all', memeQ: '', memeCat: 'all', openMemeId: 0, submitKind: 'clip', selectedNoteId: 0, wallPage: 0 };
   var state = { data: null, route: 'home', realLoaded: false };
   var avatarUrl = '/stars/liyuxuan/assets/liyuxuan-avatar.jpg';
 
@@ -209,9 +209,34 @@
       '<div class="ly-home-reflection ly-enter-card"><div class="ly-reflection-label">REFLECTIONS · 倒影图库</div><div class="ly-reflection-frame" tabindex="0" aria-label="倒影图库，可左右拖动切换图片"><img id="lyReflectionImage" alt="倒影图库轮播图片" loading="eager" draggable="false"><button type="button" class="ly-reflection-control is-prev" data-reflection-prev aria-label="上一张倒影">‹</button><button type="button" class="ly-reflection-control is-next" data-reflection-next aria-label="下一张倒影">›</button><span class="ly-reflection-count" data-reflection-count>01 / 01</span></div></div></div></section>';
   }
 
-  function bottlePosition(index) { var positions = [[10, 18], [29, 10], [49, 20], [70, 12], [84, 30], [18, 55], [39, 64], [61, 51], [78, 69], [88, 52], [7, 78], [52, 82]]; return positions[index % positions.length]; }
+  var BOTTLES_PER_PAGE = 12;
+  function bottlePosition(index) { var positions = [[11, 18], [30, 11], [50, 19], [70, 12], [86, 26], [17, 47], [38, 43], [60, 42], [82, 52], [12, 73], [36, 72], [65, 71]]; return positions[index % positions.length]; }
   function noteDetail(note) { if (!note) return '<div class="ly-wall-detail-empty"><span class="ly-bottle-big">◌</span><h3>点一只漂流瓶</h3><p>每一只瓶子里，都有水友写给鲤鱼炫的一句话。</p></div>'; var vBadge = Number(note.member_verified) === 1 ? ' <span class="ly-verified-badge">✓ 已认证虎牙</span>' : ''; return '<div class="ly-wall-detail-note"><div class="ly-detail-kicker">BOTTLE #' + String(note.id).padStart(2, '0') + '</div><h3>@' + esc(note.nick || '水友') + vBadge + '</h3><p>' + esc(note.content || '') + '</p><div class="ly-detail-foot"><span>' + esc(note.created_at ? new Date(note.created_at).toLocaleDateString('zh-CN') : '刚刚') + '</span><button type="button" class="ly-like-btn" data-sm-like="' + esc(note.id) + '">♥ ' + fmtInt(note.likes) + '</button></div></div>'; }
-  function renderWall(d) { var notes = Array.isArray(d.notes) ? d.notes : [], selected = notes.find(function (n) { return Number(n.id) === Number(ui.selectedNoteId); }) || null; var bottles = notes.map(function (n, i) { var pos = bottlePosition(i); var nick = n.nick || '水友', content = n.content || '', mark = Number(n.member_verified) === 1 ? ' ✓' : ''; var edge = (pos[0] <= 12 ? ' is-edge-left' : (pos[0] >= 84 ? ' is-edge-right' : '')) + (pos[1] <= 18 ? ' is-edge-top' : ''); return '<button type="button" class="ly-drift-bottle' + edge + (selected && Number(selected.id) === Number(n.id) ? ' is-selected' : '') + '" data-ly-bottle="' + esc(n.id) + '" style="left:' + pos[0] + '%;top:' + pos[1] + '%" aria-label="查看 @' + esc(nick) + ' 的漂流瓶"><span class="ly-bottle-cap"></span><span class="ly-bottle-glass"><span class="ly-bottle-paper"></span><span class="ly-bottle-shine"></span></span><span class="ly-bottle-nick">@' + esc(nick + mark) + '</span><span class="ly-bottle-tooltip">' + esc('@' + nick + mark + '：' + content) + '</span></button>'; }).join(''); if (!bottles) bottles = '<button type="button" class="ly-drift-bottle is-empty" data-ly-empty-bottle aria-label="写下第一只漂流瓶"><span class="ly-bottle-cap"></span><span class="ly-bottle-glass"><span class="ly-bottle-paper"></span><span class="ly-bottle-shine"></span></span><span class="ly-bottle-nick">第一只漂流瓶</span></button>'; var cleanName = String((d.star && d.star.name) || '鲤鱼炫').replace(/【牛牛】/g, ''); return '<section class="ly-page ly-wall-page" data-route-page="wall"><div class="ly-page-head"><div><div class="ly-kicker">DRIFT BOTTLE BAY · 漂流瓶湾</div><h1>把一句话，放进池心</h1><p>漂流瓶停在水面，悬浮查看留言，点击瓶子进入独立详情。</p></div><span class="ly-count-badge">' + String(notes.length).padStart(2, '0') + ' 瓶</span></div><div class="ly-wall-grid"><div class="ly-wall-pond"><div class="ly-wall-water-label">' + esc(cleanName) + ' 的水友留言湾</div>' + bottles + '<div class="ly-wall-pond-hint">点一只瓶子查看留言</div></div><aside class="ly-wall-side"><div class="ly-wall-detail" id="lyWallDetail">' + noteDetail(selected) + '</div><form class="ly-wall-form" id="smWallForm"><div class="ly-card-kicker">THROW A BOTTLE · 投放一只新瓶</div><input class="ly-input sm-inp" name="nick" required maxlength="24" placeholder="你的昵称"><textarea class="ly-textarea sm-ta" name="content" required maxlength="240" placeholder="写下一句给 ' + esc(cleanName) + ' 的话"></textarea><button type="submit" class="ly-btn ly-btn-primary">放入漂流瓶 <span>↗</span></button></form></aside></div></section>'; }
+  function renderWall(d) {
+    var notes = Array.isArray(d.notes) ? d.notes : [];
+    var totalPages = Math.max(1, Math.ceil(notes.length / BOTTLES_PER_PAGE));
+    ui.wallPage = Math.max(0, Math.min(totalPages - 1, Number(ui.wallPage) || 0));
+    var start = ui.wallPage * BOTTLES_PER_PAGE;
+    var pageNotes = notes.slice(start, start + BOTTLES_PER_PAGE);
+    var selected = notes.find(function (n) { return Number(n.id) === Number(ui.selectedNoteId); }) || null;
+    var bottles = pageNotes.map(function (n, i) {
+      var pos = bottlePosition(i);
+      var nick = n.nick || '水友', content = n.content || '', mark = Number(n.member_verified) === 1 ? ' ✓' : '';
+      var edge = (pos[0] <= 14 ? ' is-edge-left' : (pos[0] >= 80 ? ' is-edge-right' : '')) + (pos[1] <= 19 ? ' is-edge-top' : '');
+      return '<button type="button" class="ly-drift-bottle' + edge + (selected && Number(selected.id) === Number(n.id) ? ' is-selected' : '') + '" data-ly-bottle="' + esc(n.id) + '" style="left:' + pos[0] + '%;top:' + pos[1] + '%" aria-label="查看 @' + esc(nick) + ' 的漂流瓶"><span class="ly-bottle-cap"></span><span class="ly-bottle-glass"><span class="ly-bottle-paper"></span><span class="ly-bottle-shine"></span></span><span class="ly-bottle-nick">@' + esc(nick + mark) + '</span><span class="ly-bottle-tooltip">' + esc('@' + nick + mark + '：' + content) + '</span></button>';
+    }).join('');
+    if (!bottles) bottles = '<button type="button" class="ly-drift-bottle is-empty" data-ly-empty-bottle aria-label="写下第一只漂流瓶"><span class="ly-bottle-cap"></span><span class="ly-bottle-glass"><span class="ly-bottle-paper"></span><span class="ly-bottle-shine"></span></span><span class="ly-bottle-nick">第一只漂流瓶</span></button>';
+    var pager = totalPages > 1
+      ? '<div class="ly-wall-pager" role="navigation" aria-label="漂流瓶翻页">' +
+          '<button type="button" class="ly-pager-btn" data-wall-prev' + (ui.wallPage <= 0 ? ' disabled' : '') + '>‹ 上一批</button>' +
+          '<span class="ly-pager-info">' + (ui.wallPage + 1) + ' / ' + totalPages + ' 池</span>' +
+          '<button type="button" class="ly-pager-btn" data-wall-next' + (ui.wallPage >= totalPages - 1 ? ' disabled' : '') + '>下一批 ›</button>' +
+          '<button type="button" class="ly-pager-btn is-rand" data-wall-rand>换一批</button>' +
+        '</div>'
+      : '';
+    var cleanName = String((d.star && d.star.name) || '鲤鱼炫').replace(/【牛牛】/g, '');
+    return '<section class="ly-page ly-wall-page" data-route-page="wall"><div class="ly-page-head"><div><div class="ly-kicker">DRIFT BOTTLE BAY · 漂流瓶湾</div><h1>把一句话，放进池心</h1><p>每池展示 12 只漂流瓶，点击瓶子查看完整留言，翻页可看全部。</p></div><span class="ly-count-badge">' + String(notes.length).padStart(2, '0') + ' 瓶</span></div><div class="ly-wall-grid"><div class="ly-wall-pond"><div class="ly-wall-water-label">' + esc(cleanName) + ' 的水友留言湾</div>' + bottles + (pager || '<div class="ly-wall-pond-hint">点一只瓶子查看留言</div>') + '</div><aside class="ly-wall-side"><div class="ly-wall-detail" id="lyWallDetail">' + noteDetail(selected) + '</div><form class="ly-wall-form" id="smWallForm"><div class="ly-card-kicker">THROW A BOTTLE · 投放一只新瓶</div><input class="ly-input sm-inp" name="nick" required maxlength="24" placeholder="你的昵称"><textarea class="ly-textarea sm-ta" name="content" required maxlength="240" placeholder="写下一句给 ' + esc(cleanName) + ' 的话"></textarea><button type="submit" class="ly-btn ly-btn-primary">放入漂流瓶 <span>↗</span></button></form></aside></div></section>';
+  }
   function renderInner(route, content) { var names = { archive: '鱼塘档案', clips: '水下切片', gallery: '倒影图库', submit: '投放投稿' }, english = { archive: 'ARCHIVE', clips: 'CLIPS', gallery: 'GALLERY', submit: 'SUBMIT' }; return '<section class="ly-page ly-inner-page" data-route-page="' + route + '"><div class="ly-page-head"><div><div class="ly-kicker">' + english[route] + ' · 鲤鱼炫鱼塘</div><h1>' + names[route] + '</h1><p>从池面往下看，直播档案、切片、写真和水友投稿都在这里沉着光。</p></div><span class="ly-watermark">LIYUXUAN / POND</span></div><div class="ly-inner-content">' + content + '</div></section>'; }
 
   function renderSongAdmin() {
@@ -243,7 +268,32 @@
     syncPlayerCollapse();
   }
 
-  function bindWallBottles() { view.querySelectorAll('[data-ly-bottle]').forEach(function (button) { button.addEventListener('click', function () { ui.selectedNoteId = Number(button.getAttribute('data-ly-bottle')) || 0; render(); var detail = document.getElementById('lyWallDetail'); if (detail) detail.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }); }); var empty = view.querySelector('[data-ly-empty-bottle]'); if (empty) empty.addEventListener('click', function () { var input = view.querySelector('[name="nick"]'); if (input) input.focus(); }); }
+  function bindWallBottles() {
+    view.querySelectorAll('[data-ly-bottle]').forEach(function (button) {
+      button.addEventListener('click', function () {
+        ui.selectedNoteId = Number(button.getAttribute('data-ly-bottle')) || 0;
+        render();
+        var detail = document.getElementById('lyWallDetail');
+        if (detail) detail.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      });
+    });
+    var empty = view.querySelector('[data-ly-empty-bottle]');
+    if (empty) empty.addEventListener('click', function () { var input = view.querySelector('[name="nick"]'); if (input) input.focus(); });
+    var notesLen = (state.data && Array.isArray(state.data.notes) ? state.data.notes.length : 0);
+    var totalPages = Math.max(1, Math.ceil(notesLen / BOTTLES_PER_PAGE));
+    var prevBtn = view.querySelector('[data-wall-prev]');
+    var nextBtn = view.querySelector('[data-wall-next]');
+    var randBtn = view.querySelector('[data-wall-rand]');
+    if (prevBtn) prevBtn.addEventListener('click', function () { if (ui.wallPage > 0) { ui.wallPage--; render(); } });
+    if (nextBtn) nextBtn.addEventListener('click', function () { if (ui.wallPage < totalPages - 1) { ui.wallPage++; render(); } });
+    if (randBtn) randBtn.addEventListener('click', function () {
+      if (totalPages <= 1) return;
+      var next = ui.wallPage;
+      while (next === ui.wallPage) next = Math.floor(Math.random() * totalPages);
+      ui.wallPage = next;
+      render();
+    });
+  }
   function refreshStarData() { return fetch('/api/cosmos/star/' + encodeURIComponent(SLUG), { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (fresh) { if (fresh && fresh.star) { var firstLoad = !state.realLoaded; state.realLoaded = true; state.data = normalizeData(fresh); updateLive(state.data); syncHomeLiveCard(state.data); if (firstLoad) render(); else if (state.route === 'home' && !reflectionTimer) startReflectionCarousel(state.data); } return state.data; }).catch(function () { return state.data; }); }
   function openLightbox(item) { if (!lightboxDialog || !item) return; lbTitle.textContent = item.title || '倒影原图'; lbBody.innerHTML = '<img src="' + esc(item.image_url) + '" alt="' + esc(item.title) + '"><div style="margin-top:14px"><a class="ly-btn ly-btn-primary" href="' + esc(item.image_url) + '" download>下载原图</a></div>'; lightboxDialog.showModal(); }
 
