@@ -1,5 +1,6 @@
 // 牛牛宇宙 · NIUNIU COSMOS 社区后端模块（PostgreSQL 16 异步连接池 + 本地图片/视频上传托管 + 多水友管理员 RBAC 协作）
 import crypto from 'node:crypto';
+import { readPet, actOnPet, insertSubmission } from './qiaoqiao-pet.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -2977,6 +2978,33 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
       return true;
     }
 
+    if (pathname === '/api/member/qiaoqiao-pet') {
+      res.setHeader('Cache-Control', 'private, no-store');
+      if (!['GET', 'POST'].includes(req.method)) {
+        sendJson(res, 405, { error: 'method not allowed' });
+        return true;
+      }
+      const member = await getMemberFromReq(req);
+      if (!member) {
+        sendJson(res, 401, { error: '请先登录水友账号' });
+        return true;
+      }
+      if (!checkRateLimit('m:' + member.id, 'qiaoqiao_pet', 120, 60000)) {
+        sendJson(res, 429, { error: '请稍后再操作' });
+        return true;
+      }
+      try {
+        const pet = req.method === 'GET'
+          ? await readPet(db, member.id)
+          : await actOnPet(db, member.id, await readJsonBody(req, 8192));
+        sendJson(res, 200, pet);
+      } catch (err) {
+        if (!err.petStatus) throw err;
+        sendJson(res, err.petStatus, { error: err.message });
+      }
+      return true;
+    }
+
     if (pathname === '/api/member/me' && req.method === 'GET') {
       const [member, admin, policy] = await Promise.all([
         getMemberFromReq(req),
@@ -3445,7 +3473,7 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
       if (!content || content.length < 2) { sendJson(res, 400, { error: '应援留言至少写 2 个字哦' }); return true; }
       const safeCheck = checkSubmissionSafety([nick, content], { allowUrl: false });
       if (!safeCheck.ok) { sendJson(res, 400, { error: safeCheck.error }); return true; }
-      const info = await db.qRun(`
+      const info = await insertSubmission(db, slug, memberId, 'note', `
         INSERT INTO wall_notes (star_slug, nick, huya_uid, content, pinned, likes, status, ip_hash, member_id, member_verified, created_at)
         VALUES (?, ?, ?, ?, 0, 0, 'approved', ?, ?, ?, ?) RETURNING id
       `, slug, nick, huyaUid, content, ipHash, memberId, memberVerified, Date.now());
@@ -3480,7 +3508,7 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
       if (!term || !meaning) { sendJson(res, 400, { error: '请填写梗名和解释' }); return true; }
       const safeCheck = checkSubmissionSafety([term, meaning, example, authorNick], { allowUrl: false });
       if (!safeCheck.ok) { sendJson(res, 400, { error: safeCheck.error }); return true; }
-      const info = await db.qRun(`
+      const info = await insertSubmission(db, slug, memberId, 'submit', `
         INSERT INTO memes (star_slug, term, meaning, category, example, author_nick, status, ip_hash, member_id, member_verified, created_at)
         VALUES (?, ?, ?, ?, ?, ?, 'approved', ?, ?, ?, ?) RETURNING id
       `, slug, term, meaning, category, example, authorNick, ipHash, memberId, memberVerified, Date.now());
@@ -3522,7 +3550,7 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
         coverUrl = up.url;
       }
       const platform = safeStr(body.platform, 20) || detectPlatform(clipUrl);
-      const info = await db.qRun(`
+      const info = await insertSubmission(db, slug, memberId, 'submit', `
         INSERT INTO clips (star_slug, title, platform, url, cover_url, duration, tags, featured, author_nick, status, ip_hash, member_id, member_verified, created_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, 'approved', ?, ?, ?, ?) RETURNING id
       `, slug, title, platform, clipUrl, coverUrl, duration, tags, authorNick, ipHash, memberId, memberVerified, Date.now());
@@ -3569,7 +3597,7 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
         imageUrl = safeImageUrl(body.image_url);
       }
       if (!imageUrl) { sendJson(res, 400, { error: '请上传图片文件' }); return true; }
-      const info = await db.qRun(`
+      const info = await insertSubmission(db, slug, memberId, 'submit', `
         INSERT INTO gallery_items (star_slug, kind, title, image_url, aspect, tags, author_nick, source_url, status, ip_hash, member_id, member_verified, created_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'approved', ?, ?, ?, ?) RETURNING id
       `, slug, kind, title, imageUrl, aspect, tags, authorNick, sourceUrl, ipHash, memberId, memberVerified, Date.now());
