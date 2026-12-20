@@ -400,7 +400,7 @@
     settle();
   }
 
-  // 站点可独立部署前端。只有首次读取明确返回 404 时，才按账号使用本机存档。
+  // 主站的会员身份与可选的宠物云存档分开处理。
   let hasPetApi = true;
   const memberMode = () => hasPetApi && key.startsWith('member.');
   let cloud = null,
@@ -494,16 +494,21 @@
           keepalive: body?.action === 'begin',
         });
         if (key !== account) return;
-        if (response.status === 401) {
-          switchPet('guest.' + guest, '游客小窝 ' + guest);
-          return;
-        }
-        if (!body && !previous && response.status === 404) {
+        // 未部署宠物接口时，主站的兜底路由会要求管理员登录。
+        // 这条 401 与水友会话无关，仅首次读取允许转为按账号存储。
+        const adminFallback =
+          response.status === 401 && (await response.json().catch(() => null))?.error === '请先登录管理员账号';
+        if (key !== account) return;
+        if (!body && !previous && (response.status === 404 || adminFallback)) {
           hasPetApi = false;
           syncFailed = false;
           restore();
           draw();
           if (nest.open) panel();
+          return;
+        }
+        if (response.status === 401 && !adminFallback) {
+          switchPet('guest.' + guest, '游客小窝 ' + guest);
           return;
         }
         if (!response.ok) {
