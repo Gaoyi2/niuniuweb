@@ -2940,12 +2940,40 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
       if (!STAR_BY_SLUG.has(slug)) { sendJson(res, 400, { error: '无效的主播星球' }); return true; }
       if (!nick || nick.length < 1) { sendJson(res, 400, { error: '请填写你的昵称' }); return true; }
       if (!content || content.length < 2) { sendJson(res, 400, { error: '应援留言至少写 2 个字哦' }); return true; }
+      const coreText = content.replace(/[\s\p{P}\p{S}]+/gu, '');
+      if (!coreText || /^\d+$/.test(coreText)) {
+        sendJson(res, 400, { error: '请写一句真实的应援内容，不能是纯数字或标点符号哦' });
+        return true;
+      }
+      if (/(.)\1{5,}/u.test(content)) {
+        sendJson(res, 400, { error: '请不要连续重复刷同一个字或符号哦' });
+        return true;
+      }
+      const coreChars = Array.from(coreText);
+      if ((coreChars.length >= 5 && new Set(coreChars).size <= 1) || (coreChars.length >= 8 && new Set(coreChars).size <= 2)) {
+        sendJson(res, 400, { error: '应援内容重复度过高啦，换句真诚的话吧' });
+        return true;
+      }
       const safeCheck = checkSubmissionSafety([nick, content], { allowUrl: false });
       if (!safeCheck.ok) { sendJson(res, 400, { error: safeCheck.error }); return true; }
+      const nowMs = Date.now();
+      const dupRow = await db.qGet(
+        `SELECT id FROM wall_notes
+         WHERE (star_slug = ? OR ip_hash = ?)
+           AND LOWER(content) = LOWER(?)
+           AND created_at >= ?
+           AND status <> 'rejected'
+         LIMIT 1`,
+        slug, ipHash, content, nowMs - 60 * 1000
+      );
+      if (dupRow) {
+        sendJson(res, 429, { error: '刚刚已经发过同样的应援啦，请 60 秒后再试' });
+        return true;
+      }
       const info = await db.qRun(`
         INSERT INTO wall_notes (star_slug, nick, huya_uid, content, pinned, likes, status, ip_hash, member_id, member_verified, created_at)
         VALUES (?, ?, ?, ?, 0, 0, 'approved', ?, ?, ?, ?) RETURNING id
-      `, slug, nick, huyaUid, content, ipHash, memberId, memberVerified, Date.now());
+      `, slug, nick, huyaUid, content, ipHash, memberId, memberVerified, nowMs);
       invalidateHomeCache();
       sendJson(res, 201, { ok: true, id: Number(info.lastInsertRowid), status: 'approved', member_verified: memberVerified, message: '留言已发布，已立刻挂上应援墙！' });
       return true;
