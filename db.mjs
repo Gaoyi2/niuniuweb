@@ -318,6 +318,18 @@ export async function initPgSchema(db, opts = {}) {
       created_at BIGINT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS daily_songs (
+      id BIGSERIAL PRIMARY KEY,
+      star_slug TEXT NOT NULL,
+      title TEXT NOT NULL,
+      artist TEXT NOT NULL DEFAULT '',
+      display_date TEXT NOT NULL DEFAULT '',
+      audio_url TEXT NOT NULL,
+      active INTEGER NOT NULL DEFAULT 0,
+      created_at BIGINT NOT NULL,
+      updated_at BIGINT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS admin_users (
       id BIGSERIAL PRIMARY KEY,
       username TEXT NOT NULL UNIQUE,
@@ -517,6 +529,7 @@ export async function initPgSchema(db, opts = {}) {
     CREATE INDEX IF NOT EXISTS idx_gallery_star_kind_status ON gallery_items(star_slug, kind, status, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_memes_star_status ON memes(star_slug, status, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_wall_star_status ON wall_notes(star_slug, status, pinned DESC, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_daily_songs_star ON daily_songs(star_slug, active DESC, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_admin_sessions_exp ON admin_sessions(expires_at);
     CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs(created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_banned_ips_exp ON banned_ips(expires_at);

@@ -1,653 +1,308 @@
-(() => {
+(function () {
   'use strict';
 
-  const slug = 'liyuxuan';
-  const modules = window.NiuniuStarModules;
-  const home = document.getElementById('home');
-  const content = document.getElementById('starContent');
-  const view = document.getElementById('starView');
-  const navLinks = document.querySelectorAll('[data-route]');
-  const ui = { clipPlat: 'all', galFilter: 'all', memeQ: '', memeCat: 'all', openMemeId: 0, submitKind: 'clip' };
-  const pages = {
-    archive: modules.renderArchivePage,
-    clips: modules.renderClipsPage,
-    gallery: modules.renderGalleryPage,
-    submit: modules.renderSubmitPage,
-  };
+  var SLUG = 'liyuxuan';
+  var view = document.getElementById('kzView');
+  var liveEl = document.getElementById('lyLive');
+  var lightboxDialog = document.getElementById('lightboxDialog');
+  var lbTitle = document.getElementById('lbTitle');
+  var lbBody = document.getElementById('lbBody');
+  var toastEl = document.getElementById('kzToast');
+  var playerEl = document.getElementById('lyGlobalPlayer');
+  var audioEl = document.getElementById('lyGlobalAudio');
+  var playerTitle = document.getElementById('lyPlayerTitle');
+  var playerArtist = document.getElementById('lyPlayerArtist');
+  var playerQueue = document.getElementById('lySongQueue');
+  var toastTimer = null;
+  var refreshTimer = null;
+  var reflectionTimer = null;
+  var reflectionIndex = 0;
+  var songState = { songs: [], activeId: '', ready: false, error: '', serverActiveId: '' };
+  var ui = { clipPlat: 'all', galFilter: 'all', memeQ: '', memeCat: 'all', openMemeId: 0, submitKind: 'clip', selectedNoteId: 0 };
+  var state = { data: null, route: 'home', realLoaded: false };
+  var avatarUrl = '/stars/liyuxuan/assets/liyuxuan-avatar.jpg';
 
-  const lightbox = document.getElementById('lightboxDialog');
-  const lightboxTitle = document.getElementById('lbTitle');
-  const lightboxImage = document.getElementById('lbImage');
-  const lightboxDownload = document.getElementById('lbDownload');
-  const toastElement = document.getElementById('starToast');
-  let data;
-  let route = parseRoute();
-  let loading = false;
-  let refreshAfterPublish = false;
-  let loadFailed = false;
-  let toastTimer;
+  function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'); }
+  function fmtDur(sec) { var s = Math.max(0, Math.round(Number(sec) || 0)); if (s <= 0) return '未开播'; if (s < 60) return '1 分钟'; var h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60); return h > 0 ? (m > 0 ? h + '小时' + m + '分' : h + '小时') : (m + ' 分钟'); }
+  function fmtInt(n) { return (Number(n) || 0).toLocaleString('zh-CN'); }
+  function toast(msg) { if (!toastEl) return; toastEl.textContent = msg; toastEl.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(function () { toastEl.hidden = true; }, 3200); }
+  function fallbackData() { return { star: { slug: SLUG, name: '鲤鱼炫', role: '牛牛传媒主播', badge_name: '电饭煲', room_id: '25294100', huya_url: 'https://www.huya.com/25294100', cover_url: '/stars/liyuxuan/cover.jpg', avatar_proxy: '/stars/liyuxuan/assets/liyuxuan-mascot.png', bio: '把直播间的高光、鱼塘里的水纹和水友写下的信，放进一座会呼吸的蓝色鱼塘。', live: { live_status: 'OFF', live_seconds: 0, chats: 0 } }, wallpapers: [], fanart: [], clips: [], stickers: [], memes: [], notes: [], notices: [], milestones: [], persona: [] }; }
+  function normalizeData(d) { var base = fallbackData(); d = d && typeof d === 'object' ? d : {}; d.star = Object.assign(base.star, d.star || {}); d.star.avatar_proxy = avatarUrl; ['wallpapers', 'fanart', 'clips', 'stickers', 'memes', 'notes', 'notices', 'milestones', 'persona'].forEach(function (key) { d[key] = Array.isArray(d[key]) ? d[key] : []; }); return d; }
+  function parseRoute() { var h = (location.hash || '#/home').replace(/^#\/?/, '').split('?')[0].toLowerCase(); if (h === 'memes') return 'archive'; if (h === 'stickers') return 'clips'; return ['home', 'archive', 'clips', 'gallery', 'wall', 'submit', 'song-admin'].indexOf(h) >= 0 ? h : 'home'; }
+  function syncNav() { document.querySelectorAll('[data-route]').forEach(function (a) { a.classList.toggle('is-on', a.getAttribute('data-route') === state.route); }); }
+  function syncTopbar() { var topbar = document.getElementById('lyTopbar'); if (topbar) topbar.classList.toggle('is-scrolled', window.scrollY > 22); }
+  function updateLive(d) { if (!liveEl) return; var live = d.star && d.star.live ? d.star.live : {}; var on = live.live_status === 'ON'; liveEl.classList.toggle('is-on', on); liveEl.innerHTML = '<i></i><span>' + (on ? ('LIVE · ' + fmtDur(live.live_seconds)) : ('OFF AIR · 今日弹幕 ' + fmtInt(live.chats))) + '</span>'; }
+  function itemCount(d) { return (d.clips || []).length + (d.wallpapers || []).length + (d.fanart || []).length + (d.stickers || []).length + (d.memes || []).length; }
 
-  function setupPortraits() {
-    const hero = home.querySelector('.hero');
-    const slides = [...hero.querySelectorAll('.portrait-slide')];
-    const controls = hero.querySelector('.photo-controls');
-    const steps = controls.querySelectorAll('[data-step]');
-    const strip = controls.querySelector('.photo-strip');
-    const auto = controls.querySelector('.auto-scene');
-    const preferenceKey = 'liyuxuan.scene';
-    let preference;
-    try { preference = localStorage.getItem(preferenceKey); } catch {}
-    let automatic = preference === 'auto';
-    let pending;
-    const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
-    const air = hero.querySelector('.scene-air');
-    // Use the same staggered positions across scenes. Keep the face and title clear.
-    const positions = [[4, 35], [94, 62], [17, 18], [37, 26], [2, 72], [88, 12],
-      [31, 8], [97, 31], [10, 26], [41, 16], [25, 32], [91, 74], [46, 5], [35, 69]];
-    positions.forEach(([x, y], i) => {
-      const fleck = document.createElement('i');
-      fleck.style.setProperty('--x', x + '%');
-      fleck.style.top = y + '%';
-      fleck.style.setProperty('--size', .55 + (i * 7 % 11) / 14);
-      fleck.style.setProperty('--period', 8 + (i * 3 % 7) + 's');
-      fleck.style.animationDelay = -(i * 2.71 + 1.6) + 's';
-      air.append(fleck);
-    });
-    const visibility = new IntersectionObserver(([entry]) => {
-      hero.classList.toggle('out-of-view', !entry.isIntersecting);
-    });
-    visibility.observe(hero);
-    let index = 0;
-    let drag;
+  function activeSong() { return songState.songs.find(function (s) { return String(s.id) === String(songState.activeId); }) || songState.songs[0] || null; }
+  function songSrc(song) { return song && (song.audio_url || song.url) ? (song.audio_url || song.url) : ''; }
+  function songApi() { return '/api/cosmos/star/' + encodeURIComponent(SLUG) + '/songs'; }
+  function adminSongApi(id, action) { return '/api/admin/star/' + encodeURIComponent(SLUG) + '/songs' + (id ? '/' + encodeURIComponent(id) : '') + (action ? '/' + action : ''); }
 
-    function syncControls() {
-      controls.hidden = !slides.length;
-      for (const button of [...steps, auto]) button.hidden = slides.length < 2;
-      auto.setAttribute('aria-pressed', String(automatic));
-      const current = slides[index];
-      if (!current) return;
-      home.dataset.scene = current.dataset.scene;
-      document.getElementById('sceneName').textContent = current.dataset.name;
-      document.getElementById('sceneGreeting').textContent = current.dataset.caption;
-      slides.forEach((slide, i) => {
-        slide.classList.toggle('is-current', i === index);
-        slide.setAttribute('aria-hidden', String(i !== index));
-        strip.children[i].setAttribute('aria-pressed', String(i === index));
-      });
-    }
-
-    function remember(value) {
-      automatic = value === 'auto';
-      auto.setAttribute('aria-pressed', String(automatic));
-      try { localStorage.setItem(preferenceKey, value); } catch {}
-    }
-
-    async function select(slide, direction = 1) {
-      if (!slide || slide === slides[index]) {
-        pending = null;
-        return;
-      }
-      pending = slide;
-      const image = slide.querySelector('img');
-      // Keep the current portrait visible until the last requested one is ready.
-      try { await image.decode(); } catch {
-        if (!image.naturalWidth) {
-          if (pending === slide) pending = null;
-          return;
-        }
-      }
-      if (pending !== slide || !slides.includes(slide)) return;
-      pending = null;
-      const previous = slides[index];
-      index = slides.indexOf(slide);
-      if (previous === slide) return;
-      slides.forEach(item => item.getAnimations().forEach(animation => animation.cancel()));
-      syncControls();
-      if (reducedMotion.matches) return;
-      const timing = { duration: 560, easing: 'cubic-bezier(.22,.68,.23,1)' };
-      previous.animate([{ opacity: 1 }, { opacity: 1 }], timing);
-      slide.animate([
-        { opacity: 0, transform: 'translateX(' + direction * 1.5 + '%)' },
-        { opacity: 1, transform: 'none' },
-      ], timing);
-    }
-
-    function choose(slide, direction) {
-      if (!slide) return;
-      remember(slide.dataset.scene);
-      select(slide, direction);
-    }
-
-    function changePhoto(step) {
-      if (slides.length < 2) return;
-      const from = pending ? slides.indexOf(pending) : index;
-      choose(slides[(from + step + slides.length) % slides.length], step);
-    }
-
-    function byName(name) {
-      return slides.find(slide => slide.dataset.scene === name) || slides[0];
-    }
-
-    function followClock() {
-      if (!automatic || document.hidden) return;
-      const hour = new Date().getHours();
-      const scene = hour < 5 || hour >= 20 ? 'night' : hour < 11 ? 'day' : hour < 16 ? 'railing' : 'coast';
-      select(byName(scene));
-    }
-
-    for (const slide of [...slides]) {
-      const photo = slide.querySelector('img');
-      slide.style.setProperty('--photo', 'url("' + photo.src + '")');
-      const thumb = document.createElement('button');
-      thumb.type = 'button';
-      thumb.dataset.scene = slide.dataset.scene;
-      thumb.setAttribute('aria-label', slide.dataset.name + '，' + photo.alt);
-      thumb.title = slide.dataset.name;
-      const preview = new Image();
-      preview.alt = '';
-      preview.src = photo.src;
-      preview.draggable = false;
-      thumb.append(preview);
-      strip.append(thumb);
-      thumb.onclick = () => choose(slide, slides.indexOf(slide) < index ? -1 : 1);
-
-      function unavailable() {
-        const i = slides.indexOf(slide);
-        if (i < 0) return;
-        if (pending === slide) pending = null;
-        slides.splice(i, 1);
-        thumb.remove();
-        slide.remove();
-        if (i < index) index--;
-        if (index >= slides.length) index = 0;
-        syncControls();
-      }
-      photo.addEventListener('error', unavailable);
-      if (photo.complete && !photo.naturalWidth) queueMicrotask(unavailable);
-    }
-    syncControls();
-    if (automatic) followClock();
-    else if (preference) select(byName(preference));
-    setInterval(followClock, 60_000);
-    document.addEventListener('visibilitychange', followClock);
-    auto.onclick = () => {
-      if (automatic) {
-        pending = null;
-        remember(slides[index].dataset.scene);
-        toast('已关闭自动换景');
-      } else {
-        remember('auto');
-        followClock();
-        toast('已开启自动换景，按本地时间切换照片');
-      }
-    };
-    steps.forEach(button => {
-      button.onclick = () => changePhoto(Number(button.dataset.step));
-    });
-    controls.querySelector('.view-original').onclick = () => {
-      const photo = slides[index]?.querySelector('img');
-      if (photo) openLightbox({ title: photo.alt, image_url: photo.src });
-    };
-    window.addEventListener('keydown', event => {
-      if (event.target.closest('input, textarea, [contenteditable]')) return;
-      if (home.hidden || event.altKey || event.ctrlKey || event.metaKey || document.querySelector('dialog[open]')) return;
-      if (event.defaultPrevented || !['ArrowLeft', 'ArrowRight'].includes(event.key) || hero.getBoundingClientRect().bottom < innerHeight / 2) return;
-      event.preventDefault();
-      changePhoto(event.key === 'ArrowRight' ? 1 : -1);
-    });
-
-    hero.addEventListener('pointerdown', event => {
-      if (slides.length < 2 || !event.isPrimary || event.button !== 0 || event.target.closest('a, button')) return;
-      drag = { id: event.pointerId, x: event.clientX, y: event.clientY };
-      hero.setPointerCapture(event.pointerId);
-    });
-    hero.addEventListener('pointermove', event => {
-      if (drag?.id !== event.pointerId || !slides.length || reducedMotion.matches) return;
-      const dx = event.clientX - drag.x;
-      if (Math.abs(dx) < Math.abs(event.clientY - drag.y)) return;
-      const shift = Math.max(-.04, Math.min(.04, dx * .25 / hero.clientWidth));
-      slides[index].style.transform = 'translateX(' + shift * 100 + '%) scale(' + (1 + 2 * Math.abs(shift)) + ')';
-    });
-    hero.addEventListener('pointerup', event => {
-      if (drag?.id !== event.pointerId) return;
-      const dx = event.clientX - drag.x;
-      if (Math.abs(dx) > Math.max(36, Math.abs(event.clientY - drag.y) * 1.3)) {
-        changePhoto(dx < 0 ? 1 : -1);
-      } else if (!reducedMotion.matches && Math.hypot(dx, event.clientY - drag.y) < 6) {
-        const bounds = air.getBoundingClientRect();
-        const ripple = document.createElement('span');
-        ripple.className = 'water-ring';
-        ripple.style.left = event.clientX - bounds.left + 'px';
-        ripple.style.top = event.clientY - bounds.top + 'px';
-        air.querySelector('.water-ring')?.remove();
-        air.append(ripple);
-        ripple.onanimationend = () => ripple.remove();
-      }
-    });
-    hero.addEventListener('lostpointercapture', event => {
-      if (drag?.id !== event.pointerId) return;
-      drag = null;
-      const slide = slides[index];
-      if (slide?.style.transform) {
-        slide.animate([{ transform: slide.style.transform }, { transform: 'none' }], { duration: 180 });
-        slide.style.transform = '';
-      }
-    });
-  }
-
-  setupPortraits();
-
-  function parseRoute() {
-    const hash = location.hash.replace(/^#\/?/, '').split('?')[0].toLowerCase();
-    if (hash === 'wall') return 'wall';
-    if (hash === 'memes') return 'archive';
-    if (hash === 'stickers') return 'clips';
-    return Object.hasOwn(pages, hash) ? hash : 'home';
-  }
-
-  function formatDuration(value) {
-    const minutes = Math.floor(Math.max(0, value) / 60);
-    if (value > 0 && minutes === 0) return '不到 1 分钟';
-    const hours = Math.floor(minutes / 60);
-    const rest = minutes % 60;
-    if (!hours) return rest + ' 分钟';
-    return rest ? hours + ' 小时 ' + rest + ' 分' : hours + ' 小时';
-  }
-
-  function renderMetric(id, value, format) {
-    const element = document.getElementById(id);
-    const valid = Number.isFinite(value) && value >= 0;
-    element.parentElement.hidden = !valid;
-    element.textContent = valid ? format(value) : '';
-  }
-
-  function renderLive() {
-    const live = loadFailed ? null : data?.star.live;
-    const status = { ON: '直播中', OFF: '休息中' }[live?.live_status];
-    const badge = document.getElementById('liveBadge');
-    badge.hidden = !status;
-    badge.textContent = status ?? '';
-    badge.classList.toggle('is-live', live?.live_status === 'ON');
-    renderMetric('liveDuration', live?.live_seconds, formatDuration);
-    renderMetric('liveChats', live?.chats, value => value.toLocaleString('zh-CN'));
-  }
-
-  const noteList = document.getElementById('noteList');
-  const editor = noteList.querySelector('.note-editor');
-  const noteDialog = document.getElementById('noteDialog');
-  const prevNote = document.getElementById('prevNote');
-  const nextNote = document.getElementById('nextNote');
-  const noteDate = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric' });
-  const notePages = document.querySelector('.note-pages');
-  const support = document.querySelector('.support');
-  const wallPreview = document.querySelector('.wall-preview');
-  let notePage = 0;
-  let noteLimit = 0;
-  let renderedNotes;
-
-  function changeNotePage(step) {
-    if (step < 0 ? prevNote.disabled : nextNote.disabled) return;
-    notePage += step;
-    renderNotes();
-    if (noteList.getBoundingClientRect().top < 0) noteList.scrollIntoView({ block: 'start' });
-  }
-
-  prevNote.onclick = () => changeNotePage(-1);
-  nextNote.onclick = () => changeNotePage(1);
-  noteList.addEventListener('keydown', event => {
-    if (event.target.closest('form')) return;
-    if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
-    event.preventDefault();
-    const direction = event.key === 'ArrowRight' ? 1 : -1;
-    const item = event.target.closest('li');
-    let next = direction > 0 ? item.nextElementSibling : item.previousElementSibling;
-    if (!next) {
-      if (direction > 0 ? nextNote.disabled : prevNote.disabled) return;
-      changeNotePage(direction);
-      next = direction > 0 ? editor.nextElementSibling : noteList.lastElementChild;
-    }
-    next.querySelector('button:not([hidden]), textarea').focus();
-  });
-
-  let swipeStart;
-  noteList.addEventListener('touchstart', event => {
-    swipeStart = event.touches.length === 1 && !event.target.closest('form') ? event.touches[0] : null;
-  }, { passive: true });
-  noteList.addEventListener('touchend', event => {
-    if (!swipeStart) return;
-    const end = event.changedTouches[0];
-    const dx = end.clientX - swipeStart.clientX;
-    const dy = end.clientY - swipeStart.clientY;
-    swipeStart = null;
-    if (Math.abs(dx) < Math.max(44, Math.abs(dy) * 1.5)) return;
-    event.preventDefault();
-    changeNotePage(dx < 0 ? 1 : -1);
-  });
-
-  // Keep the first visible message in view when the grid changes columns.
-  new ResizeObserver(() => {
-    if (route === 'wall' && noteLimit !== notesPerPage()) renderNotes();
-  }).observe(support);
-
-  function notesPerPage() {
-    // Reserve the first slot of every three-row page for the editor.
-    return 3 * (Number(getComputedStyle(noteList).getPropertyValue('--columns')) || 1) - 1;
-  }
-
-  function fillNote(element, note) {
-    const date = new Date(note.created_at);
-    const author = element.querySelector('.note-author');
-    element.querySelector('.note-text').textContent = note.content;
-    author.textContent = '@' + (note.nick || '匿名');
-    if (Number(note.member_verified) === 1) {
-      const badge = document.createElement('span');
-      badge.className = 'note-verified';
-      badge.textContent = '✓ 已认证虎牙';
-      author.appendChild(badge);
-    }
-    element.querySelector('.note-date').textContent = note.pinned ? '置顶' :
-      note.created_at && Number.isFinite(date.getTime()) ? noteDate.format(date) : '';
-  }
-
-  const likesKey = 'liyuxuan.likedNotes';
-  const likedNotes = new Set();
-  const pendingLikes = new Map();
-  const confirmedLikes = new Map();
-  try {
-    const saved = JSON.parse(localStorage.getItem(likesKey));
-    if (Array.isArray(saved)) saved.forEach(id => likedNotes.add(id));
-  } catch {}
-
-  function updateLike(button, note) {
-    const id = Number(note.id);
-    const busy = pendingLikes.has(id);
-    const count = Math.max(Number(note.likes) || 0, pendingLikes.get(id) || 0, confirmedLikes.get(id) || 0);
-    button.setAttribute('aria-pressed', String(busy || likedNotes.has(id)));
-    button.setAttribute('aria-busy', String(busy));
-    button.setAttribute('aria-label', '赞同' + (note.nick || '匿名') + '的便签，' + count + ' 个赞');
-    button.querySelector('span').textContent = count.toLocaleString('zh-CN');
-    button.onclick = () => likeNote(id, count);
-  }
-
-  async function likeNote(id, count) {
-    if (!Number.isSafeInteger(id) || pendingLikes.has(id)) return;
-    if (likedNotes.has(id)) return toast('这张便签已经点过赞了');
-    pendingLikes.set(id, count + 1);
-    renderNotes();
-    try {
-      const response = await fetch('/api/cosmos/wall/' + id + '/like', {
-        method: 'POST', signal: AbortSignal.timeout(12_000),
-      });
-      const result = await response.json();
-      if (!response.ok || !result.ok || !Number.isFinite(result.likes)) throw new Error('like');
-      confirmedLikes.set(id, result.likes);
-      likedNotes.add(id);
-      try { localStorage.setItem(likesKey, JSON.stringify([...likedNotes].slice(-500))); } catch {}
-    } catch {
-      toast('点赞失败，请稍后再试');
-    } finally {
-      pendingLikes.delete(id);
-      renderNotes();
-    }
-  }
-
-  function renderWallPreview(notes) {
-    // Prefer a recent short message, keeping pinned notes first and skipping repeated phrases.
-    const readable = notes.filter(note => !/^(.{1,4})\1{3,}$/u.test(note.content.replace(/\s/g, '')));
-    const note = readable.find(note => [...note.content.trim()].length <= 40) || readable[0];
-    wallPreview.querySelector('.note-signature').hidden = !note;
-    if (note) {
-      fillNote(wallPreview, note);
-    } else {
-      wallPreview.querySelector('.note-text').textContent = data ? '来给鲤鱼炫留句话吧。' :
-        loadFailed ? '便签暂时无法加载' : '正在读取便签…';
-    }
-  }
-
-  // Keep confirmed notes visible while the read endpoint catches up.
-  let recentNotes = [];
-  function renderNotes(publishedId) {
-    const saved = Array.isArray(data?.notes) ? data.notes : [];
-    recentNotes = recentNotes.filter(note => Date.now() - note.created_at < 120_000 &&
-      !saved.some(item => item?.id === note.id));
-    const notes = [...recentNotes, ...saved]
-      .filter(note => typeof note?.content === 'string' && note.content.trim())
-      .sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || b.created_at - a.created_at);
-    if (route !== 'wall') {
-      if (route === 'home') renderWallPreview(notes);
+  function renderSongQueue() {
+    if (!playerQueue) return;
+    if (!songState.songs.length) {
+      playerQueue.innerHTML = '<p class="ly-player-empty">曲库还没有歌曲</p>';
       return;
     }
-    const message = document.getElementById('noteMessage');
-    message.hidden = notes.length > 0;
-    if (!notes.length) {
-      message.textContent = data ? '还没有便签，来写下第一张吧。' :
-        loadFailed ? '便签暂时无法加载' : '正在加载便签…';
-    }
+    playerQueue.innerHTML = songState.songs.map(function (song) {
+      return '<button type="button" class="ly-player-song' + (String(song.id) === String(songState.activeId) ? ' is-active' : '') + '" data-song-select="' + esc(song.id) + '"><b>' + esc(song.title || '未命名歌曲') + '</b><span>' + esc(song.artist || '鲤鱼炫鱼塘曲单') + '</span></button>';
+    }).join('');
+  }
 
-    const limit = notesPerPage();
-    const pageCount = Math.ceil(notes.length / limit);
-    const firstIndex = notePage * noteLimit;
-    notePage = Math.max(0, Math.min(pageCount - 1, Math.floor(firstIndex / limit)));
-    const publishedIndex = publishedId ? notes.findIndex(note => note.id === publishedId) : -1;
-    if (publishedIndex >= 0) notePage = Math.floor(publishedIndex / limit);
-    noteLimit = limit;
-    notePages.hidden = pageCount < 2;
-    prevNote.disabled = notePage === 0;
-    nextNote.disabled = notePage >= pageCount - 1;
-    document.getElementById('notePage').textContent = pageCount ? (notePage + 1) + ' / ' + pageCount : '';
-
-    // Don't rebuild the current page on a live refresh unless its notes changed.
-    const start = notePage * limit;
-    const visible = notes.slice(start, start + limit);
-    const key = JSON.stringify(visible.map(n => [n.id, n.content, n.nick, n.pinned, n.created_at]));
-    if (key === renderedNotes) {
-      noteList.querySelectorAll('.note-like').forEach((button, i) => updateLike(button, visible[i]));
+  function syncPlayer(forceSource) {
+    if (!playerEl) return;
+    playerEl.hidden = false;
+    var song = activeSong();
+    if (!song) {
+      playerTitle.textContent = songState.error ? '歌曲库暂时不可用' : '鱼塘还没有放歌';
+      playerArtist.textContent = songState.error || '前往每日一曲管理上传 MP3';
+      if (audioEl && audioEl.getAttribute('src')) { audioEl.pause(); audioEl.removeAttribute('src'); audioEl.load(); }
+      renderSongQueue();
       return;
     }
-    renderedNotes = key;
-    const template = document.getElementById('noteTemplate');
-    // Leave the editor mounted so refreshes and column changes preserve typing.
-    while (editor.nextElementSibling) editor.nextElementSibling.remove();
-    noteList.append(...visible.map(note => {
-      const item = template.content.firstElementChild.cloneNode(true);
-      fillNote(item, note);
-      updateLike(item.querySelector('.note-like'), note);
-      item.querySelector('.note-open').onclick = () => {
-        fillNote(noteDialog, note);
-        noteDialog.showModal();
-      };
-      return item;
-    }));
-    if (publishedIndex >= 0 && !home.hidden) {
-      const card = noteList.children[publishedIndex - start + 1].querySelector('button');
-      card.focus({ preventScroll: true });
-      card.scrollIntoView({ block: 'nearest' });
+    playerTitle.textContent = song.title || '未命名歌曲';
+    playerArtist.textContent = song.artist || '鲤鱼炫鱼塘曲单';
+    var src = songSrc(song);
+    if (audioEl && src && (forceSource || audioEl.dataset.songId !== String(song.id))) {
+      var wasPlaying = !audioEl.paused;
+      audioEl.dataset.songId = String(song.id);
+      audioEl.src = src;
+      audioEl.load();
+      if (wasPlaying) audioEl.play().catch(function () {});
     }
+    renderSongQueue();
   }
 
-  const writeNote = document.querySelector('.write-note');
-  const closeNote = document.getElementById('closeNote');
-  const noteForm = document.getElementById('noteForm');
-  const noteNick = document.getElementById('noteNick');
-  const noteContent = document.getElementById('noteContent');
-  const noteError = document.getElementById('noteError');
-  const publishNote = document.getElementById('publishNote');
-  const previewNote = document.getElementById('previewNote');
-
-  function setEditorOpen(open) {
-    noteForm.hidden = !open;
-    writeNote.hidden = open;
-    writeNote.setAttribute('aria-expanded', String(open));
-    writeNote.querySelector('strong').textContent = noteContent.value || noteNick.value ? '继续写便签' : '写一张便签';
-  }
-  writeNote.onclick = () => {
-    setEditorOpen(true);
-    noteContent.focus();
-  };
-  closeNote.onclick = () => {
-    setEditorOpen(false);
-    writeNote.focus({ preventScroll: true });
-  };
-  noteForm.onkeydown = event => {
-    if (event.key === 'Escape' && !event.isComposing) closeNote.click();
-  };
-  function updateDraft() {
-    noteError.textContent = '';
-    document.getElementById('noteCount').textContent = noteContent.value.length + ' / 240';
-  }
-  noteForm.oninput = updateDraft;
-
-  function readNote() {
-    const nick = noteNick.value.trim();
-    const content = noteContent.value.trim();
-    if (!nick || content.length < 2) {
-      noteError.textContent = !nick ? '请填写昵称' : '请至少写两个字';
-      (!nick ? noteNick : noteContent).focus();
-      return null;
-    }
-    return { nick, content };
+  function syncHomeLiveCard(d) {
+    var card = document.querySelector('.ly-live-card');
+    if (!card || !d || !d.star) return;
+    var live = d.star.live || {}, on = live.live_status === 'ON';
+    var stateEl = card.querySelector('.ly-live-state');
+    if (stateEl) { stateEl.classList.toggle('is-on', on); stateEl.innerHTML = '<i></i>' + (on ? '开播中' : '休息中'); }
+    var values = { duration: on ? fmtDur(live.live_seconds) : '未开播', chats: fmtInt(live.chats), items: itemCount(d) + ' 项', room: d.star.room_id || '25294100', badge: d.star.badge_name || '电饭煲' };
+    card.querySelectorAll('[data-live-value]').forEach(function (el) { var key = el.getAttribute('data-live-value'); if (values[key] != null) el.textContent = values[key]; });
   }
 
-  previewNote.onclick = () => {
-    const note = readNote();
-    if (!note) return;
-    fillNote(noteDialog, { ...note, created_at: Date.now() });
-    noteDialog.showModal();
-  };
+  function syncPlayerCollapse() {
+    if (!playerEl) return;
+    var collapsed = playerEl.classList.contains('is-collapsed');
+    var toggle = playerEl.querySelector('[data-player-collapse]');
+    var expand = playerEl.querySelector('[data-player-expand]');
+    if (toggle) { toggle.setAttribute('aria-expanded', String(!collapsed)); toggle.setAttribute('aria-label', collapsed ? '展开每日一曲' : '收起每日一曲'); toggle.textContent = collapsed ? '展开' : '收起'; }
+    if (expand) expand.hidden = !collapsed;
+  }
 
-  noteForm.onsubmit = async event => {
-    event.preventDefault();
-    if (publishNote.disabled) return;
-    const note = readNote();
-    if (!note) return;
-    noteError.textContent = '';
-    closeNote.disabled = publishNote.disabled = previewNote.disabled = true;
-    noteNick.readOnly = noteContent.readOnly = true;
-    const publishLabel = publishNote.textContent;
-    publishNote.textContent = '发布中…';
-    try {
-      const response = await fetch('/api/cosmos/submit/wall', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ star_slug: slug, ...note }),
-        signal: AbortSignal.timeout(12_000),
+  function reflectionImages(d) {
+    var remote = [].concat(Array.isArray(d.wallpapers) ? d.wallpapers : [], Array.isArray(d.fanart) ? d.fanart : []).map(function (x) { return x && x.image_url; }).filter(Boolean);
+    var local = [
+      '/stars/liyuxuan/assets/xuan/13442150756345319.webp',
+      '/stars/liyuxuan/assets/xuan/13442150799361294.webp',
+      '/stars/liyuxuan/assets/xuan/13442150816587100.webp',
+      '/stars/liyuxuan/assets/xuan/13442150825096785.webp',
+      '/stars/liyuxuan/assets/xuan/13442150831490544.webp'
+    ];
+    return remote.length ? remote.concat(local) : local;
+  }
+
+  function stopReflectionCarousel() { if (reflectionTimer) { clearInterval(reflectionTimer); reflectionTimer = null; } }
+  function startReflectionCarousel(d) {
+    stopReflectionCarousel();
+    if (state.route !== 'home') return;
+    var images = reflectionImages(d), frame = document.querySelector('.ly-reflection-frame'), img = document.getElementById('lyReflectionImage');
+    if (!img || !images.length) return;
+    var count = frame && frame.querySelector('[data-reflection-count]');
+    var setImage = function (nextIndex, animate) {
+      reflectionIndex = (nextIndex + images.length) % images.length;
+      img.classList.remove('is-changing');
+      if (animate) {
+        void img.offsetWidth;
+        var reveal = function () { img.classList.remove('is-changing'); };
+        img.addEventListener('load', reveal, { once: true });
+        setTimeout(reveal, 1200);
+      }
+      img.src = images[reflectionIndex];
+      if (animate) img.classList.add('is-changing');
+      if (count) count.textContent = String(reflectionIndex + 1).padStart(2, '0') + ' / ' + String(images.length).padStart(2, '0');
+    };
+    var step = function (delta) { setImage(reflectionIndex + delta, true); };
+    setImage(reflectionIndex, false);
+    if (frame) {
+      var previous = frame.querySelector('[data-reflection-prev]');
+      var next = frame.querySelector('[data-reflection-next]');
+      if (previous) previous.addEventListener('click', function (event) { event.stopPropagation(); step(-1); });
+      if (next) next.addEventListener('click', function (event) { event.stopPropagation(); step(1); });
+      var dragStart = null;
+      frame.addEventListener('pointerdown', function (event) {
+        if (event.target.closest('button') || (event.pointerType === 'mouse' && event.button !== 0)) return;
+        event.preventDefault();
+        dragStart = { x: event.clientX, id: event.pointerId };
+        frame.classList.add('is-dragging');
+        if (frame.setPointerCapture) frame.setPointerCapture(event.pointerId);
       });
-      const result = await response.json().catch(() => ({}));
-      if (!response.ok || !result.ok) {
-        noteError.textContent = result.error || '发布失败，请稍后再试。';
-        return;
-      }
-      noteForm.reset();
-      setEditorOpen(false);
-      updateDraft();
-      toast(result.message || '便签已发布');
-      notePage = 0;
-      if (result.status === 'approved' && result.id) {
-        recentNotes.unshift({
-          ...note,
-          id: result.id,
-          nick: result.member_verified ? '我' : note.nick,
-          member_verified: Number(result.member_verified) === 1 ? 1 : 0,
-          created_at: Date.now(),
-        });
-        renderNotes(result.id);
-      }
-      if (loading) refreshAfterPublish = true;
-      else load();
-    } catch {
-      noteError.textContent = '未能确认发布结果，请先查看应援便签再重试。';
-    } finally {
-      closeNote.disabled = publishNote.disabled = previewNote.disabled = false;
-      noteNick.readOnly = noteContent.readOnly = false;
-      publishNote.textContent = publishLabel;
+      frame.addEventListener('pointerup', function (event) {
+        if (!dragStart) return;
+        var distance = event.clientX - dragStart.x;
+        dragStart = null;
+        frame.classList.remove('is-dragging');
+        if (Math.abs(distance) >= 42) step(distance < 0 ? 1 : -1);
+      });
+      frame.addEventListener('pointercancel', function () { dragStart = null; frame.classList.remove('is-dragging'); });
     }
-  };
+    reflectionTimer = setInterval(function () {
+      if (document.hidden || state.route !== 'home') return;
+      step(1);
+    }, 6000);
+  }
+
+  function loadSongs() {
+    return fetch(songApi(), { cache: 'no-store' }).then(function (r) {
+      return r.json().then(function (body) { if (!r.ok) throw new Error(body.error || '歌曲库读取失败'); return body; });
+    }).then(function (body) {
+      songState.songs = Array.isArray(body.songs) ? body.songs : [];
+      songState.serverActiveId = body.active_id || (songState.songs[0] && songState.songs[0].id) || '';
+      songState.activeId = songState.serverActiveId;
+      songState.ready = true;
+      songState.error = '';
+      syncPlayer(true);
+      return songState.songs;
+    }).catch(function (err) {
+      songState.ready = true;
+      songState.error = err.message || '歌曲库不可用';
+      syncPlayer(false);
+      return [];
+    });
+  }
+
+  function setPlayerSong(id, autoplay) {
+    var song = songState.songs.find(function (s) { return String(s.id) === String(id); });
+    if (!song) return;
+    songState.activeId = song.id;
+    syncPlayer(true);
+    if (autoplay && audioEl) audioEl.play().catch(function () {});
+  }
+
+  function stepPlayer(delta) {
+    if (!songState.songs.length) return;
+    var index = songState.songs.findIndex(function (s) { return String(s.id) === String(songState.activeId); });
+    if (index < 0) index = 0;
+    index = (index + delta + songState.songs.length) % songState.songs.length;
+    setPlayerSong(songState.songs[index].id, true);
+  }
+
+  function readFileDataUrl(file) {
+    return new Promise(function (resolve, reject) {
+      var reader = new FileReader();
+      reader.onload = function () { resolve(String(reader.result || '')); };
+      reader.onerror = function () { reject(new Error('MP3 文件读取失败')); };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function renderHome(d) {
+    var s = d.star || {}, live = s.live || {}, liveOn = live.live_status === 'ON';
+    return '<section class="ly-page ly-home-page" data-route-page="home">' +
+      '<div class="ly-home-left"><div class="ly-home-copy ly-enter-card"><h1><span class="ly-title-line">烟火落进水面，</span><span class="ly-title-line is-accent">鲤鱼炫正在池心发光</span></h1><p>' + esc(s.bio || '把直播间的高光、鱼塘里的水纹和水友写下的信，放进一座会呼吸的蓝色鱼塘。') + '</p></div>' +
+      '<div class="ly-home-bottom"><div class="ly-bottle-cta"><span class="ly-bottle-emoji" aria-hidden="true">◌</span><div><b>池心有漂流瓶</b><small>点击进入水友留言湾</small></div><a href="#/wall" aria-label="进入漂流瓶留言湾">→</a></div></div>' +
+      '<div class="ly-home-extras ly-enter-card">' + window.NiuniuStarModules.renderHomeExtras(d) + '</div></div>' +
+      '<div class="ly-home-right"><aside class="ly-live-card ly-enter-card"><div class="ly-card-kicker">LIVE POND · 直播现场</div><div class="ly-live-state ' + (liveOn ? 'is-on' : '') + '"><i></i>' + (liveOn ? '开播中' : '休息中') + '</div><div class="ly-live-row"><span>直播时长</span><b data-live-value="duration">' + esc(liveOn ? fmtDur(live.live_seconds) : '未开播') + '</b></div><div class="ly-live-row"><span>今日弹幕</span><b data-live-value="chats">' + fmtInt(live.chats) + '</b></div><div class="ly-live-row"><span>已收录内容</span><b data-live-value="items">' + itemCount(d) + ' 项</b></div><div class="ly-live-row"><span>房间号</span><b data-live-value="room">' + esc(s.room_id || '25294100') + '</b></div><div class="ly-live-row"><span>粉丝牌</span><b data-live-value="badge">' + esc(s.badge_name || '电饭煲') + '</b></div><div class="ly-live-row"><span>当前水温</span><b>晴日 · 蓝</b></div></aside>' +
+      '<div class="ly-home-reflection ly-enter-card"><div class="ly-reflection-label">REFLECTIONS · 倒影图库</div><div class="ly-reflection-frame" tabindex="0" aria-label="倒影图库，可左右拖动切换图片"><img id="lyReflectionImage" alt="倒影图库轮播图片" loading="eager" draggable="false"><button type="button" class="ly-reflection-control is-prev" data-reflection-prev aria-label="上一张倒影">‹</button><button type="button" class="ly-reflection-control is-next" data-reflection-next aria-label="下一张倒影">›</button><span class="ly-reflection-count" data-reflection-count>01 / 01</span></div></div></div></section>';
+  }
+
+  function bottlePosition(index) { var positions = [[10, 18], [29, 10], [49, 20], [70, 12], [84, 30], [18, 55], [39, 64], [61, 51], [78, 69], [88, 52], [7, 78], [52, 82]]; return positions[index % positions.length]; }
+  function noteDetail(note) { if (!note) return '<div class="ly-wall-detail-empty"><span class="ly-bottle-big">◌</span><h3>点一只漂流瓶</h3><p>每一只瓶子里，都有水友写给鲤鱼炫的一句话。</p></div>'; var vBadge = Number(note.member_verified) === 1 ? ' <span class="ly-verified-badge">✓ 已认证虎牙</span>' : ''; return '<div class="ly-wall-detail-note"><div class="ly-detail-kicker">BOTTLE #' + String(note.id).padStart(2, '0') + '</div><h3>@' + esc(note.nick || '水友') + vBadge + '</h3><p>' + esc(note.content || '') + '</p><div class="ly-detail-foot"><span>' + esc(note.created_at ? new Date(note.created_at).toLocaleDateString('zh-CN') : '刚刚') + '</span><button type="button" class="ly-like-btn" data-sm-like="' + esc(note.id) + '">♥ ' + fmtInt(note.likes) + '</button></div></div>'; }
+  function renderWall(d) { var notes = Array.isArray(d.notes) ? d.notes : [], selected = notes.find(function (n) { return Number(n.id) === Number(ui.selectedNoteId); }) || null; var bottles = notes.map(function (n, i) { var pos = bottlePosition(i); var nick = n.nick || '水友', content = n.content || '', mark = Number(n.member_verified) === 1 ? ' ✓' : ''; var edge = (pos[0] <= 12 ? ' is-edge-left' : (pos[0] >= 84 ? ' is-edge-right' : '')) + (pos[1] <= 18 ? ' is-edge-top' : ''); return '<button type="button" class="ly-drift-bottle' + edge + (selected && Number(selected.id) === Number(n.id) ? ' is-selected' : '') + '" data-ly-bottle="' + esc(n.id) + '" style="left:' + pos[0] + '%;top:' + pos[1] + '%" aria-label="查看 @' + esc(nick) + ' 的漂流瓶"><span class="ly-bottle-cap"></span><span class="ly-bottle-glass"><span class="ly-bottle-paper"></span><span class="ly-bottle-shine"></span></span><span class="ly-bottle-nick">@' + esc(nick + mark) + '</span><span class="ly-bottle-tooltip">' + esc('@' + nick + mark + '：' + content) + '</span></button>'; }).join(''); if (!bottles) bottles = '<button type="button" class="ly-drift-bottle is-empty" data-ly-empty-bottle aria-label="写下第一只漂流瓶"><span class="ly-bottle-cap"></span><span class="ly-bottle-glass"><span class="ly-bottle-paper"></span><span class="ly-bottle-shine"></span></span><span class="ly-bottle-nick">第一只漂流瓶</span></button>'; var cleanName = String((d.star && d.star.name) || '鲤鱼炫').replace(/【牛牛】/g, ''); return '<section class="ly-page ly-wall-page" data-route-page="wall"><div class="ly-page-head"><div><div class="ly-kicker">DRIFT BOTTLE BAY · 漂流瓶湾</div><h1>把一句话，放进池心</h1><p>漂流瓶停在水面，悬浮查看留言，点击瓶子进入独立详情。</p></div><span class="ly-count-badge">' + String(notes.length).padStart(2, '0') + ' 瓶</span></div><div class="ly-wall-grid"><div class="ly-wall-pond"><div class="ly-wall-water-label">' + esc(cleanName) + ' 的水友留言湾</div>' + bottles + '<div class="ly-wall-pond-hint">点一只瓶子查看留言</div></div><aside class="ly-wall-side"><div class="ly-wall-detail" id="lyWallDetail">' + noteDetail(selected) + '</div><form class="ly-wall-form" id="smWallForm"><div class="ly-card-kicker">THROW A BOTTLE · 投放一只新瓶</div><input class="ly-input sm-inp" name="nick" required maxlength="24" placeholder="你的昵称"><textarea class="ly-textarea sm-ta" name="content" required maxlength="240" placeholder="写下一句给 ' + esc(cleanName) + ' 的话"></textarea><button type="submit" class="ly-btn ly-btn-primary">放入漂流瓶 <span>↗</span></button></form></aside></div></section>'; }
+  function renderInner(route, content) { var names = { archive: '鱼塘档案', clips: '水下切片', gallery: '倒影图库', submit: '投放投稿' }, english = { archive: 'ARCHIVE', clips: 'CLIPS', gallery: 'GALLERY', submit: 'SUBMIT' }; return '<section class="ly-page ly-inner-page" data-route-page="' + route + '"><div class="ly-page-head"><div><div class="ly-kicker">' + english[route] + ' · 鲤鱼炫鱼塘</div><h1>' + names[route] + '</h1><p>从池面往下看，直播档案、切片、写真和水友投稿都在这里沉着光。</p></div><span class="ly-watermark">LIYUXUAN / POND</span></div><div class="ly-inner-content">' + content + '</div></section>'; }
+
+  function renderSongAdmin() {
+    var list = songState.songs.map(function (s) { return '<article class="ly-song-admin-item"><div><b>' + esc(s.title) + '</b><span>' + esc(s.artist || '鲤鱼炫鱼塘曲单') + ' · ' + esc(s.date || '未标日期') + '</span></div><div class="ly-song-admin-actions"><button type="button" class="ly-mini-btn" data-song-set="' + esc(s.id) + '">' + (String(songState.serverActiveId) === String(s.id) ? '今日播放中' : '设为今日') + '</button><button type="button" class="ly-mini-btn is-danger" data-song-delete="' + esc(s.id) + '">删除</button></div></article>'; }).join('');
+    var authHint = songState.error && /401|登录|管理员/.test(songState.error) ? '<p class="ly-error">请先登录 <a href="/admin">后台管理员账号</a>，再上传或管理歌曲。</p>' : '';
+    return '<section class="ly-page ly-song-admin-page" data-route-page="song-admin"><div class="ly-page-head"><div><div class="ly-kicker">SONG ROOM · 每日一曲</div><h1>管理鱼塘里的歌</h1><p>上传 MP3（≤ 8MB）到服务器，选择今天播放的声音。</p></div><a class="ly-btn ly-btn-ghost" href="#/home">返回池面 <span>→</span></a></div><div class="ly-song-admin-grid"><form class="ly-song-form" id="lySongForm"><div class="ly-card-kicker">UPLOAD A TRACK</div><label>歌曲标题<input class="ly-input" name="title" required maxlength="80" placeholder="例如：晴天的鱼鳞"></label><label>演唱者 / 来源<input class="ly-input" name="artist" maxlength="60" placeholder="可填写歌手或曲目来源"></label><label>展示日期<input class="ly-input" name="date" type="date"></label><label>MP3 音源（≤ 8MB）<input class="ly-file" name="file" type="file" accept="audio/mpeg,.mp3" required></label><button type="submit" class="ly-btn ly-btn-primary">上传到服务器 <span>↗</span></button><p class="ly-form-note">仅总站长可上传 MP3（二进制流直写磁盘，上限 8MB）。上传前请先登录 <a href="/admin">后台管理员</a>。</p>' + authHint + '</form><div class="ly-song-list"><div class="ly-card-kicker">SERVER PLAYLIST · 服务器曲库</div>' + (songState.error && !authHint ? '<p class="ly-error">' + esc(songState.error) + '</p>' : '') + (list || '<p class="ly-muted">还没有歌曲，先上传一首 MP3。</p>') + '</div></div></section>';
+  }
 
   function render() {
-    home.hidden = route !== 'home' && route !== 'wall';
-    content.hidden = !home.hidden;
-    home.querySelector('.hero').hidden = wallPreview.hidden = route !== 'home';
-    support.hidden = route !== 'wall';
-    renderLive();
-    if (content.hidden) {
-      renderNotes();
-      return;
-    }
-
-    navLinks.forEach((link) => {
-      if (link.dataset.route === route) link.setAttribute('aria-current', 'page');
-      else link.removeAttribute('aria-current');
-    });
-    if (data) {
-      view.innerHTML = pages[route](data, ui);
-    } else if (loadFailed) {
-      view.innerHTML = '<div class="load-message"><p role="status">暂时无法读取主播档案。</p><button type="button" class="sm-btn" id="retryStar">重新连接</button></div>';
-      document.getElementById('retryStar').addEventListener('click', load);
-    } else {
-      view.innerHTML = '<p class="load-message" role="status">正在读取主播档案…</p>';
-    }
+    if (!state.data || !window.NiuniuStarModules || !view) return;
+    stopReflectionCarousel();
+    syncNav(); updateLive(state.data); syncTopbar();
+    var d = state.data, M = window.NiuniuStarModules, html = '';
+    if (state.route === 'home') html = renderHome(d);
+    else if (state.route === 'wall') html = renderWall(d);
+    else if (state.route === 'song-admin') html = renderSongAdmin();
+    else if (state.route === 'archive') html = renderInner('archive', M.renderArchivePage(d, ui));
+    else if (state.route === 'clips') html = renderInner('clips', M.renderClipsPage(d, ui));
+    else if (state.route === 'gallery') html = renderInner('gallery', M.renderGalleryPage(d, ui));
+    else if (state.route === 'submit') html = renderInner('submit', M.renderSubmitPage(d, ui));
+    view.innerHTML = html;
+    if (state.route === 'wall') bindWallBottles();
+    if (state.route === 'home') startReflectionCarousel(state.data);
+    if (state.route === 'home' && window.LyPondScene) window.LyPondScene.setMode('home');
+    if (state.route !== 'home' && state.route !== 'wall' && window.LyPondScene) window.LyPondScene.setMode('ambient');
+    if (state.route === 'wall' && window.LyPondScene) window.LyPondScene.setMode('wall');
+    syncPlayer(false);
+    if (playerEl) playerEl.classList.toggle('is-collapsed', state.route !== 'home');
+    syncPlayerCollapse();
   }
 
-  async function load() {
-    if (loading) return;
-    const hadData = Boolean(data);
-    loading = true;
-    loadFailed = false;
-    if (!hadData) render();
+  function bindWallBottles() { view.querySelectorAll('[data-ly-bottle]').forEach(function (button) { button.addEventListener('click', function () { ui.selectedNoteId = Number(button.getAttribute('data-ly-bottle')) || 0; render(); var detail = document.getElementById('lyWallDetail'); if (detail) detail.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }); }); var empty = view.querySelector('[data-ly-empty-bottle]'); if (empty) empty.addEventListener('click', function () { var input = view.querySelector('[name="nick"]'); if (input) input.focus(); }); }
+  function refreshStarData() { return fetch('/api/cosmos/star/' + encodeURIComponent(SLUG), { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (fresh) { if (fresh && fresh.star) { var firstLoad = !state.realLoaded; state.realLoaded = true; state.data = normalizeData(fresh); updateLive(state.data); syncHomeLiveCard(state.data); if (firstLoad) render(); else if (state.route === 'home' && !reflectionTimer) startReflectionCarousel(state.data); } return state.data; }).catch(function () { return state.data; }); }
+  function openLightbox(item) { if (!lightboxDialog || !item) return; lbTitle.textContent = item.title || '倒影原图'; lbBody.innerHTML = '<img src="' + esc(item.image_url) + '" alt="' + esc(item.title) + '"><div style="margin-top:14px"><a class="ly-btn ly-btn-primary" href="' + esc(item.image_url) + '" download>下载原图</a></div>'; lightboxDialog.showModal(); }
 
-    try {
-      const response = await fetch('/api/cosmos/star/' + slug, {
-        cache: 'no-store',
-        signal: AbortSignal.timeout(12_000),
+  function bindSongEvents() {
+    if (document._lySongBound) return;
+    document._lySongBound = true;
+    document.addEventListener('submit', function (e) {
+      if (!e.target || e.target.id !== 'lySongForm') return;
+      e.preventDefault();
+      var form = e.target, fd = new FormData(form), file = fd.get('file');
+      if (!file || !file.name || !/\.mp3$/i.test(file.name)) { toast('请选择 MP3 文件'); return; }
+      if (file.size > 8 * 1024 * 1024) { toast('MP3 文件不能超过 8MB'); return; }
+      var qs = new URLSearchParams({
+        title: String(fd.get('title') || '').trim(),
+        artist: String(fd.get('artist') || '').trim(),
+        date: String(fd.get('date') || '').trim(),
       });
-      if (!response.ok) throw new Error('无法读取主播档案');
-      const fresh = await response.json();
-      if (!fresh.star) throw new Error('缺少主播资料');
-      data = fresh;
-    } catch {
-      loadFailed = true;
-    } finally {
-      loading = false;
-      if (!hadData || route === 'home' || route === 'wall') render();
-      else renderLive();
-      if (refreshAfterPublish) {
-        refreshAfterPublish = false;
-        load();
+      toast('正在流式上传 MP3 到服务器…');
+      fetch(adminSongApi() + '?' + qs.toString(), {
+        method: 'POST',
+        headers: { 'Content-Type': 'audio/mpeg' },
+        body: file,
+      }).then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || '歌曲上传失败'); return j; }); }).then(function () { form.reset(); toast('歌曲已上传'); return loadSongs(); }).then(render).catch(function (err) { toast(err.message || '歌曲上传失败'); });
+    });
+    document.addEventListener('click', function (e) {
+      var toggle = e.target.closest('[data-song-toggle]');
+      if (toggle && audioEl) { if (audioEl.paused) audioEl.play().catch(function () {}); else audioEl.pause(); return; }
+      var prev = e.target.closest('[data-song-prev]'); if (prev) { stepPlayer(-1); return; }
+      var next = e.target.closest('[data-song-next]'); if (next) { stepPlayer(1); return; }
+      var queue = e.target.closest('[data-song-queue]'); if (queue && playerQueue) { playerQueue.hidden = !playerQueue.hidden; return; }
+      var collapse = e.target.closest('[data-player-collapse]'); if (collapse && playerEl) { playerEl.classList.toggle('is-collapsed'); syncPlayerCollapse(); return; }
+      var expand = e.target.closest('[data-player-expand]'); if (expand && playerEl) { playerEl.classList.remove('is-collapsed'); syncPlayerCollapse(); return; }
+      var select = e.target.closest('[data-song-select]'); if (select) { setPlayerSong(select.getAttribute('data-song-select'), true); if (playerQueue) playerQueue.hidden = true; return; }
+      var set = e.target.closest('[data-song-set]');
+      if (set) {
+        fetch(adminSongApi(set.getAttribute('data-song-set'), 'active'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || '切换失败'); return j; }); }).then(function () { toast('已切换今日歌曲'); return loadSongs(); }).then(render).catch(function (err) { toast(err.message || '切换失败'); });
+        return;
       }
+      var del = e.target.closest('[data-song-delete]');
+      if (del) {
+        fetch(adminSongApi(del.getAttribute('data-song-delete')), { method: 'DELETE' }).then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || '删除失败'); return j; }); }).then(function () { toast('歌曲已删除'); return loadSongs(); }).then(render).catch(function (err) { toast(err.message || '删除失败'); });
+      }
+    });
+    if (audioEl) {
+      audioEl.addEventListener('play', function () { document.body.classList.add('ly-song-playing'); });
+      audioEl.addEventListener('pause', function () { document.body.classList.remove('ly-song-playing'); });
+      audioEl.addEventListener('ended', function () { stepPlayer(1); });
     }
   }
 
-  function toast(message) {
-    toastElement.textContent = message;
-    toastElement.hidden = false;
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { toastElement.hidden = true; }, 3200);
-  }
-
-  function openLightbox(item) {
-    if (!item.image_url) return;
-    let url;
-    try {
-      url = new URL(item.image_url, location.origin);
-    } catch {
-      return;
-    }
-    if (!['http:', 'https:'].includes(url.protocol)) return;
-    lightboxTitle.textContent = item.title || '原图预览';
-    lightboxImage.alt = item.alt || item.title || '';
-    lightboxImage.src = url.href;
-    lightboxDownload.href = url.href;
-    lightbox.showModal();
-  }
-
-  modules.bindInteractions({ root: view, slug, getData: () => data, ui, rerender: render, toast, openLightbox });
-  window.addEventListener('hashchange', () => {
-    route = parseRoute();
-    render();
-    window.scrollTo(0, 0);
-  });
-  load();
-  setInterval(() => {
-    if ((route === 'home' || route === 'wall') && !document.hidden) load();
-  }, 60_000);
+  if (document.getElementById('lbClose')) document.getElementById('lbClose').onclick = function () { lightboxDialog.close(); };
+  window.NiuniuStarModules.bindInteractions({ root: view, slug: SLUG, getData: function () { return state.data; }, ui: ui, rerender: render, toast: toast, openLightbox: openLightbox });
+  bindSongEvents();
+  window.addEventListener('hashchange', function () { state.route = parseRoute(); render(); window.scrollTo({ top: 0, behavior: 'instant' }); });
+  window.addEventListener('scroll', syncTopbar, { passive: true });
+  state.route = parseRoute(); state.data = normalizeData(fallbackData()); render();
+  loadSongs().then(function () { if (state.route === 'song-admin') render(); else syncPlayer(false); });
+  refreshStarData();
+  refreshTimer = setInterval(function () { if (!document.hidden) refreshStarData(); }, 60000);
+  document.fonts && document.fonts.ready ? document.fonts.ready.then(function () { document.body.classList.remove('ly-font-pending'); document.body.classList.add('ly-font-ready'); }) : document.body.classList.add('ly-font-ready');
+  window.addEventListener('beforeunload', function () { clearInterval(refreshTimer); stopReflectionCarousel(); });
 })();
