@@ -1215,7 +1215,9 @@ window.HuashengmiPlay = (() => {
     if (volRow) volRow.hidden = !hasLocalTracks;
     if (welcomeBtn) {
       welcomeBtn.classList.toggle('is-main', !hasLocalTracks);
-      welcomeBtn.textContent = hasLocalTracks ? '📣 欢迎词' : '📣 播放欢迎原声';
+      welcomeBtn.textContent = welcomePlaying
+        ? '🔊 正在播放…'
+        : (hasLocalTracks ? '📣 欢迎词' : '📣 播放欢迎原声');
     }
     if (playBtn) playBtn.textContent = bgmPlaying ? '⏸ 暂停' : '▶ 播放';
     if (loopBtn) {
@@ -1394,14 +1396,15 @@ window.HuashengmiPlay = (() => {
   function armWelcomeGesture() {
     if (welcomeGestureArmed || welcomePlayedOnce) return;
     welcomeGestureArmed = true;
-    const onFirstGesture = () => {
+    const onFirstGesture = (e) => {
+      if (e?.target?.closest?.('#bgmWelcomeBtn')) return;
       welcomeGestureArmed = false;
-      ['pointerdown', 'keydown', 'touchend'].forEach(ev => window.removeEventListener(ev, onFirstGesture, true));
+      ['click', 'keydown', 'touchend'].forEach(ev => window.removeEventListener(ev, onFirstGesture, true));
       if (!welcomePlayedOnce && !bgmPlaying && !activeNoiseId) {
-        playWelcomeVoice(false, getWelcomeRepeat());
+        playWelcomeVoice(true, getWelcomeRepeat());
       }
     };
-    ['pointerdown', 'keydown', 'touchend'].forEach(ev => window.addEventListener(ev, onFirstGesture, { capture: true, passive: true }));
+    ['click', 'keydown', 'touchend'].forEach(ev => window.addEventListener(ev, onFirstGesture, { capture: true, passive: true }));
   }
 
   async function playWelcomeVoice(isAutoAttempt = false, repeatTimes = 1) {
@@ -1412,9 +1415,9 @@ window.HuashengmiPlay = (() => {
     const seq = ++welcomePlaySeq;
     let remaining = Math.max(1, Math.floor(Number(repeatTimes) || 1));
     try {
-      const player = media.player(src);
+      const player = (media && typeof media.player === 'function') ? media.player(src) : new Audio(src);
       welcomeAudio = player;
-      player.volume = typeof siteConfig.bgm?.welcomeVolume === 'number' ? siteConfig.bgm.welcomeVolume : 0.45;
+      player.volume = typeof siteConfig.bgm?.welcomeVolume === 'number' ? siteConfig.bgm.welcomeVolume : 0.8;
       player.onended = () => {
         if (seq !== welcomePlaySeq || welcomeAudio !== player) return;
         remaining -= 1;
@@ -1451,8 +1454,8 @@ window.HuashengmiPlay = (() => {
       welcomePlaying = false;
       if (isAutoAttempt && err?.name === 'NotAllowedError') {
         armWelcomeGesture();
-      } else if (!isAutoAttempt && err?.name !== 'AbortError') {
-        notifyToast('欢迎原声暂时无法播放，请稍后再试');
+      } else if (!isAutoAttempt) {
+        notifyToast('欢迎原声暂时无法播放：' + (err?.name || '未知错误'));
       }
       syncBgmUI();
     }
