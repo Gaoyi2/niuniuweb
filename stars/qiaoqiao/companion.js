@@ -189,10 +189,80 @@
     return '升到 Lv.' + lv + ' 啦！' + (names.length ? '解锁' + names.join('、') + '。' : levels[lv - 1]);
   }
   const actions = {
-    pat: ['摸摸', '呼噜呼噜，摸到我喜欢的地方啦！'],
-    feed: ['喂虎粮', '谢谢你的小鱼干！'],
-    play: ['逗猫', '再陪我玩一会儿吧！'],
+    pat: ['呼噜噜……再摸一下耳朵嘛。', '好舒服，爪爪都松开啦。', '这只手我认得，是你呀！'],
+    feed: ['啊呜！这一口好香！', '嘴角有碎屑吗？帮我擦擦。', '好吃！给惜乔也留一口。'],
+    play: ['抓到你啦！这回换我躲。', '再来一局，我让你一只爪！', '尾巴都摇起来了！'],
   };
+  const tigerLines = {
+    pat: ['嗷呜……大王也喜欢摸头。', '只许你摸我的王字哦！', '我没撒娇，是胡须在蹭你。'],
+    feed: ['嗷呜！这口虎粮够劲！', '吃饱了，换我保护你和惜乔！', '小老虎宣布，你是最佳饲养员！'],
+    play: ['猛虎出山！咦，你躲哪儿了？', '接招！软乎乎的虎掌！', '嘘，我在练习悄悄扑过来。'],
+  };
+  let lastLine = '';
+  function pickLine(lines) {
+    const pool = lines.filter((line) => line !== lastLine);
+    lastLine = pool[Math.floor(Math.random() * pool.length)];
+    return lastLine;
+  }
+  function reply(k) {
+    const lines = [...(state.outfit.form ? tigerLines : actions)[k]];
+    if (k === 'feed' && state.hunger >= 90) lines.push('肚子圆滚滚的，想靠着你打个盹。');
+    if (k === 'pat' && state.joy < 45) lines.push('刚才有点想你，现在好多了。');
+    if (k === 'play' && state.joy >= 85) lines.push('今天跟你玩得最开心！');
+    return pickLine(lines);
+  }
+  function hello() {
+    const hour = new Date().getHours();
+    const sound = state.outfit.form ? '嗷呜' : '喵';
+    if (state.hunger < 30) return sound + '，等你等到肚子咕咕叫啦。';
+    if (state.joy < 30) return '你来啦！今天想多蹭蹭你。';
+    return pickLine([
+      sound + '！给你留了前排的位置。',
+      hour < 6
+        ? '还没睡呀？陪你看一会儿。'
+        : hour < 12
+          ? '早呀，今天也和惜乔一起加油！'
+          : hour < 18
+            ? '下午好，一起看看惜乔的新照片？'
+            : '晚上好呀，今天辛苦啦。',
+      state.outfit.form ? '小老虎报到，今天也要开心！' : '你一来，我的尾巴就翘起来啦！',
+    ]);
+  }
+  const greeting = $('petGreeting');
+  function positionGreeting() {
+    if (greeting.hidden) return;
+    const box = buddy.getBoundingClientRect();
+    const center = box.left + box.width / 2;
+    const left = clamp(
+      center - greeting.offsetWidth / 2,
+      12,
+      document.documentElement.clientWidth - greeting.offsetWidth - 12,
+    );
+    const below = box.top < greeting.offsetHeight + 22;
+    greeting.classList.toggle('below', below);
+    greeting.style.left = left + 'px';
+    greeting.style.top = (below ? box.bottom + 9 : box.top - greeting.offsetHeight - 6) + 'px';
+    greeting.style.setProperty('--tip', clamp(center - left - 5, 14, greeting.offsetWidth - 25) + 'px');
+  }
+  function greetOnce() {
+    if (document.hidden) {
+      document.addEventListener('visibilitychange', greetOnce, { once: true });
+      return;
+    }
+    if (drag || document.querySelector('dialog[open]')) return;
+    greeting.textContent = hello();
+    greeting.hidden = false;
+    positionGreeting();
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches)
+      greeting.animate(
+        [
+          { opacity: 0, transform: 'translateY(5px)' },
+          { opacity: 1, transform: 'translateY(0)' },
+        ],
+        { duration: 240 },
+      );
+    setTimeout(() => (greeting.hidden = true), 4200);
+  }
   const tasks = {
     clip: ['看切片', 3, '#/clips', '看一条直播切片'],
     dy: ['看抖音', 3, '#/works', '看乔乔的抖音作品或主页'],
@@ -768,6 +838,7 @@
     const r = bounds();
     buddy.style.left = Math.round(10 + r.x * state.x) + 'px';
     buddy.style.top = Math.round(9 + r.y * state.y) + 'px';
+    positionGreeting();
   }
   let drawnLevel;
   function draw() {
@@ -873,7 +944,7 @@
     if (memberMode()) {
       if (!canAct()) return;
       return syncPet({ action: k }, key, (data, previous) => {
-        notice = data.level > previous.level ? levelUp(data.level) : actions[k][1];
+        notice = data.level > previous.level ? levelUp(data.level) : reply(k);
         if (nest.open) {
           panel();
           bounce();
@@ -893,12 +964,7 @@
     state.counts[k] = Math.min(state.counts[k] + 1, k === 'feed' ? dailyFeeds : 3);
     state.hunger = clamp(state.hunger + (k === 'feed' ? 22 : k === 'play' ? -4 : 0), 10, 100);
     state.joy = clamp(state.joy + (k === 'feed' ? 4 : k === 'play' ? 18 : 9), 10, 100);
-    notice =
-      level() > lv
-        ? levelUp(level())
-        : k === 'pat' && state.counts.pat === 3
-          ? '小猫彩蛋藏在陪伴页啦。'
-          : actions[k][1];
+    notice = level() > lv ? levelUp(level()) : reply(k);
     commit();
     panel();
     bounce();
@@ -1037,6 +1103,7 @@
     if (!e.isPrimary || e.button !== 0) return;
     e.preventDefault();
     ignoreClick = false;
+    greeting.hidden = true;
     buddy.setPointerCapture(e.pointerId);
     drag = { id: e.pointerId, startX: e.clientX, startY: e.clientY, x: state.x, y: state.y };
   });
@@ -1087,6 +1154,7 @@
     notice = '';
     tab = 'care';
     panel();
+    greeting.hidden = true;
     nest.showModal();
     nest.scrollTop = 0;
   });
@@ -1115,5 +1183,5 @@
   }, 60000);
   state = defaultPet();
   draw();
-  identityCheck();
+  identityCheck().then(greetOnce);
 })();
