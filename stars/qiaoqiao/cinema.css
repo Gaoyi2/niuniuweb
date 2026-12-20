@@ -152,6 +152,7 @@ a:focus-visible {
     radial-gradient(1.5px 1.5px at 62px 67px, #d5d5ffbf, transparent) 0 0/157px 83px,
     radial-gradient(ellipse at 45% 110%, #e89d91, transparent 50%),
     linear-gradient(158deg, #081337 8%, #203e80 60%, #936c98);
+  --frame-height: clamp(368px, 30vw, 482px);
   min-height: clamp(434px, 35vw, 570px);
   padding: 0 calc((100% - var(--inside)) / 2);
   grid-template-columns: 50% 50%;
@@ -320,12 +321,101 @@ a:focus-visible {
 .meta a:hover {
   color: #ffe6b2;
 }
+/* 只在两侧留白内滚动，右边额外留出侧片悬停时外扩的距离。 */
+.side-notes {
+  display: none;
+}
+@media (min-width: 1420px) and (prefers-reduced-motion: no-preference) {
+  @supports (width: 1cqw) {
+    .side-notes {
+      --space: calc((100% - var(--inside)) / 2 - 15px);
+      display: block;
+      position: absolute;
+      inset: 0 auto 0 0;
+      width: var(--space);
+      overflow: hidden;
+      contain: layout paint;
+      container-type: inline-size;
+      pointer-events: none;
+      user-select: none;
+      mask-image: linear-gradient(to right, transparent, #000 16%, #000 81%, transparent);
+    }
+    .side-notes.right-side {
+      inset: 0 0 0 auto;
+      width: calc(var(--space) - max(0px, var(--frame-height) * 0.74 - 295px));
+    }
+    .side-notes span {
+      position: absolute;
+      top: 15%;
+      left: 0;
+      width: max-content;
+      white-space: nowrap;
+      font-size: clamp(13px, 0.82vw, 17px);
+      font-weight: 500;
+      line-height: 1.6;
+      letter-spacing: 0.035em;
+      color: #dce7ff;
+      opacity: 0.55;
+      text-shadow: 0 1px 5px #071333;
+      animation: side-note-drift 18s linear -8s infinite;
+    }
+    .side-notes span::before {
+      content: '✦';
+      margin-right: 0.6em;
+      color: #ffe1a9;
+      font-size: 0.83em;
+    }
+    .side-notes span:nth-child(2) {
+      top: 36%;
+      animation-duration: 22s;
+      animation-delay: -15s;
+      color: #ffe6bd;
+      opacity: 0.65;
+    }
+    .side-notes span:nth-child(3) {
+      top: 59%;
+      animation-duration: 19s;
+      animation-delay: -5s;
+      opacity: 0.47;
+    }
+    .side-notes span:nth-child(4) {
+      top: 81%;
+      animation-duration: 24s;
+      animation-delay: -13s;
+    }
+    .right-side span {
+      margin-top: 28px;
+      animation-delay: -11s;
+    }
+    .right-side span:nth-child(2) {
+      animation-delay: -7s;
+    }
+    .right-side span:nth-child(3) {
+      animation-delay: -14s;
+    }
+    .right-side span:nth-child(4) {
+      animation-delay: -10s;
+    }
+    .hero.is-paused .side-notes span,
+    body:has(dialog[open]) .side-notes span {
+      animation-play-state: paused;
+    }
+    @keyframes side-note-drift {
+      from {
+        transform: translateX(100cqw);
+      }
+      to {
+        transform: translateX(-100%);
+      }
+    }
+  }
+}
 /* 胶片的两侧照片也是上一张、下一张的入口。 */
 .print {
   margin: 0;
   justify-self: center;
   width: 100%;
-  height: clamp(368px, 30vw, 482px);
+  height: var(--frame-height);
   min-height: 0;
   position: relative;
   background: none;
