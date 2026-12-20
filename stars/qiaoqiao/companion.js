@@ -5,6 +5,7 @@
   const buddy = $('buddy'),
     nest = $('nest'),
     layer = $('daylight');
+  const maxFade = 20;
   const memory = new Map();
   const prefix = 'qiaoqiao.companion.v1.';
   let persistent = true;
@@ -488,7 +489,7 @@
       hunger: 100,
       joy: 100,
       last: Date.now(),
-      fade: 14,
+      fade: maxFade,
       x: 1,
       y: 1,
     })) {
@@ -556,7 +557,7 @@
       const previous = read('device.' + key) || read(key);
       state = defaultPet();
       for (const k of ['x', 'y', 'fade'])
-        if (Number.isFinite(previous?.[k])) state[k] = clamp(previous[k], 0, k === 'fade' ? 14 : 1);
+        if (Number.isFinite(previous?.[k])) state[k] = clamp(previous[k], 0, k === 'fade' ? maxFade : 1);
       state.mini = previous?.mini === true;
     } else restore();
     draw();
@@ -848,7 +849,9 @@
       sprite() +
       `<span>${state.outfit.form ? clothing.form[state.outfit.form][0] : '乔乔猫'} · Lv.${level()}</span>`;
     layer.style.opacity = state.fade / 100;
-    document.documentElement.style.setProperty('--daily-strength', state.fade / 14);
+    // 保留原有 0–14% 的视觉效果，在新增范围内逐渐增强，避免高档位被截断。
+    const strength = state.fade <= 14 ? state.fade / 14 : 1 + (state.fade - 14) / 24;
+    document.documentElement.style.setProperty('--daily-strength', strength);
     place();
   }
   const bar = (name, value, max) =>
@@ -893,7 +896,7 @@
       ${memberMode() ? '<p>等级、虎粮、喂养天数与装扮跟随会员账号。位置、大小与背景浓度仅保存在本设备。</p><div class="tools"><button data-cloud="retry">同步最新进度</button><button data-cloud="logout">退出会员登录</button></div>' : key.startsWith('member.') ? '<p>本站暂未启用云存档。进度和装扮按账号保存在当前浏览器，换设备后不会同步。</p><div class="tools"><button data-cloud="logout">退出会员登录</button></div>' : '<p>游客与离线进度只存于本机。</p><div class="tools"><button data-cloud="login">登录牛牛宇宙</button></div>'}
       ${persistent ? '' : '<p>浏览器存储已禁用，本机数据关闭后会丢失。</p>'}
       <label>每日背景 <output id="opacityVal">${state.fade}%</output>
-      <input id="opacity" type="range" min="0" max="14" step="1" value="${state.fade}"></label>
+      <input id="opacity" type="range" min="0" max="${maxFade}" step="1" value="${state.fade}"></label>
       <p>每天从相册随机选一张，放映室封面会更清晰。调到 0% 即可隐藏背景照片。</p>
       <div class="tools"><button data-tool="size">${state.mini ? '还原大小' : '缩小乔乔猫'}</button><button data-tool="reset">回到右下角</button></div>
       <p>拖动猫咪就能换位置，也可以用方向键微调。</p>
@@ -1093,7 +1096,7 @@
   });
   nest.addEventListener('input', (e) => {
     if (e.target.id === 'opacity') {
-      state.fade = clamp(Number(e.target.value), 0, 14);
+      state.fade = clamp(Number(e.target.value), 0, maxFade);
       $('opacityVal').textContent = state.fade + '%';
       commit();
     }
