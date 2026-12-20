@@ -7,7 +7,7 @@ import { once } from 'node:events';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { actOnPet, readPet } from '../qiaoqiao-pet.mjs';
+import { actOnPet, readPet, insertSubmission } from '../qiaoqiao-pet.mjs';
 
 const connectionString = process.env.QIAO_TEST_DATABASE_URL;
 test('乔乔猫 · 跨设备养成', { skip: !connectionString }, async (t) => {
@@ -107,8 +107,9 @@ test('乔乔猫 · 跨设备养成', { skip: !connectionString }, async (t) => {
     assert.equal(fed.status, 200);
     const seen = await request(pc);
     assert.deepEqual([seen.state.food, seen.state.xp, seen.state.days], [2, 1, 1]);
-    const worn = await request(pc, { memberId: id, action: 'wear', slot: 'eyes', index: 1 });
+    const worn = await request(pc, { memberId: id, action: 'wear', slot: 'eyes', index: 7 });
     assert.equal(worn.revision, fed.revision + 1);
+    assert.equal(worn.state.outfit.eyes, 7);
     assert.deepEqual((await request(mobile)).state, worn.state);
     await db.qRun('DELETE FROM member_sessions WHERE token=?', mobile);
     assert.equal((await request(mobile)).status, 401);
@@ -126,7 +127,7 @@ test('乔乔猫 · 跨设备养成', { skip: !connectionString }, async (t) => {
     assert.equal((await action(desktop, 'wear', { slot: 'hat', index: 2 })).status, 200);
     assert.equal((await request(phone)).state.outfit.hat, 2);
   });
-  await t.test('并发喂食不超过 3 次，不能指定余额', async () => {
+  await t.test('并发喂食只能消耗现有虎粮，不能指定余额', async () => {
     const race = await Promise.all(
       Array.from({ length: 8 }, (_, i) => action(i % 2 ? phone : desktop, 'feed', { food: 500, xp: 200 })),
     );
@@ -169,10 +170,11 @@ test('乔乔猫 · 跨设备养成', { skip: !connectionString }, async (t) => {
       const saved = await actOnPet(db, id, { memberId: id, action: 'import', legacy });
       assert.deepEqual(
         [saved.state.days, saved.state.xp, saved.state.food, saved.state.outfit.hat, saved.level],
-        [3, 9, 3, 3, 2],
+        [3, 9, 3, 3, 3],
       );
       assert.equal((await actOnPet(db, id, { memberId: id, action: 'finish', task: 'clip' })).earned, 0);
-      await assert.rejects(actOnPet(db, id, { memberId: id, action: 'feed' }), { petStatus: 409 });
+      const next = await actOnPet(db, id, { memberId: id, action: 'feed' });
+      assert.equal(next.state.counts.feed, 4);
     } finally {
       Date.now = originalNow;
     }
@@ -192,32 +194,73 @@ test('乔乔猫 · 跨设备养成', { skip: !connectionString }, async (t) => {
     );
     assert.equal((await request(phone)).state.food, 7);
   });
-  await t.test('北京时间零点刷新，满级同时校验成长值、喂养天数与三个月', async () => {
+  await t.test('第 15 级解锁小老虎，形态和配饰可跨会话读取并独立切换', async () => {
+    const id = await account('tiger');
+    const first = await session(id),
+      second = await session(id);
+    const act = (action, extra = {}) => request(first, { memberId: id, action, ...extra });
+    await act('create');
+    const before = (await request(first)).state;
+    Object.assign(before, {
+      xp: 264,
+      days: 27,
+      began: Date.now() - 26 * 86400000,
+      counts: { feed: 4, pat: 0, play: 0 },
+      started: {},
+    });
+    await db.qRun('UPDATE qiaoqiao_pets SET state=?::jsonb WHERE member_id=?', JSON.stringify(before), id);
+    const tiger = { slot: 'form', index: 1 };
+    assert.equal((await act('wear', tiger)).status, 400);
+    assert.equal((await act('feed')).level, 15);
+    assert.equal((await act('wear', tiger)).status, 200);
+    assert.equal((await act('wear', { slot: 'eyes', index: 7 })).status, 200);
+    const worn = await request(second);
+    assert.deepEqual([worn.state.outfit.form, worn.state.outfit.eyes, worn.state.food], [1, 7, 2]);
+    assert.equal((await act('wear', { slot: 'form', index: 2 })).status, 400);
+    assert.equal((await act('wear', { slot: 'form', index: 0 })).state.outfit.eyes, 7);
+    assert.equal((await request(second)).state.outfit.form, 0);
+  });
+  await t.test('四项任务每天 10 份，零点重置，连续喂满第 108 天才到 30 级', async () => {
     const originalNow = Date.now;
     let now = Date.parse('2028-01-31T12:00:00+08:00');
     Date.now = () => now;
     try {
       const act = (action, extra = {}) => actOnPet(db, b, { memberId: b, action, ...extra });
-      for (let i = 0; i < 90; i++) {
-        if (i > 0) {
-          await act('begin', { task: 'clip' });
+      for (let i = 1; i <= 108; i++) {
+        for (const task of ['clip', 'dy']) {
+          await act('begin', { task });
           now += 11000;
-          await act('finish', { task: 'clip' });
+          assert.equal((await act('finish', { task })).earned, 3);
         }
-        for (let j = 0; j < 3; j++) await act('feed');
-        if (i === 0) {
+        // 此处仅模拟投稿事务成功，真实投稿接口由上面的双会话用例覆盖。
+        for (const task of ['note', 'submit']) await insertSubmission(db, 'qiaoqiao', b, task, 'SELECT 1');
+        assert.equal((await readPet(db, b)).state.food, 13);
+        if (i === 1) {
+          const results = await Promise.allSettled(Array.from({ length: 12 }, () => act('feed')));
+          assert.equal(results.filter((r) => r.status === 'fulfilled').length, 10);
+          assert.equal(results.filter((r) => r.reason?.petStatus === 409).length, 2);
+        } else {
+          for (let j = 0; j < 10; j++) {
+            if (i === 108 && j === 9) assert.equal((await readPet(db, b)).level, 29);
+            await act('feed');
+          }
+        }
+        const today = await readPet(db, b);
+        assert.deepEqual(
+          [today.state.xp, today.state.days, today.state.food, today.state.counts.feed],
+          [i * 10, i, 3, 10],
+        );
+        if (i < 108) assert.ok(today.level < 30);
+        if (i === 1) {
           now = Date.parse('2028-01-31T23:59:59+08:00');
-          assert.equal((await readPet(db, b)).state.counts.feed, 3);
+          assert.equal((await readPet(db, b)).state.counts.feed, 10);
           now += 1000;
           assert.equal((await readPet(db, b)).state.counts.feed, 0);
         } else now += 86400000;
       }
-      now = Date.parse('2028-04-30T11:59:59+08:00');
-      const locked = await readPet(db, b);
-      assert.deepEqual([locked.level, locked.state.xp, locked.state.days], [9, 270, 90]);
-      now += 1000;
-      assert.equal((await readPet(db, b)).level, 10);
-      assert.equal((await act('wear', { slot: 'fur', index: 6 })).state.outfit.fur, 6);
+      assert.equal((await readPet(db, b)).level, 30);
+      assert.equal((await act('wear', { slot: 'form', index: 3 })).state.outfit.form, 3);
+      assert.equal((await act('feed')).state.xp, 1080);
     } finally {
       Date.now = originalNow;
     }
