@@ -1,3 +1,5 @@
+import { SnapshotCache, errorCode } from './runtime.mjs';
+import { AnalysisBusy } from './analysis-control.mjs';
 // 牛牛宇宙 · NIUNIU COSMOS 社区后端模块（PostgreSQL 16 异步连接池 + 本地图片/视频上传托管 + 多水友管理员 RBAC 协作）
 import crypto from 'node:crypto';
 import { readPet, actOnPet, insertSubmission } from './qiaoqiao-pet.mjs';
@@ -1043,64 +1045,40 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
     };
   }
 
-  let policyCache = { val: null, at: 0 };
-  let policyInFlight = null;
+  const privacyCache = new SnapshotCache('privacy', 2);
   async function getRevenuePolicy() {
-    const nowMs = Date.now();
-    if (policyCache.val && (nowMs - policyCache.at) < PRIVACY_CACHE_TTL_MS) {
-      return policyCache.val;
-    }
-    if (!policyInFlight) {
-      policyInFlight = db.qGet("SELECT value FROM meta WHERE key = 'privacy_revenue_policy'")
-        .then((row) => {
-          const val = (row && row.value === 'bound_members') ? 'bound_members' : 'admin_only';
-          policyCache = { val, at: Date.now() };
-          return val;
-        })
-        .catch(() => policyCache.val || 'admin_only')
-        .finally(() => { policyInFlight = null; });
-    }
-    return policyInFlight;
+    return privacyCache.get('policy', PRIVACY_CACHE_TTL_MS, async () => {
+      const row = await db.qGet("SELECT value FROM meta WHERE key = 'privacy_revenue_policy'");
+      return row?.value === 'bound_members' ? 'bound_members' : 'admin_only';
+    }).catch(() => 'admin_only');
   }
 
-  let privacyMapCache = { map: null, at: 0 };
-  let privacyMapInFlight = null;
   async function getMemberPrivacyMap() {
-    const nowMs = Date.now();
-    if (privacyMapCache.map && (nowMs - privacyMapCache.at) < PRIVACY_CACHE_TTL_MS) {
-      return privacyMapCache.map;
-    }
-    if (!privacyMapInFlight) {
-      privacyMapInFlight = db.qAll(
+    return privacyCache.get('members', PRIVACY_CACHE_TTL_MS, async () => {
+      const rows = await db.qAll(
         `SELECT id, username, display_name, huya_uid, huya_nick, huya_avatar, leaderboard_visibility, profile_public
          FROM member_users
          WHERE huya_uid IS NOT NULL AND disabled = 0`
-      )
-        .then((rows) => {
-          const map = new Map();
-          for (const r of rows) {
-            if (!r.huya_uid) continue;
-            const uid = String(r.huya_uid);
-            map.set(uid, {
-              id: Number(r.id),
-              username: String(r.username),
-              display_name: String(r.display_name || r.username),
-              huya_uid: uid,
-              huya_nick: String(r.huya_nick || ''),
-              huya_avatar: String(r.huya_avatar || ''),
-              leaderboard_visibility: ['anonymous', 'masked', 'public'].includes(String(r.leaderboard_visibility))
-                ? String(r.leaderboard_visibility)
-                : 'anonymous',
-              profile_public: Number(r.profile_public) === 1,
-            });
-          }
-          privacyMapCache = { map, at: Date.now() };
-          return map;
-        })
-        .catch(() => privacyMapCache.map || new Map())
-        .finally(() => { privacyMapInFlight = null; });
-    }
-    return privacyMapInFlight;
+      );
+      const map = new Map();
+      for (const r of rows) {
+        if (!r.huya_uid) continue;
+        const uid = String(r.huya_uid);
+        map.set(uid, {
+          id: Number(r.id),
+          username: String(r.username),
+          display_name: String(r.display_name || r.username),
+          huya_uid: uid,
+          huya_nick: String(r.huya_nick || ''),
+          huya_avatar: String(r.huya_avatar || ''),
+          leaderboard_visibility: ['anonymous', 'masked', 'public'].includes(String(r.leaderboard_visibility))
+            ? String(r.leaderboard_visibility)
+            : 'anonymous',
+          profile_public: Number(r.profile_public) === 1,
+        });
+      }
+      return map;
+    }).catch(() => new Map());
   }
 
   let replayHmacSecretCache = '';
@@ -1127,9 +1105,13 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
   }
 
   function invalidatePrivacyState(opts = {}) {
-    policyCache = { val: null, at: 0 };
-    privacyMapCache = { map: null, at: 0 };
-    if (opts.clearHome) invalidateHomeCache();
+    if (opts.displayUid) {
+      privacyCache.delete('members');
+      homeCache.clear(); // Public pulse contains projected nicknames.
+    } else {
+      privacyCache.clear();
+      if (opts.clearHome) invalidateHomeCache();
+    }
     notifyPrivacyChange(opts);
   }
 
@@ -1351,16 +1333,21 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
   }
 
   async function getLiveMap() {
+    let overview;
     try {
-      const ov = await getLiveOverviewToday();
-      const map = new Map();
-      if (ov && Array.isArray(ov.rooms)) {
-        for (const r of ov.rooms) map.set(String(r.room_id), r);
-      }
-      return { overview: ov, byRoom: map };
-    } catch {
-      return { overview: null, byRoom: new Map() };
+      overview = await getLiveOverviewToday();
+    } catch (err) {
+      if (err instanceof AnalysisBusy) throw err;
+      log('[cosmos] overview unavailable code='+errorCode(err));
+      throw new AnalysisBusy('overviewUnavailable');
     }
+    if (!Array.isArray(overview?.rooms)) throw new AnalysisBusy('missingOverview');
+    return { overview, byRoom:new Map(overview.rooms.map(r => [String(r.room_id),r])) };
+  }
+
+  function liveExpiry(entry) {
+    if (!(entry.until > Date.now())) throw new AnalysisBusy('expiredOverview');
+    return entry.until;
   }
 
   async function buildCosmosHome() {
@@ -1530,8 +1517,8 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
       getSiteVisitStats(),
     ]);
 
-    return {
-      generated_at: Date.now(),
+    const home = {
+      generated_at: overview?.generated_at ?? Date.now(),
       site_stats: siteStats,
       telemetry: {
         live_seconds: Number(T.live_seconds) || 0,
@@ -1561,6 +1548,7 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
         notes: latestNotes,
       },
     };
+    return { payload:JSON.stringify(home), until:overview.validUntil };
   }
 
   async function buildStarDetail(slug) {
@@ -1568,7 +1556,7 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
     const row = await db.qGet('SELECT * FROM star_profiles WHERE slug = ?', cleanSlug);
     if (!row) return null;
 
-    const [{ byRoom }, memes, clips, gallery, rawNotes, allStarsRaw] = await Promise.all([
+    const [{ byRoom, overview }, memes, clips, gallery, rawNotes, allStarsRaw] = await Promise.all([
       getLiveMap(),
       db.qAll(`
         SELECT id, term, meaning, category, example, author_nick, member_verified, created_at
@@ -1607,7 +1595,7 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
       live_status: (byRoom.get(String(s.room_id)) || {}).live_status || 'OFF',
     }));
 
-    return {
+    const detail = {
       star,
       memes,
       clips: clips.map((c) => ({ ...c, cover_url: resolveClipCoverUrl(c.cover_url) })),
@@ -1617,6 +1605,7 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
       notes,
       siblings: allStars,
     };
+    return { detail, until:overview.validUntil };
   }
 
   // 流式写入 MP3 至磁盘（仅占几十 KB 缓冲内存，边写边校验魔数与 8MB 上限）
@@ -2304,10 +2293,6 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
         if (rDay && rDay.is_new_today) siteVisitCache.today_uv += 1;
         siteVisitCache.total_pv += 1;
       }
-      if ((rTot && rTot.is_new) || (rDay && rDay.is_new_today)) {
-        // 新访客到来时顺手触发一次静默刷新，让后续请求很快看到最新数字
-        homeCacheAt = 0;
-      }
     } catch {}
   }
 
@@ -2386,10 +2371,12 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
     };
   }
 
-  let homeCacheStr = '';
-  let homeCacheAt = 0;
-  let homeInFlight = null;
-  function invalidateHomeCache() { homeCacheStr = ''; homeCacheAt = 0; }
+  const homeCache = new SnapshotCache('home',1,3000);
+  const starCache = new SnapshotCache('star',16,3000);
+  function invalidateHomeCache() {
+    homeCache.clear();
+    starCache.clear(); // sibling navigation also uses the roster
+  }
 
   // ---------- HTTP 路由分发（返回 true 表示已处理） ----------
   async function handleRequest(req, res, url, pathname, sendJson) {
@@ -3394,35 +3381,20 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
                    leaderboard_visibility, profile_public, created_at, last_login_at`,
         vis, profilePublic, Date.now(), member.id
       );
-      invalidatePrivacyState({ clearHome: true });
+      invalidatePrivacyState({ displayUid: updated?.huya_uid, clearHome: true });
       sendJson(res, 200, { ok: true, member: sanitizeMember(updated) });
       return true;
     }
 
     // ===== 公开接口 =====
     if (pathname === '/api/cosmos/home' && req.method === 'GET') {
-      const visitPromise = recordSiteVisit(req, ip).catch(() => {});
-      const nowMs = Date.now();
-      const age = nowMs - homeCacheAt;
-      const startRefresh = () => {
-        if (!homeInFlight) {
-          homeInFlight = buildCosmosHome()
-            .then((obj) => {
-              homeCacheStr = JSON.stringify(obj);
-              homeCacheAt = Date.now();
-              return homeCacheStr;
-            })
-            .finally(() => { homeInFlight = null; });
-        }
-        return homeInFlight;
-      };
-      if (!homeCacheStr || age > 180000) {
-        await visitPromise;
-        await startRefresh();
-      } else if (age > 8000) {
-        startRefresh().catch(() => {});
-      }
-      sendJson(res, 200, homeCacheStr);
+      const visit = recordSiteVisit(req, ip).catch(() => {});
+      const day = beijingDayStr(Date.now());
+      const { payload } = await homeCache.get(day, 8000, async () => {
+        await visit;
+        return buildCosmosHome();
+      }, { stale:172000, hardUntil:liveExpiry });
+      sendJson(res, 200, payload);
       return true;
     }
 
@@ -3441,7 +3413,10 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
     const ms = pathname.match(/^\/api\/cosmos\/star\/([a-z0-9_-]+)$/i);
     if (ms && req.method === 'GET') {
       recordSiteVisit(req, ip).catch(() => {});
-      const detail = await buildStarDetail(ms[1]);
+      const slug = ms[1].toLowerCase();
+      const entry = await starCache.get(beijingDayStr(Date.now()) + '/' + slug, 30000,
+        () => buildStarDetail(slug), { hardUntil:liveExpiry });
+      const detail = entry?.detail;
       if (!detail) { sendJson(res, 404, { error: 'star not found' }); return true; }
       sendJson(res, 200, detail);
       return true;

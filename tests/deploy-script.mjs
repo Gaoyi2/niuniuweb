@@ -1,0 +1,69 @@
+// Run explicitly on a host with Bash. No daemon, network, or live .env required.
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, copyFileSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { spawnSync } from 'node:child_process';
+
+const bash=process.env.BASH_PATH || (process.platform==='win32'?'C:/Program Files/Git/bin/bash.exe':'bash');
+const fixture=`
+sleep(){ if [[ $SCENARIO == *timeout ]]; then SECONDS=160; fi; }
+docker(){
+  echo "$*" >> calls
+  case "$*" in
+    'image inspect niuniu-data-board:test') [[ $SCENARIO != missing && $SCENARIO != new ]] ;;
+    'image inspect -f '*) echo sha256:test ;;
+    'create '*) echo extracted ;;
+    'cp '*) echo test > "$3/app.js" ;;
+    'compose ps -q '*) echo "$4" ;;
+    'inspect -f {{.State.StartedAt}} '*) echo 2026-12-20T01:00:00Z ;;
+    'inspect -f {{.State.Status}} '*) echo running ;;
+    'inspect -f '*)
+      if [[ $SCENARIO == api-timeout && $4 == api ]]; then echo 'sha256:test running 0 starting'
+      elif [[ $SCENARIO == restart && $4 == collector ]]; then echo 'sha256:test running 1 healthy'
+      elif [[ $SCENARIO == mismatch ]]; then echo 'sha256:old running 0 healthy'
+      else echo 'sha256:test running 0 healthy'; fi ;;
+    'exec '*)
+      if [[ $SCENARIO == timeout ]]; then echo stale-heartbeat
+      elif [[ $* == *' 0' ]]; then echo heartbeat:123
+      else echo ready; fi ;;
+    'rm -v extracted'|'compose config --quiet'|'compose build --pull api'|'compose up '*) : ;;
+    *) echo "Unexpected docker command: $*" >&2; return 1 ;;
+  esac
+}
+source ./deploy.sh "$@"
+`;
+for (const scenario of ['new','rollback','missing','collision','restart','timeout','mismatch','api-timeout']) {
+  test('deployment script: '+scenario,t=>{
+    const root=mkdtempSync(join(tmpdir(),'nncm-release-'));
+    t.after(()=>rmSync(root,{recursive:true,force:true}));
+    const cwd=join(root,'src','deploy');
+    mkdirSync(cwd,{recursive:true});
+    for(const f of ['deploy.sh','check-release.mjs']) copyFileSync(join('deploy',f),join(cwd,f));
+    const original='KEY=preserve\nTAG=before\n';
+    writeFileSync(join(cwd,'.env'),original);
+    const release=scenario==='new'||scenario==='collision';
+    const args=release?['test']:['--rollback','test'];
+    const res=spawnSync(bash,['-c',fixture,'./deploy.sh',...args],{
+      cwd,encoding:'utf8',timeout:10000,env:{...process.env,SCENARIO:scenario}
+    });
+    assert.ifError(res.error);
+    const success=scenario==='new'||scenario==='rollback';
+    assert.equal(res.status===0,success,res.stderr+res.stdout);
+    const calls=readFileSync(join(cwd,'calls'),'utf8');
+    const settings=readFileSync(join(cwd,'.env'),'utf8');
+    if(scenario==='new') assert.match(calls,/compose build --pull api/);
+    else assert.doesNotMatch(calls,/compose (build|pull)|image (tag|pull)/);
+    if(!success) assert.equal(settings,original);
+    if(['collision','missing'].includes(scenario)) assert.doesNotMatch(calls,/compose up/);
+    if(['mismatch','api-timeout'].includes(scenario)) assert.doesNotMatch(calls,/--force-recreate collector/);
+    if(success){
+      assert.match(settings,/KEY=preserve/);
+      assert.match(settings,/TAG=test\nNNCM_STATIC_ROOT=.*releases/);
+      assert.match(calls,/--no-build --pull never --force-recreate api\n[\s\S]+--no-build --pull never --force-recreate collector/);
+      assert.match(calls,/--no-build --pull never caddy/);
+      assert.match(calls,/exec .* 123/);
+    }
+  });
+}

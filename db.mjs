@@ -1,5 +1,7 @@
+import { withReadBudget, AnalysisBusy } from './analysis-control.mjs';
 // PostgreSQL 16 异步连接池与统一表结构初始化（供 collector / server / cosmos / migrate-pg 共用）
 import pg from 'pg';
+import { observe, errorCode } from './runtime.mjs';
 
 const { Pool, types } = pg;
 
@@ -49,17 +51,108 @@ export function createDbPool(opts = {}) {
   });
 
   pool.on('error', (err) => {
-    console.error('[pg-pool] unexpected idle client error:', err.message);
+    console.error('[pg-pool] unexpected idle client error:', errorCode(err));
   });
 
-  async function qAll(sql, ...params) {
-    const r = await pool.query(toPgSql(sql), params);
-    return r.rows;
+  async function acquire() {
+    const start = performance.now();
+    const pending = pool.waitingCount;
+    try { return await pool.connect(); }
+    catch (err) { observe('db.acquireFailed'); throw err; }
+    finally { observe('db.wait', performance.now()-start, pending); }
+  }
+
+  async function timedAcquire(budget) {
+    const ms = budget();
+    let timer;
+    let expired = false;
+    const waiting = acquire().then(client => {
+      if (expired) client.release();
+      else return client;
+    });
+    try {
+      return await Promise.race([waiting, new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          expired = true;
+          reject(new AnalysisBusy('connectionTimeout'));
+        },ms);
+      })]);
+    } catch (err) {
+      if (err instanceof AnalysisBusy) throw err;
+      throw new AnalysisBusy('acquireFailed');
+    } finally { clearTimeout(timer); }
+  }
+
+  // One read-only transaction per occupied SQL slot, shared only within
+  // the same analysis. Always end it with ROLLBACK, even after successful reads.
+  function readSessions() {
+    const idle = [];
+    const clients = new Set();
+    async function read(budget, sql, params) {
+      let session = idle.pop();
+      if (!session) {
+        const client = await timedAcquire(budget);
+        clients.add(client);
+        const ms = budget();
+        await client.query('BEGIN READ ONLY; SET LOCAL statement_timeout = ' + ms);
+        session = { client, ms };
+      }
+      const ms = budget();
+      if (ms < session.ms) {
+        await session.client.query('SET LOCAL statement_timeout = ' + ms);
+        session.ms = ms;
+      }
+      const started = performance.now();
+      try {
+        const result = await session.client.query(sql,params);
+        idle.push(session);
+        return result.rows;
+      } catch (err) {
+        clients.delete(session.client);
+        try { await session.client.query('ROLLBACK'); session.client.release(); }
+        catch { session.client.release(true); }
+        throw err;
+      } finally {
+        observe('db.analysisSql',performance.now()-started);
+      }
+    }
+    async function close() {
+      await Promise.all([...clients].map(async client => {
+        let broken = false;
+        try { await client.query('ROLLBACK'); } catch { broken = true; }
+        client.release(broken);
+      }));
+    }
+    return { read, close };
+  }
+
+  function qAll(sql, ...params) {
+    return withReadBudget(async (budget, resources) => {
+      const start = performance.now();
+      try {
+        if (budget) {
+          if (!resources.has(pool)) resources.set(pool,readSessions());
+          return await resources.get(pool).read(budget,toPgSql(sql),params);
+        }
+        const client = await acquire();
+        const queryStart = performance.now();
+        try { return (await client.query(toPgSql(sql), params)).rows; }
+        finally {
+          observe('db.sql',performance.now()-queryStart);
+          client.release();
+        }
+      } catch (err) {
+        observe(err.code === '57014' ? 'db.timeout' : 'db.failed');
+        if (budget && err.code === '57014') throw new AnalysisBusy('sqlTimeout');
+        throw err;
+      } finally {
+        observe(budget ? 'db.analysisRead' : 'db.read', performance.now()-start);
+      }
+    }, pool.options.max);
   }
 
   async function qGet(sql, ...params) {
-    const r = await pool.query(toPgSql(sql), params);
-    return r.rows[0] || undefined;
+    return (await qAll(sql, ...params))[0];
   }
 
   async function qRun(sql, ...params) {
@@ -81,12 +174,12 @@ export function createDbPool(opts = {}) {
   }
 
   async function withTx(fn) {
-    const client = await pool.connect();
+    const client = await acquire();
     let clientErr = null;
     let txErr = null;
     const onClientError = (err) => {
       clientErr = err || new Error('pg client error');
-      console.error('[pg-client] active tx client error:', clientErr.message || clientErr);
+      console.error('[pg-client] active tx client error:', errorCode(clientErr));
     };
     // pool.on('error') 不覆盖已被借出的活动连接；不挂载监听会在 PG 重启/断开时升级为 uncaughtException
     client.on('error', onClientError);

@@ -1,3 +1,4 @@
+import { AnalysisBusy } from './analysis-control.mjs';
 // 轻量每日汇总滚存（daily_room_stats）+ 高频弹幕热词提取（零外部依赖，永久留存不随 60 天明细清理删除）
 import { attributeGifts } from './spending.mjs';
 
@@ -92,7 +93,8 @@ export async function getExpFullStartMs(db) {
     const shDay = Math.floor((minTs + SH) / DAY);
     const sameMidnight = shDay * DAY - SH;
     return minTs <= sameMidnight + 60 * 1000 ? sameMidnight : (shDay + 1) * DAY - SH;
-  } catch {
+  } catch (err) {
+    if (err instanceof AnalysisBusy) throw err;
     return null;
   }
 }
@@ -139,6 +141,57 @@ export async function computeExpRevenueMap(db, from, to) {
   return out;
 }
 
+// Each (room, UID) contributes once to active users, regardless of event count.
+// Blank and NULL IDs contribute events, but never people.
+export const audienceSql = `/* room-audience */
+  SELECT room_id, SUM(chats)::bigint AS c, SUM(gifts)::bigint AS gift_count,
+         COUNT(uid) FILTER (WHERE chats > 0) AS u,
+         COUNT(uid) FILTER (WHERE gifts > 0) AS gift_users,
+         COUNT(uid) AS active_users
+  FROM (
+    SELECT room_id, NULLIF(uid,'') AS uid,
+           COUNT(*) FILTER (WHERE chat) AS chats,
+           COUNT(*) FILTER (WHERE NOT chat) AS gifts
+    FROM (
+      SELECT room_id, uid, true AS chat FROM chats
+        WHERE ts >= ? AND ts < ? AND is_verify = 0
+      UNION ALL
+      SELECT room_id, uid, false AS chat FROM gifts WHERE ts >= ? AND ts < ?
+    ) events
+    GROUP BY room_id, NULLIF(uid,'')
+  ) people GROUP BY room_id`;
+
+export async function roomAudience(db, from, to) {
+  const rows = await db.qAll(audienceSql, from, to, from, to);
+  const chatMap = new Map(), giftMap = new Map(), activeMap = new Map();
+  for (const row of rows) {
+    const id = String(row.room_id);
+    if (row.c) chatMap.set(id, { room_id:id, c:row.c, u:row.u });
+    if (row.gift_count) giftMap.set(id, { room_id:id, c:row.gift_count, u:row.gift_users });
+    activeMap.set(id, { room_id:id, u:row.active_users });
+  }
+  return { chatMap, giftMap, activeMap };
+}
+
+export async function highlightSamples(db, events) {
+  const samples = events.map(() => []);
+  for (let offset = 0; offset < events.length; offset += 20) {
+    const batch = events.slice(offset, offset + 20);
+    const rows = await db.qAll(`
+      SELECT w.n, c.content
+      FROM unnest(?::text[], ?::bigint[]) WITH ORDINALITY AS w(room_id, ts, n)
+      CROSS JOIN LATERAL (
+        SELECT id, content FROM chats
+        WHERE room_id = w.room_id AND ts BETWEEN w.ts - 60000 AND w.ts + 60000
+          AND is_verify = 0
+        ORDER BY id LIMIT 450
+      ) c
+      ORDER BY w.n, c.id`, batch.map(e => e.room_id), batch.map(e => e.ts));
+    for (const row of rows) samples[offset + Number(row.n) - 1].push(String(row.content ?? ''));
+  }
+  return samples;
+}
+
 export async function rollupDay(db, dayStr) {
   const bounds = dayBoundsMs(dayStr);
   if (!bounds) return 0;
@@ -148,32 +201,12 @@ export async function rollupDay(db, dayStr) {
   const rooms = (await db.qAll('SELECT room_id FROM rooms')).map((r) => String(r.room_id));
   if (!rooms.length) return 0;
 
-  const [chatRows, giftRows, paidGiftRows, activeRows, peakRows, liveRows, expMap] = await Promise.all([
-    db.qAll(
-      `SELECT room_id, COUNT(*) AS c,
-              COUNT(DISTINCT CASE WHEN uid IS NOT NULL AND uid <> '' THEN uid END) AS u
-       FROM chats WHERE ts >= ? AND ts < ? AND is_verify = 0 GROUP BY room_id`,
-      from, to
-    ),
-    db.qAll(
-      `SELECT room_id, COUNT(*) AS c,
-              COUNT(DISTINCT CASE WHEN uid IS NOT NULL AND uid <> '' THEN uid END) AS u,
-              COALESCE(SUM(amount_fen), 0) AS fen
-       FROM gifts WHERE ts >= ? AND ts < ? GROUP BY room_id`,
-      from, to
-    ),
+  const [{ chatMap, giftMap, activeMap }, paidGiftRows, peakRows, liveRows, expMap] = await Promise.all([
+    roomAudience(db, from, to),
     db.qAll(
       `SELECT id, ts, room_id, uid, item_id, item_name, count, amount_fen, pay_id
        FROM gifts WHERE ts >= ? AND ts < ? AND amount_fen > 0`,
       from, to
-    ),
-    db.qAll(
-      `SELECT room_id, COUNT(*) AS u FROM (
-         SELECT room_id, uid FROM chats WHERE ts >= ? AND ts < ? AND uid IS NOT NULL AND uid <> '' AND is_verify = 0
-         UNION
-         SELECT room_id, uid FROM gifts WHERE ts >= ? AND ts < ? AND uid IS NOT NULL AND uid <> ''
-       ) AS u_all GROUP BY room_id`,
-      from, to, from, to
     ),
     db.qAll(
       `SELECT room_id, MAX(online) AS p FROM online_samples WHERE ts >= ? AND ts < ? GROUP BY room_id`,
@@ -189,9 +222,6 @@ export async function rollupDay(db, dayStr) {
     computeExpRevenueMap(db, from, to),
   ]);
 
-  const chatMap = new Map(chatRows.map((r) => [String(r.room_id), r]));
-  const giftMap = new Map(giftRows.map((r) => [String(r.room_id), r]));
-  const activeMap = new Map(activeRows.map((r) => [String(r.room_id), r]));
   const peakMap = new Map(peakRows.map((r) => [String(r.room_id), r]));
   const liveMap = new Map(liveRows.map((r) => [String(r.room_id), r]));
 

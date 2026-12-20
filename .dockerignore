@@ -1,6 +1,7 @@
 node_modules
 *.db*
 deploy/.env
+deploy/.env.release.*
 .git
 .agents
 .github

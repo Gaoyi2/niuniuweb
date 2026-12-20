@@ -1,3 +1,4 @@
+import { maintenanceQueue, queueMonitor, startMetrics, errorCode } from './runtime.mjs';
 // 虎牙弹幕 / 礼物 / 在线人数采集进程（常驻，无端口，PostgreSQL 16 异步连接池）
 // 用法: node collector.mjs [--rooms 485503,339124]
 // 环境变量: DATABASE_URL、KEEP_CHAT_DAYS（默认30）、KEEP_SAMPLE_DAYS（默认14）、KEEP_SESSION_DAYS（默认90）
@@ -61,7 +62,7 @@ try {
     log('[main] notice: config.json not found, loaded config.example.json (copy config.example.json -> config.json for production)');
   }
 } catch (e) {
-  log(`[main] load ${path.basename(CONFIG_FILE)} error: ${e.message}`);
+  log(`[main] load ${path.basename(CONFIG_FILE)} error: ${errorCode(e)}`);
 }
 const configByRoom = new Map(configRooms.map((r) => [String(r.room), r]));
 let roomIds = args.rooms
@@ -85,7 +86,7 @@ async function beat() {
       String(Date.now())
     );
   } catch (e) {
-    log(`[beat] error: ${e.message}`);
+    log(`[beat] error: ${errorCode(e)}`);
   }
 }
 await beat();
@@ -127,12 +128,24 @@ let pendingOnline = new Map();
 let pendingSamples = [];
 let pendingExps = [];
 let flushErrors = 0;
-let flushing = false;
+let activeFlush = null;
+let shutdownDrops = null;
+let pendingSince = 0;
+let writing = null;
+const monitor = queueMonitor(log);
+startMetrics('collector', log);
+function queued() { pendingSince ||= Date.now(); }
+function counts() {
+  return { chats:pendingChats.length, gifts:pendingGifts.length, users:pendingUsers.size,
+    online:pendingOnline.size, samples:pendingSamples.length, exps:pendingExps.length };
+}
+setInterval(() => monitor.sample(counts(), writing?.counts || {}, writing?.since || pendingSince), 5000).unref();
 
 function enqueueUser(uid, nick, avatar, ts) {
   if (!uid) return;
   const prev = pendingUsers.get(uid);
   if (!prev) {
+    queued();
     pendingUsers.set(uid, { uid, nick: nick || '', avatar: avatar || '', firstTs: ts, lastTs: ts });
     return;
   }
@@ -163,8 +176,12 @@ async function batchInsertTx(tx, table, cols, rows, suffix = '') {
   }
 }
 
-async function flushBatch() {
-  if (flushing) return;
+function flushBatch() {
+  if (!activeFlush) activeFlush = writeBatch().finally(() => { activeFlush = null; });
+  return activeFlush;
+}
+
+async function writeBatch() {
   if (
     !pendingChats.length &&
     !pendingGifts.length &&
@@ -175,7 +192,9 @@ async function flushBatch() {
   ) {
     return;
   }
-  flushing = true;
+  const started = performance.now();
+  writing = { since:pendingSince, counts:counts() };
+  pendingSince = 0;
   const chats = pendingChats;
   const gifts = pendingGifts;
   const users = pendingUsers;
@@ -223,23 +242,50 @@ async function flushBatch() {
         await batchInsertTx(tx, 'exp_samples', ['room_id', 'ts', 'level', 'exp'], exps.map((ex) => [ex.room, ex.ts, ex.level, ex.exp]));
       }
     });
+    monitor.result(performance.now()-started,true);
     flushErrors = 0;
   } catch (e) {
     flushErrors++;
-    log(`[flush] batch write error (#${flushErrors}): ${e.message}`);
-    if (pendingChats.length + chats.length <= QUEUE_HARD_LIMIT) pendingChats = chats.concat(pendingChats);
-    if (pendingGifts.length + gifts.length <= QUEUE_HARD_LIMIT) pendingGifts = gifts.concat(pendingGifts);
-    for (const [k, v] of users.entries()) {
-      if (!pendingUsers.has(k) && pendingUsers.size < QUEUE_HARD_LIMIT) pendingUsers.set(k, v);
+    if (flushErrors === 1) log('[flush] batch write failed code='+errorCode(e));
+    const retries = {}, drops = {};
+    function retry(type, batch, pending) {
+      if (pending.length + batch.length > QUEUE_HARD_LIMIT) {
+        drops[type] = batch.length;
+        return pending;
+      }
+      retries[type] = batch.length;
+      return batch.concat(pending);
     }
-    for (const [k, v] of onlines.entries()) {
-      if (!pendingOnline.has(k)) pendingOnline.set(k, v);
+    pendingChats = retry('chats',chats,pendingChats);
+    pendingGifts = retry('gifts',gifts,pendingGifts);
+    for (const [k,v] of users) {
+      if (pendingUsers.has(k)) continue;
+      if (pendingUsers.size >= QUEUE_HARD_LIMIT) drops.users = (drops.users || 0) + 1;
+      else { pendingUsers.set(k,v); retries.users = (retries.users || 0) + 1; }
     }
-    if (pendingSamples.length + samples.length <= QUEUE_HARD_LIMIT) pendingSamples = samples.concat(pendingSamples);
-    if (pendingExps.length + exps.length <= QUEUE_HARD_LIMIT) pendingExps = exps.concat(pendingExps);
+    for (const [k,v] of onlines) {
+      if (!pendingOnline.has(k)) { pendingOnline.set(k,v); retries.online = (retries.online || 0) + 1; }
+    }
+    pendingSamples = retry('samples',samples,pendingSamples);
+    pendingExps = retry('exps',exps,pendingExps);
+    if (Object.values(retries).some(Boolean)) pendingSince = writing.since;
+    if (shutdownDrops) {
+      for (const [type,n] of Object.entries(drops)) shutdownDrops[type] = (shutdownDrops[type] || 0) + n;
+    }
+    monitor.result(performance.now()-started,false,retries,drops);
   } finally {
-    flushing = false;
+    writing = null;
   }
+}
+
+async function drainWrites() {
+  shutdownDrops = {};
+  if (activeFlush) await activeFlush;
+  for (let attempt=0; attempt<3 && Object.values(counts()).some(Boolean); attempt++) {
+    if (attempt) await new Promise(resolve => setTimeout(resolve, 200 * attempt));
+    await flushBatch();
+  }
+  return !Object.values(counts()).some(Boolean) && !Object.values(shutdownDrops).some(Boolean);
 }
 
 const flushTimer = setInterval(flushBatch, FLUSH_INTERVAL_MS);
@@ -335,6 +381,7 @@ const NOBLE_RENEW_FEN = { 1: 5000, 2: 30000, 3: 100000, 4: 1000000, 5: 3000000, 
 
 // ---------- 消息解析 ----------
 function dispatch(state, uri, body, msgId) {
+  if (!running) return;
   try {
     if (msgId != null && isDuplicate(state, msgId)) return;
     if (uri === 1400) {
@@ -347,6 +394,7 @@ function dispatch(state, uri, body, msgId) {
       const avatar = toAvatar(u[4]);
       const content = toStr(m[3]);
       enqueueUser(uid, nick, avatar, ts);
+      queued();
       pendingChats.push({ room: state.room, ts, uid, nick, content });
       state.statChats++;
     } else if (uri === 6501) {
@@ -364,6 +412,7 @@ function dispatch(state, uri, body, msgId) {
       const rawFen = Number(g[41] ?? 0);
       const amountFen = Number.isFinite(rawFen) ? rawFen : 0;
       enqueueUser(uid, nick, avatar, ts);
+      queued();
       pendingGifts.push({ room: state.room, ts, uid, nick, itemId, itemName, count, amountFen, payId, templateType });
       state.statGifts++;
     } else if (uri === 1020001) {
@@ -403,6 +452,7 @@ function dispatch(state, uri, body, msgId) {
       if (isRecentDupKey(state, payId)) return;
       const amountFen = unitFen * months;
       enqueueUser(uid, nick, avatar, ts);
+      queued();
       pendingGifts.push({ room: state.room, ts, uid, nick, itemId, itemName: guardName, count: months, amountFen, payId, templateType: 1020001 });
       state.statGifts++;
       state.statGuards++;
@@ -443,6 +493,7 @@ function dispatch(state, uri, body, msgId) {
       }
       if (amountFen > 0) {
         enqueueUser(uid, nick, avatar, ts);
+        queued();
         pendingGifts.push({ room: state.room, ts, uid, nick, itemId, itemName, count: months, amountFen, payId, templateType: uri });
         state.statGifts++;
         state.statNobles++;
@@ -459,6 +510,7 @@ function dispatch(state, uri, body, msgId) {
       const exp = Number(base[2] ?? 0) || 0;
       if (exp > 0 && exp !== state.lastExp) {
         state.lastExp = exp;
+        queued();
         pendingExps.push({ room: state.room, ts: Date.now(), level, exp });
       }
     } else if (uri === 8006) {
@@ -466,9 +518,11 @@ function dispatch(state, uri, body, msgId) {
       const a = new R(body).all();
       const online = Number(a[0] ?? 0) || 0;
       const ts = Date.now();
+      queued();
       pendingOnline.set(state.room, online);
       state.online = online;
       if (ts - state.lastSampleTs >= 10000) {
+        queued();
         pendingSamples.push({ room: state.room, ts, online });
         state.lastSampleTs = ts;
       }
@@ -477,7 +531,7 @@ function dispatch(state, uri, body, msgId) {
       flushBatch();
     }
   } catch (e) {
-    log(`[msg] room ${state.room} uri=${uri} parse error: ${e.message}`);
+    log(`[msg] room ${state.room} uri=${uri} parse error: ${errorCode(e)}`);
   }
 }
 
@@ -511,7 +565,7 @@ function handleFrame(state, data, hooks) {
       }
     }
   } catch (e) {
-    log(`[msg] room ${state.room} frame decode error: ${e.message}`);
+    log(`[msg] room ${state.room} frame decode error: ${errorCode(e)}`);
   }
 }
 
@@ -573,7 +627,7 @@ function openWsConn(state, uid) {
   try {
     ws = new WebSocket('wss://wsapi.huya.com/?baseinfo=' + baseinfo(), { perMessageDeflate: false });
   } catch (e) {
-    log(`[ws] room ${state.room} create error: ${e.message}`);
+    log(`[ws] room ${state.room} create error: ${errorCode(e)}`);
     cleanup('create-error');
     return { ready, closed, close: () => cleanup('manual'), openedAt, isClosed: () => true };
   }
@@ -590,7 +644,7 @@ function openWsConn(state, uid) {
     try {
       ws.send(sub(uid));
     } catch (e) {
-      log(`[ws] room ${state.room} send subscribe error: ${e.message}`);
+      log(`[ws] room ${state.room} send subscribe error: ${errorCode(e)}`);
       cleanup('send-error');
       return;
     }
@@ -632,7 +686,7 @@ function openWsConn(state, uid) {
   });
 
   ws.on('error', (e) => {
-    log(`[ws] room ${state.room} error: ${e.message}`);
+    log(`[ws] room ${state.room} error: ${errorCode(e)}`);
     cleanup('error');
   });
 
@@ -783,7 +837,7 @@ async function metaLoop(state) {
     try {
       await pollMeta(state);
     } catch (e) {
-      log(`[meta] room ${state.room} fetch error: ${e.message}`);
+      log(`[meta] room ${state.room} fetch error: ${errorCode(e)}`);
     }
     await sleep(META_INTERVAL_MS);
   }
@@ -815,7 +869,7 @@ async function cleanup() {
     const c5 = await deleteInChunks('DELETE FROM users WHERE uid IN (SELECT uid FROM users WHERE last_seen > 0 AND last_seen < ? LIMIT 5000)', now - KEEP_USER_DAYS * DAY_MS);
     log(`[cleanup] removed chats=${c1} gifts=${c2} samples=${c3} exps=${c3b} sessions=${c4} users=${c5}`);
   } catch (e) {
-    log(`[cleanup] error: ${e.message}`);
+    log(`[cleanup] error: ${errorCode(e)}`);
   } finally {
     cleaning = false;
   }
@@ -828,6 +882,8 @@ async function shutdown(sig, exitCode = 0) {
   log(`[main] ${sig} received, flushing and exiting`);
   clearInterval(beatTimer);
   clearInterval(flushTimer);
+  clearTimeout(firstCleanup);
+  clearTimeout(firstRollup);
   clearInterval(cleanupTimer);
   clearInterval(rollupTimer);
   clearInterval(statsTimer);
@@ -841,45 +897,51 @@ async function shutdown(sig, exitCode = 0) {
     }
     s.activeSockets.clear();
   }
-  try { await flushBatch(); } catch (e) { log(`[main] final flush error: ${e.message}`); }
-  try { await db.pool.end(); } catch {}
+  const report = reason => log('[shutdown] ' + JSON.stringify({
+    reason, pending:counts(), inFlight:writing?.counts || {}, drops:shutdownDrops || {}
+  }));
+  // Leave a margin before the container's stop deadline, including pool.end().
+  const watchdog = setTimeout(() => {
+    report('timeout');
+    process.exit(1);
+  }, 8000);
+  try {
+    if (!await drainWrites()) {
+      report('incomplete');
+      exitCode = 1;
+    }
+    await db.pool.end();
+  } catch {
+    report('failed');
+    exitCode = 1;
+  }
+  clearTimeout(watchdog);
   process.exit(exitCode);
 }
 
 process.on('uncaughtException', (e) => {
-  log(`[fatal] uncaughtException: ${(e && e.stack) || e}`);
+  log(`[fatal] uncaughtException: ${errorCode(e)}`);
   shutdown('uncaughtException', 1);
 });
 process.on('unhandledRejection', (e) => {
-  log(`[error] unhandledRejection: ${(e && e.stack) || e}`);
+  log(`[error] unhandledRejection: ${errorCode(e)}`);
 });
 process.on('SIGINT', () => shutdown('SIGINT', 0));
 process.on('SIGTERM', () => shutdown('SIGTERM', 0));
 
 log(`[main] collector start db=postgresql rooms=${roomIds.join(',')} keep_days=${KEEP_CHAT_DAYS} started_at=${STARTED_AT}`);
 
-cleanup();
-const cleanupTimer = setInterval(cleanup, 60 * 60 * 1000);
-
-// 每日长期汇总滚存：每 15 分钟更新今天，并在跨日或启动时固化昨天
-let lastRolledDay = '';
-async function runDailyRollup() {
-  try {
-    const now = Date.now();
-    const today = formatYmd(now);
-    const yesterday = formatYmd(now - DAY_MS);
-    if (lastRolledDay !== today) {
-      await rollupDay(db, yesterday);
-      lastRolledDay = today;
-    }
-    const n = await rollupDay(db, today);
-    log(`[rollup] updated daily_room_stats day=${today} rooms=${n}`);
-  } catch (e) {
-    log(`[rollup] error: ${e.message}`);
-  }
-}
-setTimeout(runDailyRollup, 15 * 1000);
-const rollupTimer = setInterval(runDailyRollup, 15 * 60 * 1000);
+const schedule = maintenanceQueue({
+  cleanup, log, running: () => running, formatDay: formatYmd,
+  async rollup(day) {
+    const n = await rollupDay(db, day);
+    log(`[rollup] updated daily_room_stats day=${day} rooms=${n}`);
+  },
+});
+const firstRollup = setTimeout(() => schedule('rollup'), 15000);
+const firstCleanup = setTimeout(() => schedule('cleanup'), 180000);
+const cleanupTimer = setInterval(() => schedule('cleanup'), 60 * 60 * 1000);
+const rollupTimer = setInterval(() => schedule('rollup'), 15 * 60 * 1000);
 
 const statsTimer = setInterval(() => {
   const parts = [];

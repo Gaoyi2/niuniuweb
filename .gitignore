@@ -6,6 +6,7 @@ data/
 *.db-shm
 .env
 deploy/.env
+deploy/.env.release.*
 config.json
 data-board/deploy/.env
 data-board/data/
