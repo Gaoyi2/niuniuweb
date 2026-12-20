@@ -142,11 +142,11 @@
   function clipCard(c) {
     const href = safeUrl(c.url),
       cover = safeUrl(c.cover_url);
-    return `<article class="clip">${href ? `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer">` : '<div>'}<div class="clip-image">${cover ? `<img data-video-cover src="${esc(cover)}" alt="${esc(c.title || '视频封面')}" loading="eager" referrerpolicy="no-referrer">` : '<span class="cover-missing">原视频暂无封面</span>'}<span class="play" aria-hidden="true">▷</span>${c.duration ? `<span class="duration">${esc(c.duration)}</span>` : ''}</div><h3>${esc(c.title || '未命名切片')}</h3><p class="meta">${esc(c.author_nick || '水友分享')} · ${esc({ bilibili: '哔哩哔哩', huya: '虎牙', douyin: '抖音', local: '站内视频' }[c.platform] || c.platform || '视频')}${c.play_count != null ? ' · ' + number(c.play_count) + ' 次播放' : ''}</p>${href ? '</a>' : '</div>'}</article>`;
+    return `<article class="clip">${href ? `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer">` : '<div>'}<div class="clip-image">${cover ? `<img data-video-cover src="${esc(cover)}" alt="${esc(c.title || '视频封面')}" loading="lazy" decoding="async" referrerpolicy="no-referrer">` : '<span class="cover-missing">原视频暂无封面</span>'}<span class="play" aria-hidden="true">▷</span>${c.duration ? `<span class="duration">${esc(c.duration)}</span>` : ''}</div><h3>${esc(c.title || '未命名切片')}</h3><p class="meta">${esc(c.author_nick || '水友分享')} · ${esc({ bilibili: '哔哩哔哩', huya: '虎牙', douyin: '抖音', local: '站内视频' }[c.platform] || c.platform || '视频')}${c.play_count != null ? ' · ' + number(c.play_count) + ' 次播放' : ''}</p>${href ? '</a>' : '</div>'}</article>`;
   }
   function galleryCards(items) {
     state.galleryPhotos = items;
-    return `<div class="gallery">${items.map((g, i) => `<article class="gallery-card"><button data-photo="${i}" aria-label="查看 ${esc(g.title || '图片')}"><img src="${esc(g.image_url)}" alt="${esc(g.title || '粉丝作品')}" loading="eager"></button><div class="gallery-caption"><h3>${esc(g.title || '云朵收藏')}</h3><p class="meta">${esc(g.author_nick || '水友分享')}</p></div></article>`).join('')}</div>`;
+    return `<div class="gallery">${items.map((g, i) => `<article class="gallery-card"><button data-photo="${i}" aria-label="查看 ${esc(g.title || '图片')}"><img src="${esc(g.image_url)}" alt="${esc(g.title || '粉丝作品')}" loading="lazy" decoding="async"></button><div class="gallery-caption"><h3>${esc(g.title || '云朵收藏')}</h3><p class="meta">${esc(g.author_nick || '水友分享')}</p></div></article>`).join('')}</div>`;
   }
 
   const XW = window.XW,
@@ -452,7 +452,7 @@
     return (
       '<p class="source-note">普通版与弹幕版均前往 UP 主原视频观看。以下为 2026-12-19 核对的回放合集。</p>' +
       (items.length
-        ? `<div class="replay-grid">${items.map((r) => `<article class="replay-card"><div class="replay-image"><img data-video-cover referrerpolicy="no-referrer" src="${esc(safeUrl(r.cover_url, FALLBACK))}" alt="${esc(r.source_title)}" loading="eager"><span>${esc(r.date)}</span></div><div class="replay-body"><h3>${esc(r.title)}</h3><p class="meta">${esc(r.duration)} · ${esc(r.parts)} 个分P · <a href="${esc(safeUrl(r.author_url))}" target="_blank" rel="noopener noreferrer">${esc(r.author_nick)}</a></p><div class="replay-actions"><a class="button outline" href="${esc(safeUrl(r.normal_url))}" target="_blank" rel="noopener noreferrer">普通回放</a><a class="button primary" href="${esc(safeUrl(r.danmaku_url))}" target="_blank" rel="noopener noreferrer">看弹幕版</a></div></div></article>`).join('')}</div>`
+        ? `<div class="replay-grid">${items.map((r) => `<article class="replay-card"><div class="replay-image"><img data-video-cover referrerpolicy="no-referrer" src="${esc(safeUrl(r.cover_url, FALLBACK))}" alt="${esc(r.source_title)}" loading="lazy" decoding="async"><span>${esc(r.date)}</span></div><div class="replay-body"><h3>${esc(r.title)}</h3><p class="meta">${esc(r.duration)} · ${esc(r.parts)} 个分P · <a href="${esc(safeUrl(r.author_url))}" target="_blank" rel="noopener noreferrer">${esc(r.author_nick)}</a></p><div class="replay-actions"><a class="button outline" href="${esc(safeUrl(r.normal_url))}" target="_blank" rel="noopener noreferrer">普通回放</a><a class="button primary" href="${esc(safeUrl(r.danmaku_url))}" target="_blank" rel="noopener noreferrer">看弹幕版</a></div></div></article>`).join('')}</div>`
         : empty('没有找到这场回放', '试试搜索日期或其他关键词。'))
     );
   }
@@ -760,11 +760,7 @@
       state.data = data;
       state.time = new Date(data._source?.fetched_at || Date.now());
       state.error = data._source?.stale === true;
-      XW.prime(
-        [...allClips(), ...content.replays]
-          .map((c) => safeUrl(c.cover_url))
-          .concat(allImages().map((i) => i.image_url)),
-      );
+      // Images and video covers load lazily as sections scroll into view.
       if (state.route === 'home') home();
       else if (state.route === 'wall') paintWall();
       else if (state.route === 'archive' && !$('#contentSearch')?.matches(':focus')) {
@@ -1167,7 +1163,6 @@
   route(true);
   load();
   loadWall();
-  XW.prime(content.photos.map((p) => safeUrl(p.image_url)));
   setInterval(() => {
     if (!document.hidden) load();
   }, 60000);

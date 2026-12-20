@@ -3704,14 +3704,6 @@
       refresh();
     }
 
-    XW.prime([
-      ...pairs11.flat(2).map((i) => looks[i]),
-      ...Object.values(pics),
-      '/stars/xiaowei/assets/wei-07.jpg',
-      ...looks.slice(1),
-      ...catPics,
-      ...(window.XiaoweiContent?.photos || []).map((p) => p.image_url),
-    ]);
-    loadMovie();
+    // Load full gallery photos and ruanruan.mp4 on demand to avoid ~20MB eager downloads per visit.
   })();
 })();

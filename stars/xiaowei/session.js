@@ -81,7 +81,7 @@
   const copy = new Map(),
     queue = [];
   let working = 0;
-  const parallel = navigator.connection?.saveData ? 3 : 8;
+  const parallel = navigator.connection?.saveData ? 1 : 2;
   function pump() {
     while (working < parallel && queue.length) {
       const src = queue.shift();
