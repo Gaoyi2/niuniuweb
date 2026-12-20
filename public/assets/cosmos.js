@@ -1135,6 +1135,8 @@
     var quick = [
       { title: '实时数据中心', sub: '总览 / 高光 / PK / 晚报', href: '/data', badge: 'DATA' },
       { title: '欧非消费榜', sub: '水友实付产出与盲盒明细', href: '/data#/gifters', badge: 'RANK' },
+      { title: '牛币中心', sub: '账户余额 / 积分流水 / 每日签到', href: '/wallet', badge: 'COIN' },
+      { title: '名场面考试', sub: '四档认证 / 牛币奖励 / 错题复盘', href: '/exam', badge: 'EXAM' },
       { title: '水友协作后台', sub: '封面上传 / 审核 / 内容管理', href: '/admin', badge: 'ADMIN' },
     ];
     var html = '';

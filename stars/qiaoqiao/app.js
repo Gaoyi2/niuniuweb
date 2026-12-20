@@ -301,6 +301,49 @@
       <b>每日粉丝留言</b><span>${esc(note.content)}</span><em>@${esc(note.nick || 'ihu')}</em></a>`
       : '<a class="daily-line" href="#/wall"><b>每日粉丝留言</b><span>写一张给惜乔的便签 →</span></a>';
   }
+  // 只展示应援墙公开的非置顶留言。按轨道轮换，刷新数据时保留正在播放的内容。
+  let sideCursor = 0;
+  function syncSideNotes() {
+    const sides = view.querySelectorAll('.side-notes');
+    if (!sides.length) return;
+    const texts = new Set();
+    for (const note of data.notes) {
+      if (note.pinned) continue;
+      const line = String(note.content || '')
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (!line) continue;
+      const chars = Array.from(line);
+      texts.add(chars.length > 36 ? chars.slice(0, 36).join('') + '…' : line);
+    }
+    const queue = [...texts];
+    const count = Math.min(queue.length, 8);
+    const occupied = new Set();
+    function advance(row) {
+      const old = row.textContent;
+      for (let i = 0; i < queue.length; i++) {
+        const line = queue[sideCursor++ % queue.length];
+        if (occupied.has(line)) continue;
+        occupied.delete(old);
+        occupied.add(line);
+        row.textContent = line;
+        return;
+      }
+    }
+    const rows = [];
+    sides.forEach((side, i) => {
+      const size = Math.floor((count + 1 - i) / 2);
+      while (side.childElementCount > size) side.lastElementChild.remove();
+      while (side.childElementCount < size) side.append(document.createElement('span'));
+      for (const row of side.children) {
+        if (texts.has(row.textContent)) occupied.add(row.textContent);
+        else row.textContent = '';
+        row.onanimationiteration = () => advance(row);
+        rows.push(row);
+      }
+    });
+    for (const row of rows) if (!row.textContent) advance(row);
+  }
   function jumpToNote() {
     const id = Number(new URLSearchParams(location.hash.split('?')[1]).get('note'));
     if (!id || route !== 'wall') return;
@@ -311,7 +354,9 @@
     }
   }
   function hero() {
-    return `<section class="hero">
+    return `<section class="hero${paused ? ' is-paused' : ''}">
+      <div class="side-notes film-only" aria-hidden="true"></div>
+      <div class="side-notes right-side film-only" aria-hidden="true"></div>
       <div class="copy">
         <div class="status"><span class="flag" id="status"></span><span id="roomInfo"></span></div>
         <h1>乔乔乔<span>大王</span>
@@ -1017,6 +1062,7 @@
     slideRequest++;
     view.dataset.page = route;
     view.innerHTML = pages[route]();
+    if (route === 'home') syncSideNotes();
     autoRoll();
     if (route === 'clips') results();
     if (route === 'works') searchWorks();
@@ -1169,6 +1215,7 @@
       showSlide(Number(d.slide));
     } else if (b.id === 'rollToggle') {
       paused = !paused;
+      b.closest('.hero').classList.toggle('is-paused', paused);
       b.textContent = paused ? '▶' : 'Ⅱ';
       b.setAttribute('aria-label', paused ? '播放轮播' : '暂停轮播');
       autoRoll();
@@ -1256,6 +1303,7 @@
         if (Array.isArray(fresh.notes) && route === 'home') {
           data.notes = fresh.notes;
           if ($('dailyNote')) $('dailyNote').innerHTML = dailyNote();
+          syncSideNotes();
         }
         liveStatus();
       }

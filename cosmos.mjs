@@ -1,5 +1,6 @@
 // 牛牛宇宙 · NIUNIU COSMOS 社区后端模块（PostgreSQL 16 异步连接池 + 本地图片/视频上传托管 + 多水友管理员 RBAC 协作）
 import crypto from 'node:crypto';
+import { readPet, actOnPet, insertSubmission } from './qiaoqiao-pet.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -251,6 +252,7 @@ export const STAR_BY_ROOM = new Map(STAR_ROSTER.map((s) => [s.room_id, s]));
 
 const MAX_JSON_BODY = 12 * 1024 * 1024; // 12MB（支持最大 8MB 图片 base64 上传）
 const MAX_UPLOAD_BYTES = 8 * 1024 * 1024;
+const MAX_AUDIO_BYTES = 8 * 1024 * 1024; // 流式直写磁盘上限 8MB，避免 base64 展开爆内存
 const SESSION_TTL_MS = 14 * 24 * 3600 * 1000;
 const MEMBER_SESSION_TTL_MS = 30 * 24 * 3600 * 1000;
 const HUYA_CODE_TTL_MS = 5 * 60 * 1000;
@@ -508,12 +510,14 @@ function extractUrlHost(raw) {
   }
 }
 
-function verifySameOriginPost(req, res, sendJson) {
+function verifySameOriginPost(req, res, sendJson, opts = null) {
   const reqHost = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim().toLowerCase();
   const ct = String(req.headers['content-type'] || '').toLowerCase();
   const origin = String(req.headers.origin || '').trim();
   const referer = String(req.headers.referer || '').trim();
   const hasBody = Number(req.headers['content-length'] || 0) > 0;
+  const allowAudio = Boolean(opts && opts.allowAudioStream);
+  const ctOk = ct.includes('application/json') || (allowAudio && (ct.includes('audio/mpeg') || ct.includes('audio/mp3')));
 
   if (origin) {
     const originHost = extractUrlHost(origin);
@@ -527,12 +531,12 @@ function verifySameOriginPost(req, res, sendJson) {
       sendJson(res, 403, { error: '非法跨站请求' });
       return false;
     }
-  } else if (!ct.includes('application/json')) {
+  } else if (!ctOk) {
     sendJson(res, 403, { error: '非法跨站请求' });
     return false;
   }
 
-  if (hasBody && !ct.includes('application/json')) {
+  if (hasBody && !ctOk) {
     sendJson(res, 403, { error: '非法跨站请求' });
     return false;
   }
@@ -1615,10 +1619,89 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
     };
   }
 
-  // ---------- 静态上传文件出流（支持图片与 MP4/WebM HTTP Range 流式播放） ----------
+  // 流式写入 MP3 至磁盘（仅占几十 KB 缓冲内存，边写边校验魔数与 8MB 上限）
+  function streamUploadedAudio(req, maxBytes = MAX_AUDIO_BYTES) {
+    const fname = `${Date.now().toString(36)}-${crypto.randomBytes(6).toString('hex')}.mp3`;
+    const finalPath = path.join(uploadsDir, fname);
+    const tmpPath = `${finalPath}.tmp`;
+    const contentLen = Number(req.headers['content-length'] || 0);
+    if (contentLen > maxBytes) {
+      req.resume();
+      return Promise.resolve({ error: 'MP3 文件大小不能超过 8MB' });
+    }
+    return new Promise((resolve) => {
+      let bytes = 0;
+      let settled = false;
+      let headerBuf = Buffer.alloc(0);
+      let headerChecked = false;
+      const ws = fs.createWriteStream(tmpPath, { mode: 0o644 });
+      const fail = (msg) => {
+        if (settled) return;
+        settled = true;
+        try { ws.destroy(); } catch {}
+        try { fs.unlinkSync(tmpPath); } catch {}
+        req.resume();
+        resolve({ error: msg });
+      };
+      ws.on('error', () => fail('音频写入磁盘失败'));
+      req.on('error', () => fail('音频上传连接中断'));
+      req.on('data', (chunk) => {
+        if (settled) return;
+        bytes += chunk.length;
+        if (bytes > maxBytes) {
+          fail('MP3 文件大小不能超过 8MB');
+          return;
+        }
+        if (!headerChecked) {
+          headerBuf = headerBuf.length ? Buffer.concat([headerBuf, chunk]) : chunk;
+          if (headerBuf.length >= 3) {
+            const hasId3 = headerBuf[0] === 0x49 && headerBuf[1] === 0x44 && headerBuf[2] === 0x33;
+            const hasFrameSync = headerBuf[0] === 0xff && (headerBuf[1] & 0xe0) === 0xe0;
+            if (!hasId3 && !hasFrameSync) {
+              fail('无效的 MP3 文件内容');
+              return;
+            }
+            headerChecked = true;
+            headerBuf = Buffer.alloc(0);
+          }
+        }
+        if (!ws.write(chunk)) {
+          req.pause();
+          ws.once('drain', () => { if (!settled) req.resume(); });
+        }
+      });
+      req.on('end', () => {
+        if (settled) return;
+        if (!headerChecked || bytes < 128) {
+          fail('MP3 文件为空或格式无效');
+          return;
+        }
+        ws.end(() => {
+          if (settled) return;
+          settled = true;
+          try {
+            fs.chmodSync(tmpPath, 0o644);
+            fs.renameSync(tmpPath, finalPath);
+            resolve({ url: `/uploads/${fname}`, bytes, ct: 'audio/mpeg' });
+          } catch {
+            try { fs.unlinkSync(tmpPath); } catch {}
+            resolve({ error: '保存音频文件失败' });
+          }
+        });
+      });
+    });
+  }
+
+  const songsCache = new Map();
+  function invalidateSongsCache(slug) {
+    if (slug) songsCache.delete(String(slug).toLowerCase());
+    else songsCache.clear();
+  }
+
+  // ---------- 静态上传文件出流（支持图片与 MP3/MP4/WebM HTTP Range 流式播放） ----------
   function serveUpload(req, res, filename) {
     const clean = String(filename || '').trim();
-    if (!/^(?:bili_cache\/[0-9a-f]{40}\.(?:webp|jpg|jpeg|png|gif)|[a-z0-9_-]+\.(?:png|jpg|gif|webp|mp4|webm))$/i.test(clean)) {
+    if (!/^(?:bili_cache\/[0-9a-f]{40}\.(?:webp|jpg|jpeg|png|gif)|[a-z0-9_-]+\.(?:png|jpg|gif|webp|mp3|mp4|webm))$/i.test(clean)) {
       res.writeHead(404, { 'Cache-Control': 'no-store' });
       res.end();
       return;
@@ -1642,13 +1725,14 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
       '.jpeg': 'image/jpeg',
       '.gif': 'image/gif',
       '.webp': 'image/webp',
+      '.mp3': 'audio/mpeg',
       '.mp4': 'video/mp4',
       '.webm': 'video/webm',
     };
     const ct = ctMap[ext] || 'application/octet-stream';
     const total = st.size;
     const rangeHdr = req.headers.range;
-    if (rangeHdr && (ext === '.mp4' || ext === '.webm')) {
+    if (rangeHdr && (ext === '.mp3' || ext === '.mp4' || ext === '.webm')) {
       const m = String(rangeHdr).match(/^bytes=(\d*)-(\d*)$/);
       if (m) {
         const start = m[1] ? parseInt(m[1], 10) : 0;
@@ -1691,7 +1775,13 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
     huashengmi: { queries: ['牛牛 花生米', '花生米 虎牙'], match: /花生米/ },
     xiaowei:    { queries: ['牛牛 小唯', '小唯 虎牙'], match: /小唯/ },
     bangbang:   { queries: ['牛牛 邦邦', '邦邦 虎牙'], match: /邦邦/ },
-    kevin:      { queries: ['扎啤哥 凯文', '牛牛 凯文'], match: /凯文|扎啤/ },
+    kevin:      {
+      queries: ['扎啤哥 凯文', '牛牛 凯文'],
+      match: /凯文|扎啤哥|扎啤帮/,
+      // 只认标题/简介里的牛牛系强上下文，避免多主播切片 UP（如「你似那璀璨星光」）把 AJ凯文 误归给凯文KING
+      contextRe: /扎啤哥|扎啤帮|凯文\s*king|牛牛|苏弟|苏哥|苏神|danking|蛋神|蛋总|蛋啃|蛋肯|蛋君王|蛋舰长|鲤鱼炫|乔乔|猛虎王|虎神|文杰|大权|aak|迷你|施姐|了了|邦邦|花生米|小唯|小爽|锅盖|冰川鱼|电饭煲|牛人|团播|八角笼|铁[o欧]/i,
+      badRe: /aj\s*凯文|扎啤圣诞帽|巅峰赛|绿裤子|悦桐|克里斯|女驸马/i,
+    },
     xiaoshuang: { queries: ['牛牛 小爽', '小爽 虎牙', '小爽 跑路'], match: /小爽/ },
   };
 
@@ -1985,6 +2075,8 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
           const hay = `${title} ${rawDesc} ${author} ${tag}`;
           if (!rule.match.test(`${title} ${rawDesc}`)) continue;
           if (!BILI_CONTEXT_RE.test(hay) || BILI_BAD_TITLE_RE.test(`${title} ${author}`)) continue;
+          if (rule.contextRe && !rule.contextRe.test(`${title} ${rawDesc}`)) continue;
+          if (rule.badRe && rule.badRe.test(`${title} ${rawDesc} ${author}`)) continue;
           const durSec = parseBiliDurSec(x.duration);
           if (durSec > 40 * 60 || BILI_VOD_RE.test(title)) continue;
           const cover = normalizeBiliCover(x.pic);
@@ -2081,11 +2173,12 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
   async function cleanupOrphanUploads(minAgeMs = 3600 * 1000) {
     let files = [];
     try { files = fs.readdirSync(uploadsDir); } catch { return { scanned: 0, removed: 0, freed_bytes: 0 }; }
-    const [pRows, cRows, gRows, ctRows] = await Promise.all([
+    const [pRows, cRows, gRows, ctRows, songRows] = await Promise.all([
       db.qAll("SELECT cover_url FROM star_profiles WHERE cover_url LIKE '/uploads/%'"),
       db.qAll("SELECT cover_url, url FROM clips WHERE cover_url LIKE '/uploads/%' OR url LIKE '/uploads/%'"),
       db.qAll("SELECT image_url FROM gallery_items WHERE image_url LIKE '/uploads/%'"),
       db.qAll("SELECT avatar_url FROM community_contributors WHERE avatar_url LIKE '/uploads/%'").catch(() => []),
+      db.qAll("SELECT audio_url FROM daily_songs WHERE audio_url LIKE '/uploads/%'").catch(() => []),
     ]);
     const used = new Set();
     const mark = (u) => {
@@ -2096,6 +2189,7 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
     for (const r of cRows) { mark(r.cover_url); mark(r.url); }
     for (const r of gRows) mark(r.image_url);
     for (const r of ctRows) mark(r.avatar_url);
+    for (const r of songRows) mark(r.audio_url);
 
     const nowMs = Date.now();
     let removed = 0;
@@ -2337,12 +2431,430 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
     }
 
     if (req.method === 'POST' && (pathname.startsWith('/api/member/') || pathname.startsWith('/api/admin/'))) {
-      if (!verifySameOriginPost(req, res, sendJson)) return true;
+      const allowAudioStream = /^\/api\/admin\/star\/[a-z0-9_-]+\/songs$/i.test(pathname);
+      if (!verifySameOriginPost(req, res, sendJson, { allowAudioStream })) return true;
+    }
+
+    const songsPublic = pathname.match(/^\/api\/cosmos\/star\/([a-z0-9_-]+)\/songs$/i);
+    if (songsPublic && req.method === 'GET') {
+      const slug = songsPublic[1].toLowerCase();
+      if (!STAR_BY_SLUG.has(slug)) { sendJson(res, 404, { error: 'star not found' }); return true; }
+      const cached = songsCache.get(slug);
+      if (cached) {
+        sendJson(res, 200, cached);
+        return true;
+      }
+      const songs = await db.qAll(`
+        SELECT id, title, artist, display_date AS date, audio_url, active, created_at, updated_at
+        FROM daily_songs WHERE star_slug = ? ORDER BY active DESC, created_at DESC LIMIT 50
+      `, slug);
+      const active = songs.find((s) => Number(s.active) === 1) || songs[0] || null;
+      const payload = { songs, active_id: active ? Number(active.id) : '' };
+      songsCache.set(slug, payload);
+      sendJson(res, 200, payload);
+      return true;
     }
 
     const ip = getClientIp(req);
 
     try {
+    // ===== 牛币排行榜：只展示主动选择公开/匿名展示的会员（30s 内存缓存） =====
+    const coinLbCache = globalThis.__nnCoinLbCache || (globalThis.__nnCoinLbCache = new Map());
+    if (pathname === '/api/member/coin-leaderboard' && req.method === 'GET') {
+      if (!checkRateLimit(ip, 'coin_leaderboard', 60, 60 * 1000)) {
+        sendJson(res, 429, { error: '排行榜请求过于频繁，请稍后再试' }); return true;
+      }
+      const limit = Math.max(5, Math.min(50, Number.parseInt(url.searchParams.get('limit') || '20', 10) || 20));
+      const nowMs = Date.now();
+      const cached = coinLbCache.get(limit);
+      if (cached && cached.exp > nowMs) {
+        sendJson(res, 200, cached.payload);
+        return true;
+      }
+      const rows = await db.qAll(`
+        SELECT w.balance, w.total_earned, u.username, u.display_name, u.leaderboard_visibility
+        FROM member_wallets w
+        JOIN member_users u ON u.id = w.member_id
+        WHERE u.disabled = 0 AND u.leaderboard_visibility IN ('public', 'masked')
+        ORDER BY w.balance DESC, w.total_earned DESC, w.updated_at ASC
+        LIMIT ?
+      `, limit);
+      const payload = { items: rows.map((r, i) => ({
+        rank: i + 1,
+        name: r.leaderboard_visibility === 'public'
+          ? String(r.display_name || r.username)
+          : (String(r.username || '居民').slice(0, 1) + '***'),
+        balance: Number(r.balance) || 0,
+        total_earned: Number(r.total_earned) || 0,
+        visibility: r.leaderboard_visibility,
+      })) };
+      coinLbCache.set(limit, { exp: nowMs + 30 * 1000, payload });
+      sendJson(res, 200, payload);
+      return true;
+    }
+
+    // ===== 牛币钱包：余额、收支流水与每日签到 =====
+    if (pathname === '/api/member/wallet' && req.method === 'GET') {
+      const member = await getMemberFromReq(req);
+      if (!member) { sendJson(res, 401, { error: '请先登录水友账号' }); return true; }
+      await db.qRun(
+        'INSERT INTO member_wallets (member_id, balance, total_earned, total_spent, updated_at) VALUES (?, 0, 0, 0, ?) ON CONFLICT (member_id) DO NOTHING',
+        member.id, Date.now()
+      );
+      const [wallet, transactions] = await Promise.all([
+        db.qGet('SELECT balance, total_earned, total_spent, updated_at FROM member_wallets WHERE member_id = ?', member.id),
+        db.qAll('SELECT id, delta, balance_after, kind, title, created_at FROM member_wallet_transactions WHERE member_id = ? ORDER BY id DESC LIMIT 50', member.id),
+      ]);
+      sendJson(res, 200, {
+        wallet: {
+          balance: Number(wallet && wallet.balance) || 0,
+          total_earned: Number(wallet && wallet.total_earned) || 0,
+          total_spent: Number(wallet && wallet.total_spent) || 0,
+          updated_at: Number(wallet && wallet.updated_at) || 0,
+        },
+        transactions,
+        daily_checkin_reward: 5,
+      });
+      return true;
+    }
+
+    if (pathname === '/api/member/wallet/checkin' && req.method === 'POST') {
+      const member = await getMemberFromReq(req);
+      if (!member) { sendJson(res, 401, { error: '请先登录水友账号' }); return true; }
+      if (!checkRateLimit(`m:${member.id}`, 'wallet_checkin', 5, 60 * 1000)) {
+        sendJson(res, 429, { error: '操作过于频繁，请稍后再试' });
+        return true;
+      }
+      const parts = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit'
+      }).formatToParts(new Date());
+      const part = (key) => parts.find((x) => x.type === key)?.value || '';
+      const dayKey = part('year') + '-' + part('month') + '-' + part('day');
+      const referenceKey = 'daily-checkin:' + dayKey;
+      const nowMs = Date.now();
+      const result = await db.withTx(async (tx) => {
+        await tx.qRun(
+          'INSERT INTO member_wallets (member_id, balance, total_earned, total_spent, updated_at) VALUES (?, 0, 0, 0, ?) ON CONFLICT (member_id) DO NOTHING',
+          member.id, nowMs
+        );
+        const wallet = await tx.qGet('SELECT balance FROM member_wallets WHERE member_id = ? FOR UPDATE', member.id);
+        const prior = await tx.qGet(
+          'SELECT id FROM member_wallet_transactions WHERE member_id = ? AND reference_key = ?',
+          member.id, referenceKey
+        );
+        if (prior) return { claimed: false, balance: Number(wallet.balance) || 0 };
+        const reward = 5;
+        const balance = (Number(wallet.balance) || 0) + reward;
+        await tx.qRun(
+          'UPDATE member_wallets SET balance = ?, total_earned = total_earned + ?, updated_at = ? WHERE member_id = ?',
+          balance, reward, nowMs, member.id
+        );
+        await tx.qRun(
+          'INSERT INTO member_wallet_transactions (member_id, delta, balance_after, kind, title, reference_key, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+          member.id, reward, balance, 'checkin', '每日签到奖励', referenceKey, nowMs
+        );
+        return { claimed: true, reward, balance };
+      });
+      sendJson(res, 200, result.claimed
+        ? { ok: true, ...result, message: '签到成功，获得 5 牛币' }
+        : { ok: true, ...result, message: '今天已经签到过啦，明天再来' });
+      return true;
+    }
+
+    // ===== 牛币商城：服务端扣款、库存与装扮管理 =====
+    const shopCatalog = [{"id":"title-niuniu-veteran","category":"title","name":"牛牛老住户","subtitle":"在牛牛宇宙留下足迹","description":"专属会员称号，展示你的老住户身份。","price":60,"rarity":"普通","icon":"✦"},{"id":"title-meme-scholar","category":"title","name":"名场面研究员","subtitle":"梗点捕捉能力认证","description":"献给认真补课、熟悉名场面的水友。","price":120,"rarity":"稀有","icon":"⌘"},{"id":"title-cosmos-legend","category":"title","name":"牛牛宇宙传说","subtitle":"星际级收藏称号","description":"高阶收藏称号，彰显你的宇宙资历。","price":300,"rarity":"典藏","icon":"♛"},{"id":"frame-golden-orbit","category":"frame","name":"鎏金轨道","subtitle":"暖金星环头像框","description":"金色星环环绕头像，低调闪耀。","price":80,"rarity":"普通","icon":"◎"},{"id":"frame-nebula","category":"frame","name":"星云漫游","subtitle":"紫蓝星云头像框","description":"带有星云层次感的专属头像框。","price":150,"rarity":"稀有","icon":"✧"},{"id":"frame-supernova","category":"frame","name":"超新星","subtitle":"高亮爆发头像框","description":"为你的头像加上一圈耀眼星芒。","price":280,"rarity":"典藏","icon":"✹"},{"id":"badge-first-light","category":"badge","name":"初见星光","subtitle":"牛牛宇宙启程纪念","description":"记录你成为牛牛宇宙水友的第一枚勋章。","price":40,"rarity":"普通","icon":"★"},{"id":"badge-exam-master","category":"badge","name":"名场面通关者","subtitle":"居民认证考试纪念勋章","description":"纪念你在牛牛宇宙居民认证考试中的成绩。","price":100,"rarity":"稀有","icon":"◆"},{"id":"badge-double-core","category":"badge","name":"双核见证者","subtitle":"双核恒星特别纪念","description":"献给见证牛牛传媒双核故事的水友。","price":220,"rarity":"典藏","icon":"✪"}];
+    if (pathname === '/api/member/shop' && req.method === 'GET') {
+      const member = await getMemberFromReq(req);
+      if (!member) { sendJson(res, 401, { error: '请先登录水友账号' }); return true; }
+      const owned = await db.qAll('SELECT item_id, category, equipped, created_at FROM member_cosmetics WHERE member_id = ? ORDER BY created_at DESC', member.id);
+      const wallet = await db.qGet('SELECT balance FROM member_wallets WHERE member_id = ?', member.id);
+      const ownedMap = new Map(owned.map((x) => [x.item_id, x]));
+      sendJson(res, 200, {
+        balance: Number(wallet && wallet.balance) || 0,
+        catalog: shopCatalog.map((item) => ({ ...item, owned: ownedMap.has(item.id), equipped: Boolean(ownedMap.get(item.id) && ownedMap.get(item.id).equipped) })),
+        inventory: owned.map((x) => ({ ...x, item: shopCatalog.find((item) => item.id === x.item_id) || null })),
+      });
+      return true;
+    }
+
+    if (pathname === '/api/member/shop/redeem' && req.method === 'POST') {
+      const member = await getMemberFromReq(req);
+      if (!member) { sendJson(res, 401, { error: '请先登录水友账号' }); return true; }
+      if (!checkRateLimit(`m:${member.id}`, 'shop_redeem', 12, 60 * 60 * 1000)) { sendJson(res, 429, { error: '兑换太频繁，请稍后再试' }); return true; }
+      const body = await readJsonBody(req);
+      const item = shopCatalog.find((x) => x.id === String(body.item_id || ''));
+      if (!item) { sendJson(res, 400, { error: '奖励不存在或已下架' }); return true; }
+      const nowMs = Date.now();
+      const result = await db.withTx(async (tx) => {
+        await tx.qRun('INSERT INTO member_wallets (member_id, balance, total_earned, total_spent, updated_at) VALUES (?, 0, 0, 0, ?) ON CONFLICT (member_id) DO NOTHING', member.id, nowMs);
+        const wallet = await tx.qGet('SELECT balance FROM member_wallets WHERE member_id = ? FOR UPDATE', member.id);
+        const prior = await tx.qGet('SELECT item_id FROM member_cosmetics WHERE member_id = ? AND item_id = ?', member.id, item.id);
+        if (prior) return { error: '你已经拥有这件奖励了', status: 409 };
+        const balanceNow = Number(wallet && wallet.balance) || 0;
+        if (balanceNow < item.price) return { error: '牛币余额不足', status: 400, balance: balanceNow };
+        const balance = balanceNow - item.price;
+        await tx.qRun('UPDATE member_wallets SET balance = ?, total_spent = total_spent + ?, updated_at = ? WHERE member_id = ?', balance, item.price, nowMs, member.id);
+        await tx.qRun('INSERT INTO member_wallet_transactions (member_id, delta, balance_after, kind, title, reference_key, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)', member.id, -item.price, balance, 'shop', '兑换：' + item.name, 'shop:' + item.id, nowMs);
+        await tx.qRun('INSERT INTO member_cosmetics (member_id, item_id, category, equipped, created_at) VALUES (?, ?, ?, 0, ?)', member.id, item.id, item.category, nowMs);
+        return { ok: true, item, balance };
+      });
+      if (result.error) { sendJson(res, result.status || 400, result); return true; }
+      sendJson(res, 200, result);
+      return true;
+    }
+
+    if (pathname === '/api/member/shop/equip' && req.method === 'POST') {
+      const member = await getMemberFromReq(req);
+      if (!member) { sendJson(res, 401, { error: '请先登录水友账号' }); return true; }
+      const body = await readJsonBody(req);
+      const item = shopCatalog.find((x) => x.id === String(body.item_id || ''));
+      if (!item) { sendJson(res, 400, { error: '装扮不存在' }); return true; }
+      const result = await db.withTx(async (tx) => {
+        const owned = await tx.qGet('SELECT item_id FROM member_cosmetics WHERE member_id = ? AND item_id = ? FOR UPDATE', member.id, item.id);
+        if (!owned) return { error: '请先兑换这件奖励', status: 404 };
+        await tx.qRun('UPDATE member_cosmetics SET equipped = 0 WHERE member_id = ? AND category = ?', member.id, item.category);
+        await tx.qRun('UPDATE member_cosmetics SET equipped = 1 WHERE member_id = ? AND item_id = ?', member.id, item.id);
+        return { ok: true, item_id: item.id, category: item.category };
+      });
+      if (result.error) { sendJson(res, result.status, result); return true; }
+      sendJson(res, 200, result);
+      return true;
+    }
+
+    // ===== 牛牛宇宙居民认证考试：服务端抽题、判分与牛币奖励 =====
+    if (pathname === '/api/member/exam/current' && req.method === 'GET') {
+      const member = await getMemberFromReq(req);
+      if (!member) { sendJson(res, 401, { error: '请先登录水友账号' }); return true; }
+      const row = await db.qGet(
+        "SELECT id, level, questions_json, started_at, expires_at FROM member_exam_attempts WHERE member_id = ? AND status = 'pending' AND expires_at > ? ORDER BY started_at DESC LIMIT 1",
+        member.id, Date.now()
+      );
+      if (!row) { sendJson(res, 200, { attempt: null }); return true; }
+      const stored = JSON.parse(row.questions_json || '[]');
+      sendJson(res, 200, {
+        attempt: {
+          id: row.id, level: row.level, started_at: Number(row.started_at), expires_at: Number(row.expires_at),
+          questions: stored.map((q) => ({ id: q.id, person: q.person, question: q.question, options: q.options }))
+        }
+      });
+      return true;
+    }
+
+    if (pathname === '/api/member/exam/history' && req.method === 'GET') {
+      const member = await getMemberFromReq(req);
+      if (!member) { sendJson(res, 401, { error: '请先登录水友账号' }); return true; }
+      const rows = await db.qAll(
+        "SELECT id, level, score, correct_count, total_count, reward, result_json, started_at, completed_at FROM member_exam_attempts WHERE member_id = ? AND status = 'completed' ORDER BY completed_at DESC LIMIT 20",
+        member.id
+      );
+      sendJson(res, 200, { history: rows.map((r) => ({
+        id: r.id, level: r.level, score: Number(r.score), correct_count: Number(r.correct_count),
+        total_count: Number(r.total_count), reward: Number(r.reward), started_at: Number(r.started_at),
+        completed_at: Number(r.completed_at), result: safeJsonParse(r.result_json, {})
+      })) });
+      return true;
+    }
+
+    if (pathname === '/api/member/exam/start' && req.method === 'POST') {
+      const member = await getMemberFromReq(req);
+      if (!member) { sendJson(res, 401, { error: '请先登录水友账号' }); return true; }
+      if (!checkRateLimit(`m:${member.id}`, 'exam_start', 10, 60 * 60 * 1000)) {
+        sendJson(res, 429, { error: '考试开启过于频繁，请稍后再试' }); return true;
+      }
+      const body = await readJsonBody(req, 8 * 1024);
+      const levels = {
+        calf: { count: 10, reward: 10, label: '初级牛犊认证', certificate: '牛牛宇宙居住证' },
+        satellite: { count: 20, reward: 20, label: '卫星通行证', certificate: '牛牛宇宙卫星通行证' },
+        planet: { count: 40, reward: 40, label: '行星通行证', certificate: '牛牛宇宙行星通行证' },
+        star: { count: 50, reward: 50, label: '恒星通行证', certificate: '牛牛宇宙恒星通行证' }
+      };
+      const level = levels[String(body.level || '')];
+      if (!level) { sendJson(res, 400, { error: '考试等级无效' }); return true; }
+      const current = await db.qGet(
+        "SELECT id, level, questions_json, started_at, expires_at FROM member_exam_attempts WHERE member_id = ? AND status = 'pending' AND expires_at > ? ORDER BY started_at DESC LIMIT 1",
+        member.id, Date.now()
+      );
+      if (current) {
+        const stored = JSON.parse(current.questions_json || '[]');
+        sendJson(res, 200, { attempt: {
+          id: current.id, level: current.level, started_at: Number(current.started_at), expires_at: Number(current.expires_at),
+          questions: stored.map((q) => ({ id: q.id, person: q.person, question: q.question, options: q.options }))
+        }, resumed: true });
+        return true;
+      }
+      let pool = globalThis.__nnExamBankPool;
+      if (!Array.isArray(pool) || !pool.length) {
+        try {
+          const bank = JSON.parse(fs.readFileSync(path.join(__cosmosDir, 'public', 'data', 'exam-bank.json'), 'utf8'));
+          pool = (bank.sections || []).flatMap((section) => (section.questions || []).map((q) => ({
+            id: q.id, person: section.person, question: q.question, options: q.options,
+            answer: q.answer, answer_text: q.answer_text
+          })));
+          if (pool.length) globalThis.__nnExamBankPool = pool;
+        } catch {
+          sendJson(res, 503, { error: '考试题库暂不可用，请稍后再试' }); return true;
+        }
+      }
+      const deck = pool.slice();
+      if (deck.length < level.count) {
+        sendJson(res, 503, { error: '有效题目数量不足，不能重复抽题凑数' }); return true;
+      }
+      for (let i = deck.length - 1; i > 0; i--) {
+        const j = crypto.randomInt(i + 1); [deck[i], deck[j]] = [deck[j], deck[i]];
+      }
+      const chosen = deck.slice(0, level.count);
+      const nowMs = Date.now();
+      const attemptId = crypto.randomUUID();
+      const expiresAt = nowMs + 4 * 60 * 60 * 1000;
+      await db.qRun(
+        "INSERT INTO member_exam_attempts (id, member_id, level, questions_json, status, total_count, started_at, expires_at) VALUES (?, ?, ?, ?, 'pending', ?, ?, ?)",
+        attemptId, member.id, String(body.level), JSON.stringify(chosen), level.count, nowMs, expiresAt
+      );
+      sendJson(res, 200, { attempt: {
+        id: attemptId, level: String(body.level), started_at: nowMs, expires_at: expiresAt,
+        questions: chosen.map((q) => ({ id: q.id, person: q.person, question: q.question, options: q.options }))
+      }, resumed: false });
+      return true;
+    }
+
+    if (pathname === '/api/member/exam/submit' && req.method === 'POST') {
+      const member = await getMemberFromReq(req);
+      if (!member) { sendJson(res, 401, { error: '请先登录水友账号' }); return true; }
+      if (!checkRateLimit(`m:${member.id}`, 'exam_submit', 20, 60 * 60 * 1000)) {
+        sendJson(res, 429, { error: '交卷操作过于频繁，请稍后再试' }); return true;
+      }
+      const body = await readJsonBody(req, 64 * 1024);
+      const attemptId = String(body.attempt_id || '').trim();
+      if (!/^[0-9a-f-]{36}$/i.test(attemptId)) { sendJson(res, 400, { error: '考试记录无效' }); return true; }
+      const result = await db.withTx(async (tx) => {
+        const attempt = await tx.qGet('SELECT * FROM member_exam_attempts WHERE id = ? AND member_id = ? FOR UPDATE', attemptId, member.id);
+        if (!attempt) return { error: '找不到这场考试，请重新进入考试大厅', status: 404 };
+        if (attempt.status === 'completed') return { result: safeJsonParse(attempt.result_json, {}), already_completed: true };
+        if (Number(attempt.expires_at) < Date.now()) return { error: '本场考试已超时，请重新开始', status: 410 };
+        const questions = JSON.parse(attempt.questions_json || '[]');
+        const answers = body.answers && typeof body.answers === 'object' ? body.answers : {};
+        const levelMeta = {
+          calf: { reward: 10, label: '初级牛犊认证', certificate: '牛牛宇宙居住证' },
+          satellite: { reward: 20, label: '卫星通行证', certificate: '牛牛宇宙卫星通行证' },
+          planet: { reward: 40, label: '行星通行证', certificate: '牛牛宇宙行星通行证' },
+          star: { reward: 50, label: '恒星通行证', certificate: '牛牛宇宙恒星通行证' }
+        };
+        const meta = levelMeta[attempt.level];
+        if (!meta || !questions.length) return { error: '考试数据异常，请联系管理员', status: 500 };
+        const review = questions.map((q) => {
+          const selected = String(answers[q.id] || '').toUpperCase();
+          const validSelected = ['A','B','C','D'].includes(selected) ? selected : '';
+          const correct = validSelected === q.answer;
+          return {
+            id: q.id, person: q.person, question: q.question, options: q.options,
+            user_answer: validSelected, correct_answer: q.answer, correct_text: q.answer_text,
+            is_correct: correct
+          };
+        });
+        const correctCount = review.filter((q) => q.is_correct).length;
+        const total = review.length;
+        const score = Math.round(correctCount / total * 100);
+        const passed = score >= 80;
+        const perfect = score === 100;
+        const passRef = 'exam-pass:' + attempt.level;
+        const perfectRef = 'exam-perfect:' + attempt.level;
+        const perfectBonus = Math.round(meta.reward * 0.5);
+        let feedback = '这次先熟悉一下牛牛宇宙，下一次继续挑战！';
+        if (score >= 30 && score < 50) feedback = '已经发现一些名场面线索，继续加油！';
+        else if (score >= 50 && score < 80) feedback = '掌握得不错，再补齐细节就能通关！';
+        else if (score >= 80 && score < 100) feedback = '认证通过！你确实很懂牛牛宇宙。';
+        else if (perfect) feedback = '满分通关！牛牛宇宙活体百科实锤！';
+        const personStats = {};
+        for (const q of review) {
+          if (!personStats[q.person]) personStats[q.person] = { total: 0, correct: 0 };
+          personStats[q.person].total++;
+          if (q.is_correct) personStats[q.person].correct++;
+        }
+        const stats = Object.entries(personStats).map(([person, v]) => ({
+          person, total: v.total, correct: v.correct,
+          accuracy: Math.round(v.correct / v.total * 100)
+        })).sort((a,b) => b.accuracy - a.accuracy);
+        const rankedStats = [...stats].sort((a, b) => b.accuracy - a.accuracy || b.total - a.total);
+        const strongest = rankedStats[0] || null;
+        const weakest = rankedStats.length > 1 ? rankedStats[rankedStats.length - 1] : null;
+        const accuracySpread = strongest && weakest ? strongest.accuracy - weakest.accuracy : 0;
+        let personality = '牛牛宇宙新居民';
+        let personalityCopy = '这次答题先帮你建立了第一份牛牛宇宙熟悉度档案。继续积累不同人物的名场面，画像会更准确。';
+        if (perfect) {
+          personality = '牛牛宇宙活体百科';
+          personalityCopy = '本场全题答对，三条人物主线都没有漏网之鱼。你展现出极强的名场面辨识表现，属于本场的满分考古型居民。';
+        } else if (score >= 80 && stats.length >= 2 && accuracySpread <= 15) {
+          personality = '全域巡游型居民';
+          personalityCopy = '你对不同人物的熟悉度比较均衡，没有明显偏科，属于能在牛牛宇宙多条主线之间自由穿梭的全域巡游型。';
+        } else if (score >= 80 && strongest && strongest.total >= 3) {
+          personality = (strongest.person || '主线') + '专线考古员';
+          personalityCopy = '本场你在「' + strongest.person + '」相关题目上表现最突出（' + strongest.accuracy + '%）。你更熟悉这条人物主线，适合继续向其他人物的名场面扩展。';
+        } else if (score >= 50) {
+          personality = '名场面潜力股';
+          personalityCopy = '你已经掌握了不少名场面，但不同人物之间的熟悉度还有提升空间。建议从本场错题对应的人物主线开始补档。';
+        } else if (score >= 30) {
+          personality = '弹幕路过型选手';
+          personalityCopy = '你对部分梗有印象，但细节还没完全串起来。多回顾错题里的事件和人物，再来挑战会更稳。';
+        }
+        const nowMs = Date.now();
+        let reward = 0;
+        let rewardNote = '';
+        let walletBalance = null;
+        if (passed) {
+          await tx.qRun(
+            'INSERT INTO member_wallets (member_id, balance, total_earned, total_spent, updated_at) VALUES (?, 0, 0, 0, ?) ON CONFLICT (member_id) DO NOTHING',
+            member.id, nowMs
+          );
+          const wallet = await tx.qGet('SELECT balance FROM member_wallets WHERE member_id = ? FOR UPDATE', member.id);
+          let balance = Number(wallet && wallet.balance) || 0;
+          const existingRewards = await tx.qAll(
+            'SELECT reference_key FROM member_wallet_transactions WHERE member_id = ? AND reference_key IN (?, ?)',
+            member.id, passRef, perfectRef
+          );
+          const claimedSet = new Set(existingRewards.map((r) => String(r.reference_key || '')));
+          const grants = [];
+          if (!claimedSet.has(passRef)) {
+            grants.push({ amount: meta.reward, ref: passRef, title: meta.label + '首次通关奖励' });
+          }
+          if (perfect && !claimedSet.has(perfectRef) && perfectBonus > 0) {
+            grants.push({ amount: perfectBonus, ref: perfectRef, title: meta.label + '首次满分奖励' });
+          }
+          for (const g of grants) {
+            balance += g.amount;
+            reward += g.amount;
+            await tx.qRun(
+              'UPDATE member_wallets SET balance = ?, total_earned = total_earned + ?, updated_at = ? WHERE member_id = ?',
+              balance, g.amount, nowMs, member.id
+            );
+            await tx.qRun(
+              'INSERT INTO member_wallet_transactions (member_id, delta, balance_after, kind, title, reference_key, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+              member.id, g.amount, balance, 'exam', g.title, g.ref, nowMs
+            );
+          }
+          walletBalance = balance;
+          if (grants.length === 2) rewardNote = '已发放首次通关及满分奖励';
+          else if (grants.length === 1 && grants[0].ref === perfectRef) rewardNote = '首通奖励已领，本次补发首次满分差额';
+          else if (grants.length === 1) rewardNote = '已发放首次通关奖励（首次满分可再补发 ' + perfectBonus + ' 牛币）';
+          else rewardNote = '该等级' + (perfect ? '首通与满分' : '首次通关') + '奖励已领取，本次仅记录成绩与复盘';
+        }
+        const resultPayload = {
+          attempt_id: attemptId, level: attempt.level, level_label: meta.label,
+          certificate: passed ? meta.certificate : '', score, correct_count: correctCount,
+          wrong_count: total - correctCount, total_count: total, reward, reward_note: rewardNote, passed, perfect,
+          feedback, personality, personality_copy: personalityCopy, person_stats: stats, review, completed_at: nowMs
+        };
+        if (walletBalance != null) resultPayload.wallet_balance = walletBalance;
+        await tx.qRun(
+          "UPDATE member_exam_attempts SET status = 'completed', score = ?, correct_count = ?, reward = ?, result_json = ?, completed_at = ? WHERE id = ? AND member_id = ?",
+          score, correctCount, reward, JSON.stringify(resultPayload), nowMs, attemptId, member.id
+        );
+        return { result: resultPayload, already_completed: false };
+      });
+      if (result.error) { sendJson(res, result.status || 400, { error: result.error }); return true; }
+      sendJson(res, 200, { ok: true, ...result });
+      return true;
+    }
+
     // ===== 独立水友账号接口（/api/member/*） =====
     if (pathname === '/api/member/captcha' && req.method === 'GET') {
       if (!checkRateLimit(ip, 'member_captcha', 30, 60 * 1000)) {
@@ -2463,6 +2975,33 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
       }
       const cookie = buildCookie('nn_member_sid', '', 0, req);
       sendJson(res, 200, { ok: true }, { 'Set-Cookie': cookie });
+      return true;
+    }
+
+    if (pathname === '/api/member/qiaoqiao-pet') {
+      res.setHeader('Cache-Control', 'private, no-store');
+      if (!['GET', 'POST'].includes(req.method)) {
+        sendJson(res, 405, { error: 'method not allowed' });
+        return true;
+      }
+      const member = await getMemberFromReq(req);
+      if (!member) {
+        sendJson(res, 401, { error: '请先登录水友账号' });
+        return true;
+      }
+      if (!checkRateLimit('m:' + member.id, 'qiaoqiao_pet', 120, 60000)) {
+        sendJson(res, 429, { error: '请稍后再操作' });
+        return true;
+      }
+      try {
+        const pet = req.method === 'GET'
+          ? await readPet(db, member.id)
+          : await actOnPet(db, member.id, await readJsonBody(req, 8192));
+        sendJson(res, 200, pet);
+      } catch (err) {
+        if (!err.petStatus) throw err;
+        sendJson(res, err.petStatus, { error: err.message });
+      }
       return true;
     }
 
@@ -2934,7 +3473,7 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
       if (!content || content.length < 2) { sendJson(res, 400, { error: '应援留言至少写 2 个字哦' }); return true; }
       const safeCheck = checkSubmissionSafety([nick, content], { allowUrl: false });
       if (!safeCheck.ok) { sendJson(res, 400, { error: safeCheck.error }); return true; }
-      const info = await db.qRun(`
+      const info = await insertSubmission(db, slug, memberId, 'note', `
         INSERT INTO wall_notes (star_slug, nick, huya_uid, content, pinned, likes, status, ip_hash, member_id, member_verified, created_at)
         VALUES (?, ?, ?, ?, 0, 0, 'approved', ?, ?, ?, ?) RETURNING id
       `, slug, nick, huyaUid, content, ipHash, memberId, memberVerified, Date.now());
@@ -2969,7 +3508,7 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
       if (!term || !meaning) { sendJson(res, 400, { error: '请填写梗名和解释' }); return true; }
       const safeCheck = checkSubmissionSafety([term, meaning, example, authorNick], { allowUrl: false });
       if (!safeCheck.ok) { sendJson(res, 400, { error: safeCheck.error }); return true; }
-      const info = await db.qRun(`
+      const info = await insertSubmission(db, slug, memberId, 'submit', `
         INSERT INTO memes (star_slug, term, meaning, category, example, author_nick, status, ip_hash, member_id, member_verified, created_at)
         VALUES (?, ?, ?, ?, ?, ?, 'approved', ?, ?, ?, ?) RETURNING id
       `, slug, term, meaning, category, example, authorNick, ipHash, memberId, memberVerified, Date.now());
@@ -3011,7 +3550,7 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
         coverUrl = up.url;
       }
       const platform = safeStr(body.platform, 20) || detectPlatform(clipUrl);
-      const info = await db.qRun(`
+      const info = await insertSubmission(db, slug, memberId, 'submit', `
         INSERT INTO clips (star_slug, title, platform, url, cover_url, duration, tags, featured, author_nick, status, ip_hash, member_id, member_verified, created_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, 'approved', ?, ?, ?, ?) RETURNING id
       `, slug, title, platform, clipUrl, coverUrl, duration, tags, authorNick, ipHash, memberId, memberVerified, Date.now());
@@ -3058,7 +3597,7 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
         imageUrl = safeImageUrl(body.image_url);
       }
       if (!imageUrl) { sendJson(res, 400, { error: '请上传图片文件' }); return true; }
-      const info = await db.qRun(`
+      const info = await insertSubmission(db, slug, memberId, 'submit', `
         INSERT INTO gallery_items (star_slug, kind, title, image_url, aspect, tags, author_nick, source_url, status, ip_hash, member_id, member_verified, created_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'approved', ?, ?, ?, ?) RETURNING id
       `, slug, kind, title, imageUrl, aspect, tags, authorNick, sourceUrl, ipHash, memberId, memberVerified, Date.now());
@@ -3161,6 +3700,172 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
     const admin = await getAdminFromReq(req);
     if (!admin) {
       sendJson(res, 401, { error: '请先登录管理员账号' });
+      return true;
+    }
+
+    // ===== 牛币运营后台：仅总站长可查看与调整，所有调整必须带幂等请求号 =====
+    if (pathname === '/api/admin/coins/overview' && req.method === 'GET') {
+      if (admin.role !== 'super_admin') { sendJson(res, 403, { error: '仅总站长可管理牛币账本' }); return true; }
+      const [summary, top, recent] = await Promise.all([
+        db.qGet(`
+          SELECT COUNT(*) AS wallet_count, COALESCE(SUM(balance),0) AS total_balance,
+                 COALESCE(SUM(total_earned),0) AS total_earned,
+                 COALESCE(SUM(total_spent),0) AS total_spent
+          FROM member_wallets
+        `),
+        db.qAll(`
+          SELECT u.id, u.username, u.display_name, w.balance, w.total_earned, w.total_spent
+          FROM member_wallets w JOIN member_users u ON u.id = w.member_id
+          WHERE u.disabled = 0 ORDER BY w.balance DESC, w.total_earned DESC LIMIT 10
+        `),
+        db.qAll(`
+          SELECT t.id, t.member_id, u.username, u.display_name, t.delta, t.balance_after,
+                 t.kind, t.title, t.created_at
+          FROM member_wallet_transactions t JOIN member_users u ON u.id = t.member_id
+          ORDER BY t.id DESC LIMIT 20
+        `),
+      ]);
+      sendJson(res, 200, {
+        summary: {
+          wallet_count: Number(summary && summary.wallet_count) || 0,
+          total_balance: Number(summary && summary.total_balance) || 0,
+          total_earned: Number(summary && summary.total_earned) || 0,
+          total_spent: Number(summary && summary.total_spent) || 0,
+        },
+        top: top.map(r => ({ member_id: Number(r.id), username: r.username, display_name: r.display_name,
+          balance: Number(r.balance) || 0, total_earned: Number(r.total_earned) || 0, total_spent: Number(r.total_spent) || 0 })),
+        recent: recent.map(r => ({ ...r, member_id: Number(r.member_id), delta: Number(r.delta),
+          balance_after: Number(r.balance_after), created_at: Number(r.created_at) })),
+      });
+      return true;
+    }
+
+    if (pathname === '/api/admin/coins/adjust' && req.method === 'POST') {
+      if (admin.role !== 'super_admin') { sendJson(res, 403, { error: '仅总站长可调整牛币' }); return true; }
+      if (!checkRateLimit('admin:' + admin.id, 'coin_adjust', 30, 60 * 60 * 1000)) {
+        sendJson(res, 429, { error: '牛币调整操作过于频繁，请稍后再试' }); return true;
+      }
+      const body = await readJsonBody(req, 8 * 1024);
+      const memberId = Number(body.member_id);
+      const delta = Number(body.delta);
+      const reason = safeStr(body.reason, 80);
+      const requestId = String(body.request_id || '').trim();
+      if (!Number.isSafeInteger(memberId) || memberId <= 0 ||
+          !Number.isSafeInteger(delta) || delta === 0 || Math.abs(delta) > 100000 ||
+          !reason || !/^[a-zA-Z0-9_-]{12,80}$/.test(requestId)) {
+        sendJson(res, 400, { error: '请填写有效会员、非零整数牛币数量（最多 100000）、原因和唯一请求编号' }); return true;
+      }
+      const target = await db.qGet('SELECT id, username FROM member_users WHERE id = ? AND disabled = 0', memberId);
+      if (!target) { sendJson(res, 404, { error: '会员不存在或已停用' }); return true; }
+      const nowMs = Date.now();
+      const result = await db.withTx(async tx => {
+        const ref = 'admin-adjust:' + requestId;
+        await tx.qRun('INSERT INTO member_wallets (member_id, balance, total_earned, total_spent, updated_at) VALUES (?, 0, 0, 0, ?) ON CONFLICT (member_id) DO NOTHING', memberId, nowMs);
+        const wallet = await tx.qGet('SELECT balance FROM member_wallets WHERE member_id = ? FOR UPDATE', memberId);
+        // 先锁会员钱包再查幂等键，避免并发重复请求同时通过预检查。
+        const duplicate = await tx.qGet('SELECT id FROM member_wallet_transactions WHERE member_id = ? AND reference_key = ?', memberId, ref);
+        const before = Number(wallet && wallet.balance) || 0;
+        if (duplicate) return { duplicate: true, balance: before };
+        const after = before + delta;
+        if (after < 0) return { error: '扣除失败：会员牛币余额不足', status: 400, balance: before };
+        await tx.qRun(`
+          UPDATE member_wallets SET balance = ?, total_earned = total_earned + ?,
+            total_spent = total_spent + ?, updated_at = ? WHERE member_id = ?
+        `, after, Math.max(delta, 0), Math.max(-delta, 0), nowMs, memberId);
+        await tx.qRun(`
+          INSERT INTO member_wallet_transactions
+            (member_id, delta, balance_after, kind, title, reference_key, created_at)
+          VALUES (?, ?, ?, 'admin_adjust', ?, ?, ?)
+        `, memberId, delta, after, '管理员调整：' + reason, ref, nowMs);
+        // 将审计记录与钱包变更放在同一事务中，确保账本调整不会无审计落库。
+        await tx.qRun(`
+          INSERT INTO audit_logs
+            (admin_id, admin_name, action, target_type, target_id, detail, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?)
+        `, admin.id, admin.display_name || admin.username, 'adjust_member_coins',
+          'member_user', String(memberId),
+          safeStr(target.username + ': delta=' + delta + ', reason=' + reason + ', request=' + requestId, 240),
+          nowMs);
+        return { balance: after, previous_balance: before };
+      });
+      if (result.error) { sendJson(res, result.status || 400, result); return true; }
+      sendJson(res, 200, { ok: true, duplicate: Boolean(result.duplicate), member_id: memberId,
+        delta: result.duplicate ? 0 : delta, balance: result.balance, message: result.duplicate ? '该请求已处理，未重复记账' : '牛币调整成功' });
+      return true;
+    }
+
+    const songCreate = pathname.match(/^\/api\/admin\/star\/([a-z0-9_-]+)\/songs$/i);
+    if (songCreate && req.method === 'POST') {
+      if (admin.role !== 'super_admin') { sendJson(res, 403, { error: '仅总站长可上传歌曲' }); return true; }
+      const slug = songCreate[1].toLowerCase();
+      if (!STAR_BY_SLUG.has(slug)) { sendJson(res, 404, { error: 'star not found' }); return true; }
+      if (!checkRateLimit('admin:' + admin.id, 'song_upload', 10, 10 * 60 * 1000)) {
+        sendJson(res, 429, { error: '歌曲上传过于频繁，请稍后再试' });
+        return true;
+      }
+      const title = safeStr(url.searchParams.get('title'), 80);
+      const artist = safeStr(url.searchParams.get('artist'), 60);
+      const displayDate = safeStr(url.searchParams.get('date'), 20);
+      if (!title) { sendJson(res, 400, { error: '请填写歌曲标题' }); return true; }
+      const ct = String(req.headers['content-type'] || '').toLowerCase();
+      if (!ct.includes('audio/mpeg') && !ct.includes('audio/mp3')) {
+        sendJson(res, 400, { error: '请使用 MP3 二进制流上传（上限 8MB）' });
+        return true;
+      }
+      const up = await streamUploadedAudio(req, MAX_AUDIO_BYTES);
+      if (up.error) { sendJson(res, 400, { error: up.error }); return true; }
+      const now = Date.now();
+      const created = await db.withTx(async (tx) => {
+        const existing = await tx.qGet('SELECT COUNT(*) AS c FROM daily_songs WHERE star_slug = ?', slug);
+        const active = Number(existing && existing.c) > 0 ? 0 : 1;
+        const row = await tx.qRun(`
+          INSERT INTO daily_songs (star_slug, title, artist, display_date, audio_url, active, created_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id
+        `, slug, title, artist, displayDate, up.url, active, now, now);
+        return { id: Number(row.lastInsertRowid), active };
+      });
+      invalidateSongsCache(slug);
+      await addAudit(admin, 'create_song', 'daily_song', created.id, `${slug}:${title}`);
+      sendJson(res, 201, { ok: true, id: created.id, active: created.active, audio_url: up.url, bytes: up.bytes });
+      return true;
+    }
+
+    const songActive = pathname.match(/^\/api\/admin\/star\/([a-z0-9_-]+)\/songs\/(\d+)\/active$/i);
+    if (songActive && req.method === 'POST') {
+      if (admin.role !== 'super_admin') { sendJson(res, 403, { error: '仅总站长可切换今日歌曲' }); return true; }
+      const slug = songActive[1].toLowerCase();
+      const id = Number(songActive[2]);
+      if (!STAR_BY_SLUG.has(slug)) { sendJson(res, 404, { error: 'star not found' }); return true; }
+      const row = await db.qGet('SELECT id FROM daily_songs WHERE id = ? AND star_slug = ?', id, slug);
+      if (!row) { sendJson(res, 404, { error: '歌曲不存在' }); return true; }
+      await db.withTx(async (tx) => {
+        await tx.qRun('UPDATE daily_songs SET active = 0, updated_at = ? WHERE star_slug = ?', Date.now(), slug);
+        await tx.qRun('UPDATE daily_songs SET active = 1, updated_at = ? WHERE id = ? AND star_slug = ?', Date.now(), id, slug);
+      });
+      invalidateSongsCache(slug);
+      await addAudit(admin, 'activate_song', 'daily_song', id, slug);
+      sendJson(res, 200, { ok: true, id });
+      return true;
+    }
+
+    const songDelete = pathname.match(/^\/api\/admin\/star\/([a-z0-9_-]+)\/songs\/(\d+)$/i);
+    if (songDelete && req.method === 'DELETE') {
+      if (admin.role !== 'super_admin') { sendJson(res, 403, { error: '仅总站长可删除歌曲' }); return true; }
+      const slug = songDelete[1].toLowerCase();
+      const id = Number(songDelete[2]);
+      if (!STAR_BY_SLUG.has(slug)) { sendJson(res, 404, { error: 'star not found' }); return true; }
+      const row = await db.qGet('SELECT audio_url FROM daily_songs WHERE id = ? AND star_slug = ?', id, slug);
+      if (!row) { sendJson(res, 404, { error: '歌曲不存在' }); return true; }
+      await db.qRun('DELETE FROM daily_songs WHERE id = ? AND star_slug = ?', id, slug);
+      const fileName = String(row.audio_url || '').replace(/^\/uploads\//, '');
+      if (/^[a-z0-9_-]+\.mp3$/i.test(fileName)) {
+        try { fs.unlinkSync(path.join(uploadsDir, fileName)); } catch {}
+      }
+      const next = await db.qGet('SELECT id FROM daily_songs WHERE star_slug = ? ORDER BY created_at DESC LIMIT 1', slug);
+      if (next) await db.qRun('UPDATE daily_songs SET active = 1, updated_at = ? WHERE id = ?', Date.now(), next.id);
+      invalidateSongsCache(slug);
+      await addAudit(admin, 'delete_song', 'daily_song', id, slug);
+      sendJson(res, 200, { ok: true, id });
       return true;
     }
 

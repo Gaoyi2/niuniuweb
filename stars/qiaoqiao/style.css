@@ -1913,6 +1913,45 @@ body:has(dialog[open]) {
   -webkit-tap-highlight-color: transparent;
   filter: drop-shadow(0 3px 6px #39162235);
 }
+#petGreeting {
+  position: fixed;
+  z-index: 31;
+  width: max-content;
+  max-width: min(208px, calc(100vw - 28px));
+  padding: 9px 14px;
+  background: #fff5df;
+  color: #412d40;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.55;
+  border-radius: 17px;
+  box-shadow: 0 3px 14px #18112d38;
+  pointer-events: none;
+}
+#petGreeting::after {
+  content: '';
+  position: absolute;
+  background: inherit;
+  left: var(--tip);
+  bottom: -4px;
+  width: 11px;
+  height: 11px;
+  transform: rotate(45deg);
+}
+#petGreeting.below::after {
+  top: -4px;
+  bottom: auto;
+}
+#nest .roomscene p[role='status'] {
+  position: relative;
+  display: inline-block;
+  margin: 3px 0;
+  padding: 5px 10px;
+  border-radius: 3px 12px 12px 12px;
+  color: #412d40;
+  background: #fff5df;
+  line-height: 1.45;
+}
 #buddy:active {
   cursor: grabbing;
 }
@@ -1930,10 +1969,11 @@ body:has(dialog[open]) {
   transform: translateY(-3px) rotate(-5deg);
 }
 #buddy span {
+  align-self: center;
   background: #fffaf0;
   color: #502b3f;
   border: 1.4px solid #392433;
-  padding: 3px 10px;
+  padding: 3px 4px;
   border-radius: 22px;
   box-shadow: 0 2px #392433;
   margin-top: -12px;
@@ -2134,6 +2174,7 @@ body:has(dialog[open]) {
     width: 75px;
   }
   #buddy span {
+    max-width: 90px;
     font-size: 10px;
     margin-top: -8px;
     padding: 2px 5px;

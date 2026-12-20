@@ -1,0 +1,10 @@
+{
+  "accent_color": "#E11D74",
+  "builders": [
+    {
+      "name": "Gaoyi2",
+      "github": "Gaoyi2",
+      "note": "重设计小唯独立站首页，新增写真轮播、舞蹈作品和高赞留言"
+    }
+  ]
+}

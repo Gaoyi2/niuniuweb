@@ -71,8 +71,25 @@ export function createDbPool(opts = {}) {
     };
   }
 
+  function isPgConnError(err) {
+    if (!err) return false;
+    const code = String(err.code || '');
+    if (code === '57P01' || code === '57P02' || code === '57P03' || code === '08000' || code === '08003' || code === '08006' || code === 'ECONNRESET' || code === 'EPIPE' || code === 'ETIMEDOUT') {
+      return true;
+    }
+    return /Connection terminated|terminating connection|Client has encountered a connection error|socket hang up/i.test(String(err.message || ''));
+  }
+
   async function withTx(fn) {
     const client = await pool.connect();
+    let clientErr = null;
+    let txErr = null;
+    const onClientError = (err) => {
+      clientErr = err || new Error('pg client error');
+      console.error('[pg-client] active tx client error:', clientErr.message || clientErr);
+    };
+    // pool.on('error') 不覆盖已被借出的活动连接；不挂载监听会在 PG 重启/断开时升级为 uncaughtException
+    client.on('error', onClientError);
     try {
       await client.query('BEGIN');
       const tx = {
@@ -89,13 +106,21 @@ export function createDbPool(opts = {}) {
         },
       };
       const res = await fn(tx);
+      if (clientErr) throw clientErr;
       await client.query('COMMIT');
       return res;
     } catch (e) {
-      try { await client.query('ROLLBACK'); } catch {}
+      txErr = e;
+      if (!clientErr && !isPgConnError(e)) {
+        try { await client.query('ROLLBACK'); } catch {}
+      }
       throw e;
     } finally {
-      client.release();
+      if (typeof client.removeListener === 'function') {
+        client.removeListener('error', onClientError);
+      }
+      const destroyErr = clientErr || (isPgConnError(txErr) ? txErr : undefined);
+      client.release(destroyErr);
     }
   }
 
@@ -293,6 +318,18 @@ export async function initPgSchema(db, opts = {}) {
       created_at BIGINT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS daily_songs (
+      id BIGSERIAL PRIMARY KEY,
+      star_slug TEXT NOT NULL,
+      title TEXT NOT NULL,
+      artist TEXT NOT NULL DEFAULT '',
+      display_date TEXT NOT NULL DEFAULT '',
+      audio_url TEXT NOT NULL,
+      active INTEGER NOT NULL DEFAULT 0,
+      created_at BIGINT NOT NULL,
+      updated_at BIGINT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS admin_users (
       id BIGSERIAL PRIMARY KEY,
       username TEXT NOT NULL UNIQUE,
@@ -396,6 +433,13 @@ export async function initPgSchema(db, opts = {}) {
       updated_at BIGINT NOT NULL DEFAULT 0
     );
 
+    CREATE TABLE IF NOT EXISTS qiaoqiao_pets (
+      member_id BIGINT PRIMARY KEY REFERENCES member_users(id) ON DELETE CASCADE,
+      state JSONB,
+      revision BIGINT NOT NULL DEFAULT 0,
+      updated_at BIGINT NOT NULL DEFAULT 0
+    );
+
     CREATE TABLE IF NOT EXISTS member_sessions (
       token TEXT PRIMARY KEY,
       member_id BIGINT NOT NULL REFERENCES member_users(id) ON DELETE CASCADE,
@@ -414,6 +458,55 @@ export async function initPgSchema(db, opts = {}) {
       used_at BIGINT NOT NULL DEFAULT 0,
       created_at BIGINT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS member_wallets (
+      member_id BIGINT PRIMARY KEY REFERENCES member_users(id) ON DELETE CASCADE,
+      balance BIGINT NOT NULL DEFAULT 0 CHECK (balance >= 0),
+      total_earned BIGINT NOT NULL DEFAULT 0 CHECK (total_earned >= 0),
+      total_spent BIGINT NOT NULL DEFAULT 0 CHECK (total_spent >= 0),
+      updated_at BIGINT NOT NULL DEFAULT 0
+    );
+
+    CREATE TABLE IF NOT EXISTS member_wallet_transactions (
+      id BIGSERIAL PRIMARY KEY,
+      member_id BIGINT NOT NULL REFERENCES member_users(id) ON DELETE CASCADE,
+      delta BIGINT NOT NULL,
+      balance_after BIGINT NOT NULL CHECK (balance_after >= 0),
+      kind TEXT NOT NULL,
+      title TEXT NOT NULL,
+      reference_key TEXT NOT NULL,
+      created_at BIGINT NOT NULL,
+      UNIQUE (member_id, reference_key)
+    );
+
+    CREATE TABLE IF NOT EXISTS member_cosmetics (
+      id BIGSERIAL PRIMARY KEY,
+      member_id BIGINT NOT NULL REFERENCES member_users(id) ON DELETE CASCADE,
+      item_id TEXT NOT NULL,
+      category TEXT NOT NULL,
+      equipped INTEGER NOT NULL DEFAULT 0,
+      created_at BIGINT NOT NULL,
+      UNIQUE (member_id, item_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_member_cosmetics_member_category ON member_cosmetics(member_id, category, equipped);
+
+    CREATE TABLE IF NOT EXISTS member_exam_attempts (
+      id TEXT PRIMARY KEY,
+      member_id BIGINT NOT NULL REFERENCES member_users(id) ON DELETE CASCADE,
+      level TEXT NOT NULL,
+      questions_json TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending',
+      score INTEGER NOT NULL DEFAULT 0,
+      correct_count INTEGER NOT NULL DEFAULT 0,
+      total_count INTEGER NOT NULL,
+      reward BIGINT NOT NULL DEFAULT 0,
+      result_json TEXT NOT NULL DEFAULT '',
+      started_at BIGINT NOT NULL,
+      expires_at BIGINT NOT NULL,
+      completed_at BIGINT NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS idx_member_exam_history ON member_exam_attempts(member_id, started_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_member_exam_pending ON member_exam_attempts(member_id, status, started_at DESC);
 
     ALTER TABLE memes ADD COLUMN IF NOT EXISTS ip_hash TEXT NOT NULL DEFAULT '';
     ALTER TABLE clips ADD COLUMN IF NOT EXISTS ip_hash TEXT NOT NULL DEFAULT '';
@@ -443,6 +536,7 @@ export async function initPgSchema(db, opts = {}) {
     CREATE INDEX IF NOT EXISTS idx_gallery_star_kind_status ON gallery_items(star_slug, kind, status, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_memes_star_status ON memes(star_slug, status, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_wall_star_status ON wall_notes(star_slug, status, pinned DESC, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_daily_songs_star ON daily_songs(star_slug, active DESC, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_admin_sessions_exp ON admin_sessions(expires_at);
     CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs(created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_banned_ips_exp ON banned_ips(expires_at);

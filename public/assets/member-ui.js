@@ -100,6 +100,11 @@
       '.nnm-foot-links{display:flex;align-items:center;justify-content:space-between;font-size:12px;color:#64748B;margin-top:2px}',
       '.nnm-link{border:0;background:transparent;padding:0;color:#FF6A1A;font-size:12px;font-weight:600;cursor:pointer;text-decoration:none}',
       '.nnm-link:hover{text-decoration:underline}',
+      '.nnm-cosmetics{display:flex;flex-wrap:wrap;gap:6px;padding:10px 13px;border-bottom:1px solid rgba(0,0,0,.06)}',
+      '.nnm-cosmetics-label{width:100%;font-size:10px;color:#999;letter-spacing:.08em;margin-bottom:2px}',
+      '.nnm-cosmetic-chip{display:inline-flex;align-items:center;gap:4px;padding:4px 7px;border-radius:999px;background:#f5f0e7;color:#80643b;font-size:10px;line-height:1.4}',
+      '.nnm-cosmetic-chip i{font-style:normal}',
+      '.nnm-cosmetics-empty{font-size:10px;color:#a17b45;text-decoration:none;padding:2px 0}',
       '.wall-verified-badge{display:inline-flex;align-items:center;gap:2px;margin-left:5px;padding:1px 6px;border-radius:999px;background:#ECFDF5;color:#047857;border:1px solid rgba(16,185,129,.28);font-size:10.5px;font-weight:700;line-height:1.4;vertical-align:middle;white-space:nowrap}',
       '@media (max-width:760px){.nnm-trigger{height:32px;padding:0 9px;font-size:12px}.nnm-name{max-width:72px}.nnm-card{padding:16px;border-radius:16px}.nnm-menu{right:-4px;min-width:196px}}',
     ].join('\n');
@@ -208,6 +213,7 @@
           '<div class="nnm-menu-sub"><span class="' + dotCls + '" aria-hidden="true"></span><span>' + subText + '</span></div>' +
         '</div>' +
         '<a class="nnm-menu-item" role="menuitem" href="/data#/me" id="nnmGoMe">我的数据账本 &amp; 隐私</a>' +
+        '<a class="nnm-menu-item" role="menuitem" href="/wallet" id="nnmGoWallet">牛币账户 · 积分明细</a>' +
         '<button type="button" class="nnm-menu-item" role="menuitem" id="nnmGoPwd">修改密码</button>' +
         '<button type="button" class="nnm-menu-item is-danger" role="menuitem" id="nnmGoDel">注销账号</button>' +
         '<div class="nnm-menu-sep" role="separator"></div>' +
@@ -219,6 +225,43 @@
     var goMe = mount.querySelector('#nnmGoMe');
     var goPwd = mount.querySelector('#nnmGoPwd');
     var goDel = mount.querySelector('#nnmGoDel');
+    var cosmeticsLoadedAt = 0;
+    var cosmeticsMemberId = _state && _state.member ? String(_state.member.id || '') : '';
+    var cosmeticsInFlight = false;
+    function renderCosmeticsPanel(inventory) {
+      var head = mount.querySelector('.nnm-menu-head');
+      if (!head) return;
+      var old = mount.querySelector('.nnm-cosmetics');
+      if (old) old.remove();
+      var equipped = (inventory || []).filter(function (entry) { return !!entry.equipped && entry.item; });
+      var panel = document.createElement('div');
+      panel.className = 'nnm-cosmetics';
+      if (equipped.length) {
+        panel.innerHTML = '<div class="nnm-cosmetics-label">我的宇宙装扮</div>' + equipped.map(function (entry) {
+          var kind = entry.category === 'title' ? '称号' : entry.category === 'frame' ? '头像框' : '勋章';
+          return '<span class="nnm-cosmetic-chip"><i>' + esc(entry.item.icon || '✦') + '</i>' + esc(kind + ' · ' + entry.item.name) + '</span>';
+        }).join('');
+      } else {
+        panel.innerHTML = '<a class="nnm-cosmetics-empty" href="/wallet">还没有装备奖励 · 去商城看看 ↗</a>';
+      }
+      head.insertAdjacentElement('afterend', panel);
+    }
+    function maybeLoadCosmetics() {
+      if (!cosmeticsMemberId || cosmeticsInFlight) return;
+      var cacheObj = window.__nnmCosmeticsCache;
+      if (cacheObj && cacheObj.id === cosmeticsMemberId && Date.now() - cacheObj.at < 60000) {
+        renderCosmeticsPanel(cacheObj.inventory);
+        return;
+      }
+      cosmeticsInFlight = true;
+      apiGet('/api/member/shop').then(function (response) {
+        if (!response.ok || !response.data || !Array.isArray(response.data.inventory)) return;
+        window.__nnmCosmeticsCache = { id: cosmeticsMemberId, at: Date.now(), inventory: response.data.inventory };
+        cosmeticsLoadedAt = Date.now();
+        renderCosmeticsPanel(response.data.inventory);
+      }).catch(function () {}).finally(function () { cosmeticsInFlight = false; });
+    }
+    if (_dropdownOpen) maybeLoadCosmetics();
     var logoutBtn = mount.querySelector('#nnmLogoutBtn');
 
     if (userBtn) {
@@ -227,6 +270,7 @@
         _dropdownOpen = !_dropdownOpen;
         userBtn.setAttribute('aria-expanded', _dropdownOpen ? 'true' : 'false');
         if (userMenu) userMenu.hidden = !_dropdownOpen;
+        if (_dropdownOpen) maybeLoadCosmetics();
       });
     }
     if (goMe) {

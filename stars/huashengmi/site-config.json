@@ -1,0 +1,272 @@
+{
+  "siteName": "花生米的练舞室",
+  "huyaRoomId": "31456621",
+  "huyaUrl": "https://www.huya.com/31456621",
+  "danceVideoUrl": "https://www.bilibili.com/video/BV1fWU3zKE16/",
+  "danceVideoTitle": "牛牛传媒花生米舞蹈合集 · 宇宙可观测最强 3500！",
+  "danceVideoSubtitle": "牛牛传媒的流口水大王翻跳合集 · 练舞室高甜舞台名场面",
+  "scenes": [
+    {
+      "id": "dance",
+      "label": "阳光练舞室",
+      "greeting": "米崽们，准备好了吗？",
+      "image": "/stars/huashengmi/assets/dance.webp",
+      "smallImage": "/stars/huashengmi/assets/dance-small.webp",
+      "position": "64% center",
+      "mobilePosition": "82% center",
+      "hasDisco": true
+    },
+    {
+      "id": "music",
+      "label": "蓝墙听唱片",
+      "greeting": "戴上耳机，听花生米唱歌吧 ♪",
+      "image": "/stars/huashengmi/assets/music.webp",
+      "position": "62% center",
+      "mobilePosition": "78% center",
+      "hasDisco": true
+    },
+    {
+      "id": "cinema",
+      "label": "干饭放映厅",
+      "greeting": "爆米花备好，整活开场啦 🍿",
+      "image": "/stars/huashengmi/assets/cinema.webp",
+      "position": "62% center",
+      "mobilePosition": "76% center",
+      "hasDisco": false
+    }
+  ],
+  "bgm": {
+    "defaultVolume": 0.05,
+    "autoPlay": false,
+    "tracks": []
+  },
+  "petDances": [
+    {
+      "id": "love-options",
+      "name": "연애의 조건 (恋爱的条件)",
+      "tag": "🌟 16 帧毛绒高能副歌编舞 · 点击桌宠或倍速键可实时变速",
+      "media": "/stars/huashengmi/assets/dance/love-options.webp",
+      "strip": "/stars/huashengmi/assets/dance/love-options-strip.webp",
+      "frames": 16,
+      "fps": 4.4,
+      "fallback": "/stars/huashengmi/assets/pet-peanut.webp"
+    }
+  ],
+  "performedSongs": [
+    { "name": "Magnetic", "tag": "已跳舞台 · 甜酷灵动" },
+    { "name": "Alcohol-Free", "tag": "已跳舞台 · 清爽夏日" },
+    { "name": "단발머리 (短发)", "tag": "已跳舞台 · 俏皮复古" },
+    { "name": "연애의 조건 (恋爱的条件)", "tag": "已跳舞台 · 元气可爱" }
+  ],
+  "photocards": [
+    {
+      "id": "pc-01",
+      "no": "NO.001",
+      "rarity": "SR",
+      "title": "宇宙可观测最强 3500 · 毛绒卡",
+      "subtitle": "3500米 卡通毛绒系列",
+      "image": "/stars/huashengmi/assets/pet-3500.webp",
+      "bg": "/stars/huashengmi/assets/dance-small.webp",
+      "note": "宇宙可观测最强 3500 闪亮登场！今天也要在练舞室陪米崽快乐加倍！"
+    },
+    {
+      "id": "pc-02",
+      "no": "NO.002",
+      "rarity": "SR",
+      "title": "《恋爱的条件》· 毛绒直拍卡",
+      "subtitle": "연애의 조건 毛绒动态系列",
+      "image": "/stars/huashengmi/assets/dance/love-options.webp",
+      "bg": "/stars/huashengmi/assets/music.webp",
+      "note": "元气满分的《恋爱的条件》毛绒舞台卡！每次回看都会被甜到原地转圈～"
+    },
+    {
+      "id": "pc-03",
+      "no": "NO.003",
+      "rarity": "SR",
+      "title": "粉耳机练舞米 · 舞台造型卡",
+      "subtitle": "K-Pop 星星应援棒毛绒系列",
+      "image": "/stars/huashengmi/assets/pet-idol.webp",
+      "bg": "/stars/huashengmi/assets/dance-small.webp",
+      "note": "戴上针织粉耳机、挥起星星应援棒，今晚的练舞室 C 位就是花生米 ✨"
+    },
+    {
+      "id": "pc-04",
+      "no": "NO.004",
+      "rarity": "SR",
+      "title": "干饭吃播现场 · 鼓腮帮子卡",
+      "subtitle": "爆米花 + 草莓动态毛绒系列",
+      "image": "/stars/huashengmi/assets/pet-eat.webp",
+      "bg": "/stars/huashengmi/assets/cinema.webp",
+      "note": "啊呜一大口！聊到好吃的眼睛都在发光，记得随时递纸巾 🍿🧻"
+    },
+    {
+      "id": "pc-05",
+      "no": "NO.005",
+      "rarity": "R",
+      "title": "垂耳连体睡衣 · 草莓牛奶卡",
+      "subtitle": "宅家软萌垂耳卡通卡",
+      "image": "/stars/huashengmi/assets/pet-pajama.webp",
+      "bg": "/stars/huashengmi/assets/music.webp",
+      "note": "换上软乎乎的针织连体帽，抱着草莓牛奶和米崽们深夜聊天 🍓"
+    },
+    {
+      "id": "pc-06",
+      "no": "NO.006",
+      "rarity": "R",
+      "title": "墨镜一戴谁都不爱 · 抽象卡",
+      "subtitle": "复古粉色小电视卡通卡",
+      "image": "/stars/huashengmi/assets/pet-cool.webp",
+      "bg": "/stars/huashengmi/assets/cinema.webp",
+      "note": "声明：墨镜挡不住可爱，流口水指控本米概不承认 🕶️"
+    },
+    {
+      "id": "pc-07",
+      "no": "NO.007",
+      "rarity": "R",
+      "title": "阳光练舞室 · 原皮日常卡",
+      "subtitle": "Peanut's Dance Club 卡通卡",
+      "image": "/stars/huashengmi/assets/pet-peanut.webp",
+      "bg": "/stars/huashengmi/assets/dance-small.webp",
+      "note": "鹅黄渔夫帽 + 小花挎包，米崽们准备好了吗？这首一起跳！"
+    },
+    {
+      "id": "pc-08",
+      "no": "NO.008",
+      "rarity": "R",
+      "title": "蓝格纹围巾 · 首席毛绒米崽",
+      "subtitle": "米崽粉丝群专属卡通卡",
+      "image": "/stars/huashengmi/assets/pet-puppy.webp",
+      "bg": "/stars/huashengmi/assets/music.webp",
+      "note": "每一位来到练舞室的米崽，今天也要开心一整天 🐾"
+    },
+    {
+      "id": "pc-09",
+      "no": "NO.009",
+      "rarity": "R",
+      "title": "Magnetic · 甜酷踩点瞬间",
+      "subtitle": "练舞室日常卡通卡",
+      "image": "/stars/huashengmi/assets/pet-idol.webp",
+      "bg": "/stars/huashengmi/assets/music.webp",
+      "note": "You, you, you, you like it's magnetic～ 练舞室高甜留念！"
+    },
+    {
+      "id": "pc-10",
+      "no": "NO.010",
+      "rarity": "R",
+      "title": "深夜爆米花 · 干饭雷达启动",
+      "subtitle": "吃货花生米宵夜卡通卡",
+      "image": "/stars/huashengmi/assets/pet-3500.webp",
+      "bg": "/stars/huashengmi/assets/cinema.webp",
+      "note": "聊到奶茶和炸鸡眼睛都在发光，弹幕集体被迫打开外卖软件 🍿💧"
+    },
+    {
+      "id": "pc-11",
+      "no": "NO.011",
+      "rarity": "R",
+      "title": "Alcohol-Free · 夏日清爽微风",
+      "subtitle": "练舞室日常卡通卡",
+      "image": "/stars/huashengmi/assets/pet-puppy.webp",
+      "bg": "/stars/huashengmi/assets/dance-small.webp",
+      "note": "像微风一样清爽的一天，听着亲唱 BGM 在练舞室晃悠～"
+    },
+    {
+      "id": "pc-12",
+      "no": "NO.012",
+      "rarity": "R",
+      "title": "단발머리 (短发) · 俏皮留影",
+      "subtitle": "练舞室日常卡通卡",
+      "image": "/stars/huashengmi/assets/pet-cool.webp",
+      "bg": "/stars/huashengmi/assets/music.webp",
+      "note": "复古可爱满分，随时欢迎来放映室二刷舞蹈合集！"
+    },
+    {
+      "id": "pc-13",
+      "no": "NO.013",
+      "rarity": "R",
+      "title": "蓝墙听唱片 · 留声机微风",
+      "subtitle": "星光留声机日常卡通卡",
+      "image": "/stars/huashengmi/assets/pet-peanut.webp",
+      "bg": "/stars/huashengmi/assets/music.webp",
+      "note": "戴上耳机把音量调到刚刚好，静静听花生米唱歌吧 ♪"
+    },
+    {
+      "id": "pc-14",
+      "no": "NO.014",
+      "rarity": "R",
+      "title": "干饭放映厅 · 深夜摸鱼时光",
+      "subtitle": "睡衣陪伴日常卡通卡",
+      "image": "/stars/huashengmi/assets/pet-pajama.webp",
+      "bg": "/stars/huashengmi/assets/cinema.webp",
+      "note": "爆米花备好、米崽集合，今天也要在直播间笑出眼泪 🐾"
+    }
+  ],
+  "voiceClips": [
+    { "id": "v-call-1", "cat": "原声应援", "label": "\\花生米/\\花生米/\\花生米/\\花生米/\\花生米/", "emoji": "📣", "audio": "/stars/huashengmi/assets/voice/huashengmi-call.mp3" }
+  ],
+  "defaultProfile": {
+    "role": "最强 3500 · 练舞干饭人",
+    "category": "K-Pop 跳舞 / 抽象整活 / 干饭聊天",
+    "bio": "宇宙可观测最强 3500！喜欢 KISS OF LIFE 和跳 K-Pop 舞，爱吃东西，观众老调侃她说话流口水。欢迎米崽们来练舞室听亲唱、抽镭射小卡、DIY 拍立得、留下真实应援信～",
+    "tags": ["✨ 最强 3500", "💃 K-Pop 练舞", "🍿 爱吃东西", "💧 流口水大王", "🐾 米崽集合"]
+  },
+  "defaultPersona": [
+    {
+      "title": "✨ 宇宙可观测最强 3500",
+      "desc": "自带高甜抽象气场的「宇宙可观测最强 3500」！戴上鹅黄渔夫帽走进练舞室，就能和米崽们瞬间开启整活快乐时间！",
+      "quote": "“3500 怎么了？3500 也能拿捏全场最甜节目效果！”"
+    },
+    {
+      "title": "💃 K-Pop 练舞室常驻选手",
+      "desc": "喜欢 KISS OF LIFE 和跳 K-Pop 舞，跳过《Magnetic》《Alcohol-Free》《단발머리 (短发)》《연애의 조건 (恋爱的条件)》，甜妹与甜酷自由切换。",
+      "quote": "“米崽们，准备好了吗？这首一起跳！”"
+    },
+    {
+      "title": "🍿 干饭人 & 流口水大王",
+      "desc": "超爱吃各种好吃的，一聊美食眼睛发光；观众总说她说话流口水，本人嘴硬否认并反手戴上黑墨镜搞抽象。",
+      "quote": "“那绝对不是口水，是被好吃的香到的幸福露珠！”"
+    }
+  ],
+  "defaultMemes": [
+    {
+      "id": -101,
+      "term": "宇宙可观测最强 3500",
+      "category": "人设名梗",
+      "meaning": "花生米在直播间的标志性封号，水友们日常用「宇宙可观测最强 3500」和「3500米」来调侃和夸夸她超高的节目效果。",
+      "example": "开播啦！恭迎宇宙可观测最强 3500 打卡进练舞室！",
+      "author_nick": "练舞室收录"
+    },
+    {
+      "id": -102,
+      "term": "流口水大王",
+      "category": "弹幕黑话",
+      "meaning": "观众老调侃花生米说话容易流口水，加上她又超级爱吃东西，喜提「牛牛传媒流口水大王」称号（本人坚决不认）。",
+      "example": "🧻 纸巾已送达！流口水大王聊宵夜又绷不住啦！",
+      "author_nick": "练舞室收录"
+    },
+    {
+      "id": -103,
+      "term": "米崽",
+      "category": "粉丝文化",
+      "meaning": "花生米粉丝牌与粉丝们的专属爱称，也是每天在练舞室里陪花生米跳舞干饭、暖心互动的头号伙伴。",
+      "example": "米崽准时集合报道 🐾",
+      "author_nick": "练舞室收录"
+    },
+    {
+      "id": -104,
+      "term": "干饭雷达",
+      "category": "日常整活",
+      "meaning": "花生米超爱吃东西，聊着聊着就会突然开启深夜美食分享大会，弹幕集体被迫点外卖。",
+      "example": "主播别念菜名了，我手机已经打开外卖软件了 🍿",
+      "author_nick": "练舞室收录"
+    }
+  ],
+  "secretNote": {
+    "title": "花生米给米崽的秘密纸条",
+    "paragraphs": [
+      "被你三连点找到啦！🐾",
+      "戴着鹅黄渔夫帽、背着蓝白小花包，在练舞室陪米崽们聊天、干饭、跳 K-Pop、唱歌，就是每天最开心的时光。",
+      "虽然你们老说我说话流口水，但我发誓那一定是因为刚想到好吃的！谢谢每一位来练舞室陪我整活、给我写信的米崽——今天也要开心干饭，下次直播见！"
+    ],
+    "sign": "—— 宇宙可观测最强 3500 · 花生米 🌼🐾"
+  }
+}

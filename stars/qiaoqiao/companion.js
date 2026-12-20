@@ -5,6 +5,7 @@
   const buddy = $('buddy'),
     nest = $('nest'),
     layer = $('daylight');
+  const maxFade = 20;
   const memory = new Map();
   const prefix = 'qiaoqiao.companion.v1.';
   let persistent = true;
@@ -86,6 +87,12 @@
     },
   };
   const clothing = {
+    form: [
+      ['乔乔猫', 1],
+      ['小老虎', 15],
+      ['雪山白虎', 23],
+      ['星夜虎王', 30],
+    ],
     hat: [
       ['皇冠', 1],
       ['桃心结', 1],
@@ -93,6 +100,8 @@
       ['兔耳朵', 2],
       ['小夜巫', 4],
       ['蓝莓帽', 8],
+      ['玫瑰金冠', 12],
+      ['极光冠', 25],
     ],
     eyes: [
       ['墨镜', 1],
@@ -100,12 +109,17 @@
       ['圆眼镜', 1],
       ['爱心镜', 3],
       ['草莓镜', 9],
+      ['琥珀眼', 1],
+      ['海蓝镜', 20],
+      ['克罗心眼镜', 1],
     ],
     neck: [
       ['原味', 1],
       ['领结', 1],
       ['铃铛', 1],
       ['冬日围巾', 5],
+      ['海蓝领结', 18],
+      ['星光铃铛', 28],
     ],
     fur: [
       ['奶油', 1],
@@ -117,7 +131,7 @@
       ['金虎', 10],
     ],
   };
-  const slotName = { hat: '头饰', eyes: '眼睛', neck: '颈饰', fur: '毛色' };
+  const slotName = { form: '形态', hat: '头饰', eyes: '眼睛', neck: '颈饰', fur: '毛色' };
   const colors = ['#fffbf2', '#ffd398', '#d8b698', '#ffd5e6', '#c3eddb', '#e1d6ff', '#ffd678'];
   const levels = [
     '初次见面',
@@ -130,52 +144,149 @@
     '形影不离',
     '闪耀明星',
     '猫咖挚友',
+    '午后值班生',
+    '花园巡逻员',
+    '片场小助手',
+    '森林来客',
+    '小虎初长成',
+    '山林探险家',
+    '追风小将',
+    '海岸领航员',
+    '云端旅伴',
+    '月夜守望者',
+    '月光猎手',
+    '雪原足迹',
+    '雪山白虎',
+    '极光信使',
+    '极光守护者',
+    '星河旅人',
+    '逐星小虎',
+    '繁星守卫',
+    '星夜领主',
+    '猛虎大王',
   ];
-  const rewards = [
-    '兔耳朵和樱花毛色',
-    '爱心镜',
-    '小夜巫帽',
-    '冬日围巾',
-    '薄荷毛色',
-    '月光紫毛色',
-    '蓝莓贝雷帽',
-    '草莓眼镜',
-    '金色虎纹',
-  ];
+  const unlocks = Object.entries(clothing)
+    .flatMap(([slot, items]) =>
+      items.map(([name, required]) => [required, name + (slot === 'form' ? '形态' : '')]),
+    )
+    .filter(([required]) => required > 1)
+    .sort(([a], [b]) => a - b);
+  function unlockTip(lv) {
+    const target = unlocks.find(([n]) => n > lv)?.[0];
+    if (!target) return '已满级，星夜虎王和全部装扮都已解锁。';
+    const names = unlocks.filter(([n]) => n === target).map(([, name]) => name);
+    return (
+      'Lv.' +
+      target +
+      ' 解锁' +
+      names.join('、') +
+      '，还差 ' +
+      (threshold[target - 1] - state.xp) +
+      ' 点成长。'
+    );
+  }
+  function levelUp(lv) {
+    const names = unlocks.filter(([n]) => n === lv).map(([, name]) => name);
+    return '升到 Lv.' + lv + ' 啦！' + (names.length ? '解锁' + names.join('、') + '。' : levels[lv - 1]);
+  }
   const actions = {
-    pat: ['摸摸', '呼噜呼噜，摸到我喜欢的地方啦！'],
-    feed: ['喂虎粮', '谢谢你的小鱼干！'],
-    play: ['逗猫', '再陪我玩一会儿吧！'],
+    pat: ['呼噜噜……再摸一下耳朵嘛。', '好舒服，爪爪都松开啦。', '这只手我认得，是你呀！'],
+    feed: ['啊呜！这一口好香！', '嘴角有碎屑吗？帮我擦擦。', '好吃！给惜乔也留一口。'],
+    play: ['抓到你啦！这回换我躲。', '再来一局，我让你一只爪！', '尾巴都摇起来了！'],
   };
+  const tigerLines = {
+    pat: ['嗷呜……大王也喜欢摸头。', '只许你摸我的王字哦！', '我没撒娇，是胡须在蹭你。'],
+    feed: ['嗷呜！这口虎粮够劲！', '吃饱了，换我保护你和惜乔！', '小老虎宣布，你是最佳饲养员！'],
+    play: ['猛虎出山！咦，你躲哪儿了？', '接招！软乎乎的虎掌！', '嘘，我在练习悄悄扑过来。'],
+  };
+  let lastLine = '';
+  function pickLine(lines) {
+    const pool = lines.filter((line) => line !== lastLine);
+    lastLine = pool[Math.floor(Math.random() * pool.length)];
+    return lastLine;
+  }
+  function reply(k) {
+    const lines = [...(state.outfit.form ? tigerLines : actions)[k]];
+    if (k === 'feed' && state.hunger >= 90) lines.push('肚子圆滚滚的，想靠着你打个盹。');
+    if (k === 'pat' && state.joy < 45) lines.push('刚才有点想你，现在好多了。');
+    if (k === 'play' && state.joy >= 85) lines.push('今天跟你玩得最开心！');
+    return pickLine(lines);
+  }
+  function hello() {
+    const hour = new Date().getHours();
+    const sound = state.outfit.form ? '嗷呜' : '喵';
+    if (state.hunger < 30) return sound + '，等你等到肚子咕咕叫啦。';
+    if (state.joy < 30) return '你来啦！今天想多蹭蹭你。';
+    return pickLine([
+      sound + '！给你留了前排的位置。',
+      hour < 6
+        ? '还没睡呀？陪你看一会儿。'
+        : hour < 12
+          ? '早呀，今天也和惜乔一起加油！'
+          : hour < 18
+            ? '下午好，一起看看惜乔的新照片？'
+            : '晚上好呀，今天辛苦啦。',
+      state.outfit.form ? '小老虎报到，今天也要开心！' : '你一来，我的尾巴就翘起来啦！',
+    ]);
+  }
+  const greeting = $('petGreeting');
+  function positionGreeting() {
+    if (greeting.hidden) return;
+    const box = buddy.getBoundingClientRect();
+    const center = box.left + box.width / 2;
+    const left = clamp(
+      center - greeting.offsetWidth / 2,
+      12,
+      document.documentElement.clientWidth - greeting.offsetWidth - 12,
+    );
+    const below = box.top < greeting.offsetHeight + 22;
+    greeting.classList.toggle('below', below);
+    greeting.style.left = left + 'px';
+    greeting.style.top = (below ? box.bottom + 9 : box.top - greeting.offsetHeight - 6) + 'px';
+    greeting.style.setProperty('--tip', clamp(center - left - 5, 14, greeting.offsetWidth - 25) + 'px');
+  }
+  function greetOnce() {
+    if (document.hidden) {
+      document.addEventListener('visibilitychange', greetOnce, { once: true });
+      return;
+    }
+    if (drag || document.querySelector('dialog[open]')) return;
+    greeting.textContent = hello();
+    greeting.hidden = false;
+    positionGreeting();
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches)
+      greeting.animate(
+        [
+          { opacity: 0, transform: 'translateY(5px)' },
+          { opacity: 1, transform: 'translateY(0)' },
+        ],
+        { duration: 240 },
+      );
+    setTimeout(() => (greeting.hidden = true), 4200);
+  }
   const tasks = {
     clip: ['看切片', 3, '#/clips', '看一条直播切片'],
     dy: ['看抖音', 3, '#/works', '看乔乔的抖音作品或主页'],
     submit: ['投稿', 2, '#/submit', '成功发布一份作品'],
     note: ['留言', 2, '#/wall', '成功贴一张应援便签'],
   };
-  // 一份虎粮提供一点成长，每天最多三点。第十级还需满 90 个喂养日和三个自然月。
-  const threshold = [0, 3, 12, 24, 45, 75, 108, 150, 210, 270];
-  function threeMonthsFrom(start) {
-    const d = new Date(start);
-    const last = new Date(d.getFullYear(), d.getMonth() + 4, 0).getDate();
-    d.setDate(1);
-    d.setMonth(d.getMonth() + 3);
-    d.setDate(Math.min(new Date(start).getDate(), last));
-    return d.getTime();
-  }
+  // 每天四项任务共 10 份。成长值是累计喂养数，不设额外日期门槛。
+  const dailyFeeds = 10;
+  const threshold = [
+    0, 3, 8, 16, 27, 39, 55, 72, 92, 115, 140, 168, 197, 230, 265, 302, 341, 384, 428, 475, 525, 577, 631,
+    688, 747, 809, 873, 939, 1009, 1080,
+  ];
+  const maxXp = threshold.at(-1);
   function level() {
-    if (memberMode() && cloud) return cloud.level;
-    const lv = threshold.filter((t) => state.xp >= t).length;
-    if (lv === 10 && (!state.began || state.days < 90 || Date.now() < threeMonthsFrom(state.began))) return 9;
-    return lv;
+    return threshold.filter((t) => state.xp >= t).length;
   }
   function feed() {
-    if (state.counts.feed >= 3) return '今天已喂满 3 次，剩下的虎粮留到明天。';
+    if (state.counts.feed >= dailyFeeds) return '今天已喂满 10 次，剩下的虎粮留到明天。';
     if (state.food < 1) return '虎粮吃完啦，去「赚虎粮」做任务吧。';
     if (!state.began) state.began = Date.now();
     if (!state.counts.feed) state.days++;
     state.food--;
-    state.xp = Math.min(270, state.xp + 1);
+    state.xp = Math.min(maxXp, state.xp + 1);
     return '';
   }
   const taskNotice = $('taskNotice');
@@ -322,7 +433,7 @@
       )
       .join('')}</div>
       <p class="care-tip">${memberMode() ? '北京时间' : '本地时间'}每天零点刷新，每项限领一次。站内切片播放满 10 秒即可领取。外站无法核实播放时长，从这里打开切片、抖音原作或乔乔的抖音主页，离开本页满 10 秒再回来即可领取。</p>
-      <p class="care-tip">虎粮可累积，每天最多喂 3 份。累计喂养 90 天、成长值达到 270 且首次喂养满 3 个自然月后达到 10 级。中断不会掉级。</p>`;
+      <p class="care-tip">四项任务每天共 10 份虎粮，可累积。每天最多喂 10 份，每份增加 1 点成长。15 级解锁小老虎，1080 点升到 30 级。中断不会掉级。</p>`;
   }
 
   let key = '',
@@ -346,7 +457,7 @@
       last: Date.now(),
       date: day(),
       counts: { pat: 0, feed: 0, play: 0 },
-      outfit: { hat: 0, eyes: 0, neck: 0, fur: 0 },
+      outfit: { form: 0, hat: 0, eyes: 0, neck: 0, fur: 0 },
       x: 1,
       y: 1,
       fade: 8,
@@ -371,14 +482,14 @@
     const old = read(key);
     if (!old || typeof old !== 'object') return;
     for (const [k, max] of Object.entries({
-      xp: 270,
+      xp: maxXp,
       food: 100000,
       days: 100000,
       began: Date.now(),
       hunger: 100,
       joy: 100,
       last: Date.now(),
-      fade: 14,
+      fade: maxFade,
       x: 1,
       y: 1,
     })) {
@@ -392,7 +503,8 @@
     if (old.date === day()) for (const t in tasks) if (old.done?.[t] === true) state.done[t] = true;
     state.mini = old.mini === true;
     if (old.date === day())
-      for (const a in actions) state.counts[a] = clamp(Math.floor(Number(old.counts?.[a]) || 0), 0, 3);
+      for (const a in actions)
+        state.counts[a] = clamp(Math.floor(Number(old.counts?.[a]) || 0), 0, a === 'feed' ? dailyFeeds : 3);
     for (const k in clothing) {
       const i = old.outfit?.[k];
       if (Number.isInteger(i) && clothing[k][i]?.[1] <= level()) state.outfit[k] = i;
@@ -400,7 +512,7 @@
     settle();
   }
 
-  // 站点可独立部署前端。只有首次读取明确返回 404 时，才按账号使用本机存档。
+  // 主站的会员身份与可选的宠物云存档分开处理。
   let hasPetApi = true;
   const memberMode = () => hasPetApi && key.startsWith('member.');
   let cloud = null,
@@ -445,7 +557,7 @@
       const previous = read('device.' + key) || read(key);
       state = defaultPet();
       for (const k of ['x', 'y', 'fade'])
-        if (Number.isFinite(previous?.[k])) state[k] = clamp(previous[k], 0, k === 'fade' ? 14 : 1);
+        if (Number.isFinite(previous?.[k])) state[k] = clamp(previous[k], 0, k === 'fade' ? maxFade : 1);
       state.mini = previous?.mini === true;
     } else restore();
     draw();
@@ -494,16 +606,22 @@
           keepalive: body?.action === 'begin',
         });
         if (key !== account) return;
-        if (response.status === 401) {
-          switchPet('guest.' + guest, '游客小窝 ' + guest);
-          return;
-        }
-        if (!body && !previous && response.status === 404) {
+        // 未部署宠物接口时，主站的兜底路由会要求管理员登录。
+        // 这条 401 与水友会话无关，仅首次读取允许转为按账号存储。
+        const adminFallback =
+          response.status === 401 &&
+          (await response.json().catch(() => null))?.error === '请先登录管理员账号';
+        if (key !== account) return;
+        if (!body && !previous && (response.status === 404 || adminFallback)) {
           hasPetApi = false;
           syncFailed = false;
           restore();
           draw();
           if (nest.open) panel();
+          return;
+        }
+        if (response.status === 401 && !adminFallback) {
+          switchPet('guest.' + guest, '游客小窝 ' + guest);
           return;
         }
         if (!response.ok) {
@@ -621,6 +739,10 @@
       '<path fill="#8864b5" d="M35 39 59 2 103-6 87 9 109 37Z"/><path fill="#ffc34f" d="M41 27 101 25 106 40 34 38Z"/><ellipse fill="#5b467f" cx="72" cy="39" rx="51" ry="7"/><circle cx="102" cy="-5" r="6" fill="#ffef85"/>',
     ];
     hats.push(hats[2].replace('#ad3456', '#6b6abc'));
+    hats.push(
+      hats[0].replace('#ffd965', '#ff9db6'),
+      hats[0].replace('#ffd965', '#8deada').replace('#ff8bab', '#956efa'),
+    );
     const glasses = [
       '<g fill="#392530"><rect x="29" y="61" width="39" height="27" rx="12"/><rect x="80" y="61" width="39" height="27" rx="12"/><path d="M68 69Q74 65 80 69M20 63 29 68M119 68 128 63" fill="none"/></g><path stroke="white" stroke-width="4" d="m38 75 8-8m-3 13 5-5m42 0 8-8m-3 13 5-5"/>',
       '<path fill="#ffdc51" d="m47 60 4 10 11 1-8 7 2 10-9-5-9 5 2-10-8-7 11-1ZM101 60l4 10 11 1-8 7 2 10-9-5-9 5 2-10-8-7 11-1Z"/>',
@@ -628,12 +750,72 @@
       '<path fill="#fa7089" d="M47 88C5 59 43 52 47 66C58 50 88 62 47 88M101 88C59 59 97 52 101 66C112 50 142 62 101 88"/><path d="M66 73H82"/>',
     ];
     glasses.push(glasses[0].replace('#392530', '#d7436c'));
+    glasses.push(
+      [47, 101]
+        .map(
+          (x) => `<g transform="translate(${x} 74)">
+      <ellipse rx="10.8" ry="13" fill="#422637"/><path d="M-8 4Q0 10 8 3Q6 12 0 12T-8 4" stroke="none" fill="#cb7542"/>
+      <circle cx="-3" cy="-5" r="4" fill="#fff" stroke="none"/><circle cx="4" cy="3" r="2" fill="#fff5bb" stroke="none"/>
+    </g>`,
+        )
+        .join(''),
+    );
+    glasses.push(glasses[0].replace('#392530', '#335595'));
+    // 双层银框、烟紫镜片和镜腿十字花，避免多处渲染时 SVG 标识冲突。
+    const lens = `<path d="M26 63Q41 58 64 63Q70 65 67 76L65 82Q63 89 47 89Q32 90 28 83L24 70Q23 65 26 63Z" fill="#342638" stroke-width="5"/>
+        <path d="M26 63Q41 58 64 63Q70 65 67 76L65 82Q63 89 47 89Q32 90 28 83L24 70Q23 65 26 63Z" fill="#353148" stroke="#dfdfed" stroke-width="2.4"/>
+        <path d="M30 77Q45 85 63 73L61 82Q50 89 34 84Z" fill="#665a7d" stroke="none"/>
+        <path d="M37 74 45 66M43 76 50 69" stroke="#fffcfe" stroke-width="2.7"/>
+        <g transform="translate(25 70)" stroke-width="1.4" fill="#fff9f2">
+          <path d="M0-11 4-7 2-3 6-4 10 0 6 4 2 2 4 8 0 13-4 8-2 2-6 4-10 0-6-4-2-3-4-7Z"/>
+          <path d="M0-7V8M-6 0H6" stroke="#898599" stroke-width="1.1"/>
+          <circle r="2" fill="#b6b2ca"/>
+        </g>`;
+    glasses.push(
+      `<path d="M65 70Q74 64 83 70" stroke-width="6"/><path d="M65 70Q74 64 83 70" stroke="#dedeee" stroke-width="2"/>${lens}<g transform="translate(148 0) scale(-1 1)">${lens}</g>`,
+    );
     const collars = [
       '',
       '<path fill="#ee6e90" d="M74 121 54 110V136L74 126 94 136V110Z"/><circle fill="#ffe568" cx="74" cy="123" r="6"/>',
       '<path stroke="#bf344b" stroke-width="7" d="M52 116Q74 128 96 116" fill="none"/><circle fill="#ffdd68" cx="74" cy="125" r="10"/><path d="M67 124H81M74 125V134"/>',
       '<path fill="#75c9c5" d="M37 109Q73 121 112 109L108 122 119 142H100L91 128Q61 134 38 124Z"/><path stroke="#fff2e7" d="M57 116v11m15-9v10m15-11v10M104 134h8"/>',
     ];
+    collars.push(
+      collars[1].replace('#ee6e90', '#5a9aff'),
+      collars[2].replace('#bf344b', '#6b56c4').replace('#ffdd68', '#fff3a2'),
+    );
+    const form = state.outfit.form || 0;
+    if (form) {
+      const coat =
+        form === 3
+          ? '#51577e'
+          : form === 2
+            ? '#fffaf1'
+            : ['#ffb44d', '#ff943c', '#dfa26d', '#ffb4bd', '#91dbc7', '#c5b6f9', '#ffc633'][fur];
+      const stripe = form === 3 ? '#ffde8d' : form === 2 ? '#6a7396' : '#673629';
+      const side = `<circle cx="28" cy="43" r="21" fill="${coat}"/>
+        <circle cx="28" cy="43" r="13" fill="#ff959e"/><path d="M15 34Q19 24 31 25" stroke="#fff4c9" stroke-width="3" fill="none"/>`;
+      const cheek = `<path fill="${stripe}" stroke="none" d="M18 54Q29 55 36 61L16 61ZM12 69 28 75 12 79ZM11 87 26 85 14 94Z"/>
+        <ellipse cx="34" cy="94" rx="10" ry="5.3" fill="#ff8c94" stroke="none"/>
+        <path stroke="#ffdad4" stroke-width="1.6" d="m31 92-2 4m7-4-2 4"/>
+        <path d="M19 90 4 87M20 98 7 101" fill="none" stroke-width="2.5"/>`;
+      return `<svg viewBox="-4 -13 156 160" aria-hidden="true"><g stroke="#382332" stroke-width="3.3" stroke-linecap="round" stroke-linejoin="round">
+        ${side}<g transform="translate(148 0) scale(-1 1)">${side}</g>
+        <path fill="${coat}" d="M13 72Q21 29 74 30Q127 29 135 72L140 84 135 85 140 96 134 96Q126 124 74 124Q22 124 14 96L8 96 13 85 8 84Z"/>
+        <path fill="#fff6dc" stroke="none" d="M17 96Q27 82 47 91Q57 83 74 88Q91 83 101 91Q121 82 131 96Q123 122 74 122Q25 122 17 96"/>
+        ${cheek}<g transform="translate(148 0) scale(-1 1)">${cheek}</g>
+        <g transform="translate(8 -5) scale(.89 .92)">${hats[hat]}</g>
+        <path stroke="${stripe}" fill="none" stroke-width="4.3" d="M63 39Q74 37 85 39M66 47H82M74 38V55M62 56Q74 54 86 56"/>
+        ${form === 3 ? '<path fill="#ffdf8c" stroke="none" d="M43 39 46 46 53 48 46 51 43 58 40 51 33 48 40 46ZM105 39 108 46 115 48 108 51 105 58 102 51 95 48 102 46Z"/>' : ''}
+        ${glasses[eyes]}
+        <path fill="#ff8997" d="M68 90Q74 87 80 90Q79 94 74 96Q69 94 68 90Z" stroke-width="2.7"/>
+        <path d="M68 101Q74 114 80 101" fill="#ff8492" stroke-width="2.5"/>
+        <path d="M61 98Q67 105 74 96Q81 105 87 98" fill="#fff6dc" stroke-width="2.8"/>
+        <path d="M54 96h.1M59 92h.1M94 96h.1M89 92h.1" stroke="${stripe}" stroke-width="2.4"/>
+        <path fill="#fff7e6" d="M26 124Q26 109 42 108Q59 108 60 124Q60 135 43 134Q26 135 26 124ZM88 124Q89 108 106 108Q122 109 122 124Q122 135 105 134Q88 135 88 124Z"/>
+        <path d="M37 126v6m10-6v6m54-6v6m10-6v6" stroke-width="2.3"/>${collars[neck]}
+      </g></svg>`;
+    }
     return `<svg viewBox="-4 -13 156 160" aria-hidden="true">
       <g stroke="#372431" stroke-width="3.3" stroke-linecap="round" stroke-linejoin="round">
       <path fill="${colors[fur]}" d="M19 67Q11 15 26 21L54 40Q73 35 95 40L121 21Q135 15 128 68C154 112 109 124 74 123C32 123-4 107 19 67Z"/>
@@ -657,41 +839,40 @@
     const r = bounds();
     buddy.style.left = Math.round(10 + r.x * state.x) + 'px';
     buddy.style.top = Math.round(9 + r.y * state.y) + 'px';
+    positionGreeting();
   }
   let drawnLevel;
   function draw() {
     drawnLevel = level();
     buddy.classList.toggle('mini', state.mini);
-    buddy.innerHTML = sprite() + `<span>乔乔猫 · Lv.${level()}</span>`;
+    buddy.innerHTML =
+      sprite() +
+      `<span>${state.outfit.form ? clothing.form[state.outfit.form][0] : '乔乔猫'} · Lv.${level()}</span>`;
     layer.style.opacity = state.fade / 100;
-    document.documentElement.style.setProperty('--daily-strength', state.fade / 14);
+    // 保留原有 0–14% 的视觉效果，在新增范围内逐渐增强，避免高档位被截断。
+    const strength = state.fade <= 14 ? state.fade / 14 : 1 + (state.fade - 14) / 24;
+    document.documentElement.style.setProperty('--daily-strength', strength);
     place();
   }
   const bar = (name, value, max) =>
     `<label class="gauge">${name}<progress value="${value}" max="${max}"></progress><small>${value} / ${max}</small></label>`;
   function care() {
     const lv = level(),
-      full = lv === 10;
-    const unlockAt =
-      memberMode() && cloud
-        ? cloud.unlockDate
-        : state.began
-          ? new Date(threeMonthsFrom(state.began)).toLocaleDateString('zh-CN')
-          : '';
+      full = lv === threshold.length;
     return `<button class="foodbar" data-gofood>
-      <span>虎粮 <b>${state.food}</b> 份</span><span>已喂 ${state.days} 天 · 今天 ${state.counts.feed}/3 ›</span>
+      <span>虎粮 <b>${state.food}</b> 份</span><span>已喂 ${state.days} 天 · 今天 ${state.counts.feed}/${dailyFeeds} ›</span>
     </button>
     <div class="meters">
-      ${bar('成长', state.xp, threshold[lv] || 270)}
+      ${bar('成长', state.xp, threshold[lv] || maxXp)}
       ${bar('饱腹', state.hunger, 100)}${bar('心情', state.joy, 100)}
     </div>
     <div class="treats">
       <button data-care="pat">摸摸<small>心情 +9</small></button>
-      <button data-care="feed">喂虎粮<small>${state.counts.feed >= 3 ? '今日已喂满' : !state.food ? '暂无虎粮' : '消耗 1 份'}</small></button>
+      <button data-care="feed">喂虎粮<small>${state.counts.feed >= dailyFeeds ? '今日已喂满' : !state.food ? '暂无虎粮' : '消耗 1 份'}</small></button>
       <button data-care="play">逗猫<small>心情 +18</small></button>
     </div>
-    <p class="care-tip">${full ? '猫咖挚友，所有装扮都解锁啦！' : state.xp >= 270 ? '已满成长值，喂养满 90 天且满 3 个月即可升至满级。' : '下一级解锁' + rewards[lv - 1] + '。每份虎粮增加 1 点成长。'}</p>
-    <p class="care-tip">${full ? '' : unlockAt ? unlockAt + ' 满 3 个月 · 累计喂养 ' + Math.min(state.days, 90) + ' / 90 天' : '初次领取 3 份虎粮，首次喂养后开始计算 3 个月。'}</p>
+    <p class="care-tip">${unlockTip(lv)}</p>
+    <p class="care-tip">${full ? '每天还可以继续喂养和互动。' : '每份虎粮增加 1 点成长，距离下一级还差 ' + (threshold[lv] - state.xp) + ' 点。'}${lv >= 15 ? ' 在装扮里切换猫和虎。' : ' 15 级可变身小老虎。'}</p>
     ${state.counts.pat === 3 ? '<a class="bonus" href="https://www.douyin.com/video/7702728799179452901" target="_blank" rel="noopener noreferrer">乔乔猫的秘密 · 去看小猫 ↗</a>' : ''}`;
   }
 
@@ -702,7 +883,7 @@
           `<div class="outfits"><b>${slotName[k]}</b><div>${options
             .map(
               ([name, required], i) =>
-                `<button data-slot="${k}" data-index="${i}" aria-pressed="${state.outfit[k] === i}" ${required > level() ? 'disabled' : ''}>${k === 'fur' ? `<i style="background:${colors[i]}"></i>` : ''}${name}${required > level() ? ' · Lv.' + required : ''}</button>`,
+                `<button data-slot="${k}" data-index="${i}" aria-pressed="${(state.outfit[k] || 0) === i}" ${required > level() ? 'disabled' : ''}>${k === 'fur' ? `<i style="background:${colors[i]}"></i>` : ''}${name}${required > level() ? ' · Lv.' + required : ''}</button>`,
             )
             .join('')}</div></div>`,
       )
@@ -715,7 +896,7 @@
       ${memberMode() ? '<p>等级、虎粮、喂养天数与装扮跟随会员账号。位置、大小与背景浓度仅保存在本设备。</p><div class="tools"><button data-cloud="retry">同步最新进度</button><button data-cloud="logout">退出会员登录</button></div>' : key.startsWith('member.') ? '<p>本站暂未启用云存档。进度和装扮按账号保存在当前浏览器，换设备后不会同步。</p><div class="tools"><button data-cloud="logout">退出会员登录</button></div>' : '<p>游客与离线进度只存于本机。</p><div class="tools"><button data-cloud="login">登录牛牛宇宙</button></div>'}
       ${persistent ? '' : '<p>浏览器存储已禁用，本机数据关闭后会丢失。</p>'}
       <label>每日背景 <output id="opacityVal">${state.fade}%</output>
-      <input id="opacity" type="range" min="0" max="14" step="1" value="${state.fade}"></label>
+      <input id="opacity" type="range" min="0" max="${maxFade}" step="1" value="${state.fade}"></label>
       <p>每天从相册随机选一张，放映室封面会更清晰。调到 0% 即可隐藏背景照片。</p>
       <div class="tools"><button data-tool="size">${state.mini ? '还原大小' : '缩小乔乔猫'}</button><button data-tool="reset">回到右下角</button></div>
       <p>拖动猫咪就能换位置，也可以用方向键微调。</p>
@@ -766,8 +947,7 @@
     if (memberMode()) {
       if (!canAct()) return;
       return syncPet({ action: k }, key, (data, previous) => {
-        notice =
-          data.level > previous.level ? '升级啦！解锁了' + rewards[previous.level - 1] + '。' : actions[k][1];
+        notice = data.level > previous.level ? levelUp(data.level) : reply(k);
         if (nest.open) {
           panel();
           bounce();
@@ -784,15 +964,10 @@
         return;
       }
     }
-    state.counts[k] = Math.min(state.counts[k] + 1, 3);
+    state.counts[k] = Math.min(state.counts[k] + 1, k === 'feed' ? dailyFeeds : 3);
     state.hunger = clamp(state.hunger + (k === 'feed' ? 22 : k === 'play' ? -4 : 0), 10, 100);
     state.joy = clamp(state.joy + (k === 'feed' ? 4 : k === 'play' ? 18 : 9), 10, 100);
-    notice =
-      level() > lv
-        ? '升级啦！解锁了' + rewards[lv - 1] + '。'
-        : k === 'pat' && state.counts.pat === 3
-          ? '小猫彩蛋藏在陪伴页啦。'
-          : actions[k][1];
+    notice = level() > lv ? levelUp(level()) : reply(k);
     commit();
     panel();
     bounce();
@@ -921,7 +1096,7 @@
   });
   nest.addEventListener('input', (e) => {
     if (e.target.id === 'opacity') {
-      state.fade = clamp(Number(e.target.value), 0, 14);
+      state.fade = clamp(Number(e.target.value), 0, maxFade);
       $('opacityVal').textContent = state.fade + '%';
       commit();
     }
@@ -931,6 +1106,7 @@
     if (!e.isPrimary || e.button !== 0) return;
     e.preventDefault();
     ignoreClick = false;
+    greeting.hidden = true;
     buddy.setPointerCapture(e.pointerId);
     drag = { id: e.pointerId, startX: e.clientX, startY: e.clientY, x: state.x, y: state.y };
   });
@@ -981,6 +1157,7 @@
     notice = '';
     tab = 'care';
     panel();
+    greeting.hidden = true;
     nest.showModal();
     nest.scrollTop = 0;
   });
@@ -1009,5 +1186,5 @@
   }, 60000);
   state = defaultPet();
   draw();
-  identityCheck();
+  identityCheck().then(greetOnce);
 })();

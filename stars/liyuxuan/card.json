@@ -1,10 +1,15 @@
 {
-  "accent_color": "#EA580C",
+  "accent_color": "#0B4A68",
   "builders": [
     {
       "name": "su颜",
       "github": "LiLiangF",
       "note": "重设计鲤鱼炫个人主页，新增四图轮播和应援便签"
+    },
+    {
+      "name": "Imgyt259",
+      "github": "Imgyt259",
+      "note": "蓝色鱼塘主题改版、游鱼互动、漂流瓶留言湾与每日一曲"
     }
   ]
 }

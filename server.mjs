@@ -3052,6 +3052,7 @@ const ASSET_MIME = {
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
   '.webp': 'image/webp',
+  '.woff2': 'font/woff2',
   '.ico': 'image/x-icon',
 };
 const assetFileCache = new Map();
@@ -3858,6 +3859,35 @@ const server = http.createServer(async (req, res) => {
         __V_COSMOS_BG__: 'cosmos-bg.jpg',
         __V_LOGO__: 'logo.png',
       });
+      return;
+    }
+
+    if (pathname === '/wallet' || pathname === '/wallet/') {
+      sendHtmlPage(req, res, 'wallet.html', {
+        __V_COSMOS_CSS__: 'cosmos.css',
+        __V_WALLET_CSS__: 'wallet.css',
+        __V_WALLET_JS__: 'wallet.js',
+        __V_MEMBER_UI_JS__: 'member-ui.js',
+        __V_LOGO__: 'logo.png',
+      });
+      return;
+    }
+
+    if (pathname === '/exam' || pathname === '/exam/') {
+      sendHtmlPage(req, res, 'exam.html', {
+        __V_COSMOS_CSS__: 'cosmos.css',
+        __V_EXAM_CSS__: 'exam.css',
+        __V_EXAM_JS__: 'exam.js',
+        __V_MEMBER_UI_JS__: 'member-ui.js',
+        __V_LOGO__: 'logo.png',
+      });
+      return;
+    }
+
+    if (pathname === '/coin-admin' || pathname === '/coin-admin/' || pathname === '/coin-admin.html') {
+      sendHtmlPage(req, res, 'coin-admin.html', {
+        __V_ADMIN_COINS_JS__: 'admin-coins.js',
+      }, { 'X-Robots-Tag': 'noindex, nofollow' });
       return;
     }
 

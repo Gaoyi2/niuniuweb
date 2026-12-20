@@ -9,7 +9,8 @@
     "collector": "node collector.mjs",
     "server": "node server.mjs",
     "start:api": "node server.mjs",
-    "start:collector": "node collector.mjs"
+    "start:collector": "node collector.mjs",
+    "test": "node --test"
   },
   "dependencies": {
     "huya-danma-listener": "0.1.6",

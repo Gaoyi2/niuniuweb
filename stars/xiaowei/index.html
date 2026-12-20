@@ -3,47 +3,30 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>小唯 · 樱粉豆奶云朵美术馆 | 牛牛宇宙</title>
-  <meta name="description" content="小唯独立多页樱粉豆奶云朵美术馆 — 极简云朵画廊、名场面放映室、豆奶表情包、展厅词典与云朵应援墙。">
+  <title>小唯 · XIAOWEI | 牛牛宇宙</title>
+  <meta name="description" content="小唯的写真日记、直播切片、舞蹈作品与应援留言。">
   <link rel="icon" type="image/png" href="/assets/logo.png">
   <link rel="stylesheet" href="/assets/star-modules.css?v=__V_STAR_MOD_CSS__">
-  <link rel="stylesheet" href="/stars/xiaowei/style.css">
+  <link rel="stylesheet" href="/stars/xiaowei/style.css?v=__V_CSS__">
 </head>
 <body>
-  <header class="xw-top">
-    <a class="xw-back" href="/"><svg class="ni-ico ni-ico-l" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.5 8H3.5"/><path d="M7.5 4L3.5 8l4 4"/></svg>牛牛宇宙</a>
-    <div class="xw-center-mark">
-      <span>SAKURA CLOUD MUSEUM</span>
-      <strong>小唯 · 豆奶云朵馆</strong>
-    </div>
-    <div class="xw-right">
-      <span class="xw-live" id="xwLive"><i></i>状态读取中</span>
-      <a class="xw-huya" href="https://www.huya.com/31461014" target="_blank" rel="noopener noreferrer">虎牙 31461014<svg class="ni-ico ni-ico-ur" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.8 11.2L11.2 4.8"/><path d="M5.8 4.8h5.4v5.4"/></svg></a>
-    </div>
-  </header>
-
-  <main class="xw-main" id="xwView">
-    <div class="xw-loading">正在步入小唯的樱粉云朵展厅…</div>
-  </main>
-
-  <footer class="xw-foot">
-    <span>小唯 · 樱粉豆奶云朵美术馆</span>
-    <span><a href="/data">数据观测台</a> · <a href="/admin">后台管理</a> · <a href="/">返回双星主宇宙</a></span>
-  </footer>
-
-  <!-- Bottom Floating Frosted Glass Museum Dock -->
-  <nav class="xw-dock" aria-label="云朵展厅导航">
-    <a href="#/home" data-route="home">首页</a>
-    <a href="#/archive" data-route="archive">档案</a>
-    <a href="#/clips" data-route="clips">切片</a>
-    <a href="#/gallery" data-route="gallery">图库</a>
-    <a href="#/wall" data-route="wall">应援墙</a>
-    <a href="#/submit" data-route="submit">投稿</a>
-  </nav>
-
+  <div class="mast-slot"><header class="mast">
+    <a class="brand" href="#/home" aria-label="小唯首页">XW<sup>♡</sup></a>
+    <nav aria-label="主导航">
+      <a href="#/home" data-route="home">首页</a>
+      <a href="#/archive" data-route="archive">档案</a>
+      <a href="#/gallery" data-route="gallery">写真</a>
+      <a href="#/clips" data-route="clips">切片</a>
+      <a href="#/wall" data-route="wall">应援墙</a>
+      <a href="#/submit" data-route="submit">投稿</a>
+    </nav>
+    <div class="links"><a href="/">← 牛牛宇宙</a><a href="/data#/room/31461014">数据档案 ↗</a></div>
+  </header></div>
+  <main id="xwView"></main>
+  <footer><span>XIAOWEI ♡ 小唯</span><a href="/">返回牛牛宇宙 ↑</a></footer>
   <dialog class="xw-dialog" id="submitDialog">
     <div class="xd-head">
-      <h3 id="sdTitle">向云朵美术馆投稿</h3>
+      <h3 id="sdTitle">向小唯投稿</h3>
       <button type="button" class="xd-x" id="sdClose" aria-label="关闭">✕</button>
     </div>
     <form class="xd-body" id="submitForm"></form>
@@ -59,6 +42,51 @@
 
   <div class="xw-toast" id="xwToast" hidden></div>
   <script src="/assets/star-modules.js?v=__V_STAR_MOD_JS__" defer></script>
-  <script src="/stars/xiaowei/app.js" defer></script>
+  <script src="/stars/xiaowei/app.js?v=__V_JS__" defer></script>
+  <template id="home">
+    <section class="hero" aria-label="小唯写真轮播">
+      <div class="portraits"></div>
+      <div class="intro">
+<h1>Xiao<em>Wei</em><svg viewBox="0 0 90 80" aria-hidden="true"><path d="M22 68Q-5 1 19 12Q31 16 32 37C65 -20 96 9 22 68Z"/></svg></h1>
+        <div class="name"><strong>小唯</strong></div>
+        <div class="actions">
+          <a class="room" href="https://www.huya.com/31461014" target="_blank" rel="noopener noreferrer"><i></i>虎牙直播间 ↗</a>
+          <a href="https://www.xiaohongshu.com/user/profile/616e336900000000020212e9" target="_blank" rel="noopener noreferrer">小红书 ↗</a>
+          <a href="https://www.douyin.com/user/MS4wLjABAAAAurRsC7qZE7EWOXltgLocz9TOrCvAZd6Rc-vg-kXu_J5sQCO95Epwt0SwYmc2JOBb" target="_blank" rel="noopener noreferrer">抖音 ↗</a>
+        </div>
+      </div>
+      <div class="controls">
+        <button aria-label="上一张">←</button><button aria-label="下一张">→</button>
+        <b></b><span class="track"></span><span class="total"></span><button class="play"></button>
+      </div>
+      <div class="thumbs"></div>
+    </section>
+    <div class="xw-page">
+      <section class="profile">
+        <div class="heading"><h2>About <em>Wei</em></h2><span>认识小唯</span><a href="#/archive">查看档案 ↗</a></div>
+        <div class="bio">
+          <div>
+            <h3>小唯 <small>ENFJ</small></h3>
+            <p>笑起来清甜可爱，音乐一响，眼神里就多了几分飒气。从镜头前的清纯邻家女孩，到舞台上利落又自信的她，这份反差是小唯最迷人的地方。</p>
+            <p>她也有 ENFJ 热情又细腻的一面。比起一个人说个不停，她更喜欢和弹幕有来有回，把直播间聊成老朋友的聚会。</p>
+            <div id="liveSummary"></div>
+          </div>
+          <dl>
+            <div><dt>生日</dt><dd>2004 年 6 月 9 日</dd></div>
+            <div><dt>年龄</dt><dd id="age">22 岁</dd></div>
+            <div><dt>星座</dt><dd>双子座</dd></div>
+            <div><dt>身高</dt><dd>166 cm</dd></div>
+            <div><dt>体重</dt><dd>92 斤</dd></div>
+            <div><dt>毕业院校</dt><dd>南京传媒学院</dd></div>
+          </dl>
+        </div>
+      </section>
+      <section>
+        <div class="heading"><h2>Photo <em>Diary</em></h2><span>写真日记</span><a href="#/gallery">全部写真 ↗</a></div>
+        <div class="prints"></div>
+      </section>
+      <div id="extras"></div>
+    </div>
+  </template>
 </body>
 </html>
