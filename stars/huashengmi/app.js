@@ -131,17 +131,41 @@
     const title = String(c.title || '');
     return tags.includes('bgm-track') || /^\[曲目(?:投稿)?\]/.test(title);
   }
+  function isBgmLinkClip(c) {
+    if (!c) return false;
+    const tags = String(c.tags || '').toLowerCase();
+    const title = String(c.title || '');
+    return tags.includes('bgm-link') || /^\[亲唱(?:投稿)?\]/.test(title);
+  }
   function isVoiceClip(c) {
     if (!c) return false;
     const tags = String(c.tags || '').toLowerCase();
     const title = String(c.title || '');
-    return tags.includes('voice-clip') || /^\[语音(?:投稿)?\]/.test(title);
+    return tags.includes('voice-clip') || tags.includes('voice-link') || /^\[语音(?:投稿)?\]/.test(title);
   }
   function isSpecialClip(c) {
-    return isBgmTrackClip(c) || isVoiceClip(c);
+    return isBgmTrackClip(c) || isBgmLinkClip(c) || isVoiceClip(c);
   }
   function isArchiveNote(n) {
     return Boolean(n && /^\[档案手账(?:投稿)?\]/.test(String(n.content || '').trim()));
+  }
+  function isFeedbackNote(n) {
+    return Boolean(n && /^\[意见反馈\]/.test(String(n.content || '').trim()));
+  }
+  function isInternalNote(n) {
+    return isArchiveNote(n) || isFeedbackNote(n);
+  }
+  function parseFeedbackNote(n) {
+    const body = String(n.content || '').trim().replace(/^\[意见反馈\]\s*/, '');
+    const m = body.match(/^【([^】]{1,16})】\s*([\s\S]*)$/);
+    return {
+      id: String(n.id),
+      cat: m ? m[1].trim() : '功能点子',
+      text: (m ? m[2] : body).trim(),
+      author: n.nick || '热心米崽',
+      likes: Number(n.likes) || 0,
+      created_at: n.created_at || ''
+    };
   }
   function parseArchiveNote(n) {
     const body = String(n.content || '').trim().replace(/^\[档案手账(?:投稿)?\]\s*/, '');
@@ -161,8 +185,11 @@
     const clips = d.clips.filter(c => safeUrl(c.url, true));
     const approvedSongs = clips.filter(c => isBgmTrackClip(c) && Number(c.featured) === 1);
     play?.syncApprovedTracks?.(approvedSongs);
+    const approvedBiliSongs = clips.filter(c => isBgmLinkClip(c) && Number(c.featured) === 1);
+    play?.syncApprovedBiliTracks?.(approvedBiliSongs);
     const approvedVoices = clips.filter(c => isVoiceClip(c) && Number(c.featured) === 1);
     studio?.syncApprovedVoiceClips?.(approvedVoices);
+    renderFeedbackList();
   }
 
   let cfg = FALLBACK_CONFIG;
@@ -351,7 +378,7 @@
   function startRealNotesDrift() {
     clearInterval(driftTimer);
     driftTimer = setInterval(() => {
-      const publicNotes = (data && Array.isArray(data.notes)) ? data.notes.filter(n => !isArchiveNote(n)) : [];
+      const publicNotes = (data && Array.isArray(data.notes)) ? data.notes.filter(n => !isInternalNote(n)) : [];
       if (document.hidden || !ui.driftEnabled || !publicNotes.length) return;
       const note = publicNotes[driftCursor % publicNotes.length];
       driftCursor += 1;
@@ -405,7 +432,7 @@
   function renderHomeLower(d) {
     const notices = Array.isArray(d.star.notices) ? d.star.notices : [];
     const pubClips = (Array.isArray(d.clips) ? d.clips : []).filter(c => !isSpecialClip(c));
-    const pubNotes = (Array.isArray(d.notes) ? d.notes : []).filter(n => !isArchiveNote(n));
+    const pubNotes = (Array.isArray(d.notes) ? d.notes : []).filter(n => !isInternalNote(n));
     const topClip = pubClips[0];
     const topPhoto = (d.wallpapers && d.wallpapers[0]) || (d.fanart && d.fanart[0]);
     const topSticker = d.stickers && d.stickers[0];
@@ -749,7 +776,7 @@
   }
 
   function renderWallPage(d) {
-    const notes = (Array.isArray(d.notes) ? d.notes : []).filter(n => !isArchiveNote(n));
+    const notes = (Array.isArray(d.notes) ? d.notes : []).filter(n => !isInternalNote(n));
     return '<div class="pg-wrap">' +
       '<div class="pg-head pg-head-light">' +
         '<div><span class="pg-kicker">MIZAI POST OFFICE · 米崽来信邮局</span><h2 class="pg-title">给花生米寄一封真实应援信（' + notes.length + ' 封）</h2></div>' +
@@ -995,7 +1022,8 @@
 
   async function like(button) {
     const gallery = button.hasAttribute('data-hm-glike');
-    const id = gallery ? button.dataset.hmGlike : button.dataset.hmWlike;
+    const isFb = button.hasAttribute('data-hm-fblike');
+    const id = gallery ? button.dataset.hmGlike : (isFb ? button.dataset.hmFblike : button.dataset.hmWlike);
     const liked = gallery ? visitLikedPhotos : visitLikedNotes;
     const source = gallery ? 'gallery' : 'wall';
     const key = source + '/' + id;
@@ -1017,6 +1045,8 @@
         syncDerivedModules(data);
         if (route === 'gallery') render();
         play?.addXp?.(3);
+      } else if (isFb) {
+        renderFeedbackList();
       } else {
         const current = view.querySelector('[data-hm-wlike="' + id + '"]');
         if (current) {
@@ -1097,7 +1127,7 @@
       await load({ afterWrite: true });
       if (quick || wall) {
         const note = data?.notes.find(n => String(n.id) === String(result.id));
-        if (note && !isArchiveNote(note)) spawnRealNoteBubble(note, true);
+        if (note && !isInternalNote(note)) spawnRealNoteBubble(note, true);
       }
     } catch (error) {
       toast(error.message);
@@ -1179,7 +1209,7 @@
       const editing = view.querySelector('form:not([hidden])');
       if (initial || !editing || (afterWrite && route === 'wall' && editing.dataset.pending)) render();
       if (initial) {
-        const first = data.notes.find(n => !isArchiveNote(n));
+        const first = data.notes.find(n => !isInternalNote(n));
         if (first) setTimeout(() => spawnRealNoteBubble(first), 900);
         scrollToSection();
       }
@@ -1209,6 +1239,98 @@
     if (route === 'home' || !data) load();
   }
 
+  function renderFeedbackList() {
+    const listEl = document.getElementById('feedbackList');
+    const countEl = document.getElementById('fbCount');
+    if (!listEl) return;
+    const raw = (data && Array.isArray(data.notes))
+      ? data.notes.filter(n => isFeedbackNote(n) && Number(n.pinned) === 1)
+      : [];
+    const items = raw
+      .map(parseFeedbackNote)
+      .sort((a, b) => (b.likes - a.likes) || (Number(b.id) - Number(a.id)));
+    if (countEl) countEl.textContent = String(items.length);
+    listEl.textContent = '';
+    if (!items.length) {
+      const empty = document.createElement('div');
+      empty.className = 'fb-empty';
+      empty.textContent = '暂无已审核通过的建议，欢迎提交你的好点子（管理员审核通过后会展示在这里）～';
+      listEl.append(empty);
+      return;
+    }
+    items.forEach(item => {
+      const card = document.createElement('article');
+      card.className = 'fb-item';
+      const top = document.createElement('div');
+      top.className = 'fb-item-top';
+      const cat = document.createElement('span');
+      cat.className = 'fb-cat';
+      cat.textContent = item.cat;
+      const author = document.createElement('span');
+      author.className = 'fb-author';
+      author.textContent = '@' + item.author;
+      top.append(cat, author);
+
+      const text = document.createElement('p');
+      text.className = 'fb-text';
+      text.textContent = item.text;
+
+      const foot = document.createElement('div');
+      foot.className = 'fb-item-foot';
+      const time = document.createElement('span');
+      time.textContent = item.created_at ? String(item.created_at).slice(0, 10) : '刚刚';
+      const likeBtn = document.createElement('button');
+      likeBtn.type = 'button';
+      likeBtn.className = 'fb-like-btn';
+      likeBtn.dataset.hmFblike = item.id;
+      likeBtn.textContent = '🐾 ' + item.likes.toLocaleString('zh-CN');
+      if (visitLikedNotes.has(item.id)) likeBtn.disabled = true;
+      likeBtn.addEventListener('click', () => like(likeBtn));
+      foot.append(time, likeBtn);
+
+      card.append(top, text, foot);
+      listEl.append(card);
+    });
+  }
+
+  function setupFeedbackBox() {
+    const btn = document.getElementById('openFeedbackBtn');
+    const dlg = document.getElementById('feedbackDialog');
+    const form = document.getElementById('feedbackForm');
+    const submitBtn = document.getElementById('feedbackSubmitBtn');
+    if (!btn || !dlg) return;
+
+    btn.addEventListener('click', () => {
+      renderFeedbackList();
+      if (!dlg.open) dlg.showModal();
+    });
+
+    form?.addEventListener('submit', async e => {
+      e.preventDefault();
+      const fd = new FormData(form);
+      const cat = String(fd.get('cat') || '功能点子').trim();
+      const nick = String(fd.get('nick') || '').trim();
+      const content = String(fd.get('content') || '').trim();
+      if (!content) { toast('请先写下你的想法或建议～'); return; }
+      if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = '发送中…'; }
+      try {
+        await requestJson('/api/cosmos/submit/note', {
+          star: slug,
+          nick: nick || '热心米崽',
+          content: `[意见反馈] 【${cat}】${content}`
+        }, 15000);
+        form.reset();
+        toast('💌 已提交给管理员审核！管理员精选通过后会展示在愿望箱供大家点赞～');
+        await load(true);
+        renderFeedbackList();
+      } catch (err) {
+        toast(err.message || '发送失败，请稍后重试');
+      } finally {
+        if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = '提交审核 💌'; }
+      }
+    });
+  }
+
   async function boot() {
     try {
       const local = await requestJson('/stars/huashengmi/site-config.json', undefined, 4500);
@@ -1219,6 +1341,7 @@
     setupPanoramicBackdrop();
     setupPlaylistSongs();
     setupQuickNoteBar();
+    setupFeedbackBox();
     play?.init?.({ toast, config: cfg });
     studio?.init?.({ toast, play, config: cfg });
     modules.bindInteractions({ root: view, slug, getData: () => data, ui, rerender: render, toast, openLightbox });

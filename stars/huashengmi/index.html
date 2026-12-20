@@ -195,21 +195,23 @@
       <a href="https://www.bilibili.com/video/BV1fWU3zKE16/" target="_blank" rel="noopener noreferrer">B站舞蹈合集 ↗</a>
       <a href="/data#/room/31456621">数据看板</a>
       <a href="/admin">管理员后台</a>
+      <button type="button" class="footer-feedback-btn" id="openFeedbackBtn">💡 意见反馈</button>
     </div>
     <div class="footer-credit">
       <span>花生米的练舞室 · 粉丝共建主题页（By <strong>Lvvvv</strong>）</span>
     </div>
   </footer>
 
-  <!-- ==================== 弹窗 1：花生米星光留声机（亲唱自动连播 / 8 款治愈白噪音 / 本机歌单） ==================== -->
+  <!-- ==================== 弹窗 1：花生米星光留声机（入站欢迎原声 / 亲唱 B 站直达歌单 / 8 款治愈白噪音 / 本机歌单） ==================== -->
   <dialog id="playlist" aria-labelledby="playlistTitle">
     <form method="dialog"><button type="submit" aria-label="关闭留声机">×</button></form>
     <h2 id="playlistTitle">🎧 花生米星光留声机</h2>
-    <p class="pl-sub">支持导入本机音频 · 内置 8 款治愈白噪音陪伴</p>
+    <p class="pl-sub">入站欢迎原声 · 亲唱 B 站直达歌单（新标签打开不离开当前页）· 8 款治愈白噪音</p>
 
     <div class="bgm-mode-tabs" id="bgmModeTabs" role="group" aria-label="音乐频道">
-      <button type="button" data-bgm-tab="vocal" class="is-on">♪ 本地歌单</button>
-      <button type="button" data-bgm-tab="noise">🌿 治愈白噪音（8款）</button>
+      <button type="button" data-bgm-tab="bili" class="is-on">🎤 亲唱直达</button>
+      <button type="button" data-bgm-tab="vocal">♪ 本地歌单</button>
+      <button type="button" data-bgm-tab="noise">🌿 治愈白噪音</button>
     </div>
 
     <div class="bgm-player-card">
@@ -219,14 +221,17 @@
         </div>
         <div class="bgm-meta">
           <strong id="bgmTrackTitle">暂无托管曲目</strong>
-          <span id="bgmTrackSub">可导入本地音频播放，或切换治愈白噪音</span>
+          <span id="bgmTrackSub">可点下方亲唱直达去 B 站听，或导入本地音频 / 听白噪音</span>
           <div class="bgm-controls">
-            <button type="button" id="bgmPrevBtn" aria-label="上一首">⏮</button>
-            <button type="button" id="bgmPlayBtn" class="is-main" aria-label="播放或暂停">▶ 播放</button>
-            <button type="button" id="bgmNextBtn" aria-label="下一首">⏭</button>
-            <button type="button" id="bgmLoopBtn" title="切换自动连播 / 单曲循环">🔁 连播</button>
+            <button type="button" id="bgmWelcomeBtn" class="is-main" title="重播花生米入站欢迎原声">📣 播放欢迎原声</button>
+            <span class="bgm-local-controls" id="bgmLocalControls" hidden>
+              <button type="button" id="bgmPrevBtn" aria-label="上一首">⏮</button>
+              <button type="button" id="bgmPlayBtn" class="is-main" aria-label="播放或暂停">▶ 播放</button>
+              <button type="button" id="bgmNextBtn" aria-label="下一首">⏭</button>
+              <button type="button" id="bgmLoopBtn" title="切换自动连播 / 单曲循环">🔁 连播</button>
+            </span>
           </div>
-          <label class="bgm-vol-row">
+          <label class="bgm-vol-row" id="bgmVolRow" hidden>
             <span>🔈 音量</span>
             <input type="range" id="bgmVolRange" min="0" max="100" value="5">
             <em id="bgmVolVal">5%</em>
@@ -234,9 +239,27 @@
         </div>
       </div>
 
-      <!-- 频道 1：花生米亲唱 + 管理员审核通过曲目 -->
-      <div id="bgmPaneVocal">
-        <div class="bgm-kpop-tip">ℹ️ 为尊重与保护音乐版权，站内暂不托管翻唱或商用歌曲音频。你仍可导入本机音频（仅保存在当前浏览器）或切换到「治愈白噪音」。</div>
+      <!-- 频道 1：花生米亲唱 B 站直达歌单（新标签打开，当前页不跳转 + 支持水友投稿管理员审核） -->
+      <div id="bgmPaneBili">
+        <div class="bgm-kpop-tip">🎤 点击曲目会在新标签页打开 B 站播放，当前练舞室页面不会跳转离开；也欢迎水友补充花生米亲唱 B 站链接（管理员审核通过后展示）。</div>
+        <div class="bgm-track-list" id="bgmBiliList"></div>
+        <div class="bgm-submit-wrap">
+          <button type="button" class="bgm-submit-toggle" id="bgmBiliSubmitToggle">➕ 补充花生米亲唱（B站链接 · 需管理员审核）</button>
+          <form class="bgm-submit-form" id="bgmBiliSubmitForm" hidden>
+            <input type="text" name="title" aria-label="亲唱歌名" required maxlength="40" placeholder="歌名（例如：小幸运 - 花生米亲唱）">
+            <input type="url" name="url" aria-label="B站视频链接" required placeholder="B站视频链接（https://www.bilibili.com/video/BV...）">
+            <input type="text" name="author_nick" aria-label="你的署名（选填）" maxlength="24" placeholder="你的署名（选填）">
+            <div class="bgm-submit-foot">
+              <span>提交后进入 /admin 切片管理，管理员点「设精选」后即刻加入亲唱直达歌单。</span>
+              <button type="submit" id="bgmBiliSubmitBtn">📨 提交审核</button>
+            </div>
+          </form>
+        </div>
+      </div>
+
+      <!-- 频道 2：本机导入歌单（仅保存在当前浏览器） -->
+      <div id="bgmPaneVocal" hidden>
+        <div class="bgm-kpop-tip">ℹ️ 为尊重与保护音乐版权，站内暂不托管翻唱或商用歌曲音频。你仍可导入本机音频（仅保存在当前浏览器）或切换到「亲唱直达 / 治愈白噪音」。</div>
         <div class="bgm-track-list" id="bgmTrackList"></div>
         <div class="bgm-submit-wrap">
           <button type="button" class="bgm-submit-toggle" id="bgmSubmitToggle">➕ 导入本地歌曲</button>
@@ -460,13 +483,13 @@
     </div>
   </dialog>
 
-  <!-- ==================== 弹窗 4：花生米原声语音盒（支持叠音、拼句连播和本地导入） ==================== -->
+  <!-- ==================== 弹窗 4：花生米原声语音盒（支持叠音、拼句连播、B 站投稿审核与本地导入） ==================== -->
   <dialog id="voiceDialog" class="studio-dialog" aria-labelledby="voiceTitle">
     <form method="dialog"><button type="submit" aria-label="关闭语音盒">×</button></form>
     <div class="st-head">
-      <span class="gc-kicker">PEANUT SOUNDBOARD · 鬼畜叠音 &amp; 本机语音</span>
+      <span class="gc-kicker">PEANUT SOUNDBOARD · 鬼畜叠音 · 本机语音 · B站投稿</span>
       <h2 id="voiceTitle">🔊 花生米原声语音盒</h2>
-      <p>点击试听，开启鬼畜叠音后可同时播放多条语音。点「+」加入拼句队列，按顺序连播。</p>
+      <p>点击试听，开启鬼畜叠音后可同时播放多条语音，点「+」加入拼句队列连播；也支持投稿 B 站原声切片，管理员精选后收录展示。</p>
     </div>
 
     <div class="vc-toolbar">
@@ -475,6 +498,7 @@
         <label class="vc-toggle"><input type="checkbox" id="vcOverlapCheck" checked> 🔥 鬼畜叠音</label>
         <button type="button" class="st-btn-soft" id="vcRandomBtn">🎲 随机一句</button>
         <button type="button" class="st-btn-soft" id="vcStopBtn">⏹ 停止语音</button>
+        <button type="button" class="st-btn-soft" id="vcBiliSubmitToggle">📺 B站语音投稿</button>
         <button type="button" class="st-btn-primary" id="vcSubmitToggle">➕ 导入本地语音</button>
       </div>
     </div>
@@ -507,7 +531,36 @@
       </div>
     </form>
 
+    <form class="vc-submit-form" id="vcBiliSubmitForm" hidden>
+      <div class="vc-sub-head">
+        <strong>📺 投稿 B 站语音切片（管理员审核精选后展示）</strong>
+        <button type="button" id="vcBiliSubmitCancel">收起</button>
+      </div>
+      <div class="vc-sub-grid">
+        <input type="text" name="label" aria-label="语音标题" required maxlength="40" placeholder="语音标题（必填，如：\花生米/ 直播名场面）">
+        <input type="text" name="nick" aria-label="署名（选填）" maxlength="24" placeholder="署名（选填）">
+        <select name="cat" aria-label="语音分类">
+          <option value="原声应援">原声应援</option>
+          <option value="日常甜言">日常甜言</option>
+          <option value="干饭整活">干饭整活</option>
+          <option value="抽象名言">抽象名言</option>
+        </select>
+      </div>
+      <div class="vc-sub-audio-row">
+        <input type="url" name="url" aria-label="B站视频链接" required placeholder="B站视频链接（https://www.bilibili.com/video/BV...）">
+      </div>
+      <div class="vc-sub-foot">
+        <span>依托 B 站审核、零音频托管；管理员在 /admin 切片管理点「设精选」后自动收录到语音盒。</span>
+        <button type="submit" class="st-btn-primary" id="vcBiliSubmitBtn">提交审核</button>
+      </div>
+    </form>
+
     <div class="vc-grid" id="vcGrid"></div>
+
+    <div class="vc-bili-box" id="vcBiliBox" hidden>
+      <div class="st-label">📺 B 站语音直达（管理员精选 · 新标签打开）</div>
+      <div class="vc-bili-grid" id="vcBiliGrid"></div>
+    </div>
 
     <div class="vc-pending-box" id="vcPendingBox" hidden>
       <div class="st-label">🎙️ 我的本机语音</div>
@@ -580,6 +633,37 @@
       <div class="sec-letter" id="secretBody"></div>
       <div class="sec-sign" id="secretSign">—— 宇宙可观测最强 3500 · 花生米 🌼🐾</div>
     </div>
+  </dialog>
+
+  <!-- ==================== 弹窗 8：意见反馈 & 想法愿望箱 ==================== -->
+  <dialog id="feedbackDialog" aria-labelledby="feedbackTitle">
+    <form method="dialog"><button type="submit" aria-label="关闭意见反馈箱">×</button></form>
+    <div class="fb-head">
+      <span class="gc-kicker">IDEA &amp; FEEDBACK BOX · 给 Lvvvv 提建议</span>
+      <h2 id="feedbackTitle">💡 意见反馈 &amp; 想法愿望箱</h2>
+      <p>对「花生米的练舞室」有新点子、想加的玩法或发现问题都可以写在这里！提交后由管理员审核筛选有效建议，通过后展示在下方愿望箱供大家点赞顶帖，作者会择优改进～</p>
+    </div>
+    <form class="fb-form" id="feedbackForm">
+      <div class="fb-form-row">
+        <select name="cat" aria-label="反馈类型">
+          <option value="功能点子">✨ 新功能点子</option>
+          <option value="内容建议">🎵 歌曲/素材建议</option>
+          <option value="页面问题">🛠️ 页面/兼容问题</option>
+          <option value="其他想法">💬 其他想法</option>
+        </select>
+        <input type="text" name="nick" aria-label="昵称或联系方式（选填）" maxlength="24" placeholder="昵称 / 联系方式（选填）">
+      </div>
+      <textarea name="content" aria-label="意见或想法内容" required maxlength="220" rows="3" placeholder="写下你的好点子、改进建议或遇到的问题（最多 220 字）…"></textarea>
+      <div class="fb-form-foot">
+        <span>经管理员在 /admin 留言管理点「置顶」审核通过后公开展示</span>
+        <button type="submit" class="st-btn-primary" id="feedbackSubmitBtn">提交审核 💌</button>
+      </div>
+    </form>
+    <div class="fb-list-head">
+      <strong>📬 管理员精选有效建议（<span id="fbCount">0</span>）</strong>
+      <span>按热度展示 · 点 🐾 顶一下</span>
+    </div>
+    <div class="fb-list" id="feedbackList"></div>
   </dialog>
 
   <!-- ==================== 弹窗 7：相册沉浸灯箱 ==================== -->

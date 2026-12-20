@@ -1351,7 +1351,9 @@ window.HuashengmiStudio = (() => {
     if (!dlg || !grid || !catsEl) return;
 
     const baseClips = Array.isArray(cfg.voiceClips) ? cfg.voiceClips.slice() : [];
+    const baseBiliClips = Array.isArray(cfg.voiceBiliClips) ? cfg.voiceBiliClips.slice() : [];
     let approvedVoiceClips = [];
+    let approvedVoiceBili = [];
     let localVoices = [];
     let activeCat = '全部';
     let queue = [];
@@ -1359,7 +1361,28 @@ window.HuashengmiStudio = (() => {
     let queueVersion = 0;
     let pendingLocalFile = null;
 
+    function safeBiliUrl(raw) {
+      try {
+        const u = new URL(String(raw || '').trim());
+        if (u.protocol !== 'https:' && u.protocol !== 'http:') return '';
+        const host = u.hostname.toLowerCase();
+        if (host === 'b23.tv' || host === 'bilibili.com' || host.endsWith('.bilibili.com')) return u.href;
+        return '';
+      } catch { return ''; }
+    }
+
     const getAllClips = () => baseClips.concat(approvedVoiceClips);
+    const getBiliVoiceClips = () => {
+      const seen = new Set();
+      const out = [];
+      baseBiliClips.concat(approvedVoiceBili).forEach(item => {
+        const url = safeBiliUrl(item?.url);
+        if (!url || seen.has(url)) return;
+        seen.add(url);
+        out.push(Object.assign({}, item, { url }));
+      });
+      return out;
+    };
 
     function stopAll() {
       queueVersion++;
@@ -1482,8 +1505,37 @@ window.HuashengmiStudio = (() => {
       localVoices.forEach(c => pGrid.append(makeVoiceItem(c, true)));
     }
 
+    function renderBiliGrid() {
+      const box = document.getElementById('vcBiliBox');
+      const bGrid = document.getElementById('vcBiliGrid');
+      if (!box || !bGrid) return;
+      const all = getBiliVoiceClips();
+      const list = activeCat === '全部' ? all : all.filter(c => c.cat === activeCat);
+      box.hidden = !list.length;
+      bGrid.textContent = '';
+      list.forEach(c => {
+        const a = document.createElement('a');
+        a.className = 'vc-bili-item';
+        a.href = c.url;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        const meta = document.createElement('span');
+        meta.className = 'vc-bili-meta';
+        const titleEl = document.createElement('span');
+        titleEl.textContent = `${c.emoji || '📺'} ${c.label}`;
+        const subEl = document.createElement('small');
+        subEl.textContent = (c.cat || '原声应援') + (c.author ? ` · @${c.author}` : '');
+        meta.append(titleEl, subEl);
+        const badge = document.createElement('span');
+        badge.className = 'vc-bili-badge';
+        badge.textContent = '去 B 站听 ↗';
+        a.append(meta, badge);
+        bGrid.append(a);
+      });
+    }
+
     function renderCats() {
-      const clips = getAllClips();
+      const clips = getAllClips().concat(getBiliVoiceClips());
       const cats = ['全部', ...new Set(clips.map(c => c.cat || '原声应援'))];
       if (!cats.includes(activeCat)) activeCat = '全部';
       catsEl.textContent = '';
@@ -1496,6 +1548,7 @@ window.HuashengmiStudio = (() => {
           activeCat = cat;
           catsEl.querySelectorAll('button').forEach(x => x.classList.toggle('is-on', x === b));
           renderGrid();
+          renderBiliGrid();
         });
         catsEl.append(b);
       });
@@ -1503,31 +1556,52 @@ window.HuashengmiStudio = (() => {
 
     syncApprovedVoicesFn = list => {
       if (!Array.isArray(list)) return;
-      approvedVoiceClips = list
+      approvedVoiceClips = [];
+      approvedVoiceBili = [];
+      list
         .filter(c => c && c.url)
-        .map(c => {
-          const tagParts = String(c.tags || '').split('|');
-          const cat = (tagParts[1] || '原声应援').trim() || '原声应援';
+        .forEach(c => {
+          const rawTags = String(c.tags || '');
+          const tagParts = rawTags.split('|').map(s => s.trim()).filter(Boolean);
+          const cat = tagParts.find(t => !/^(voice-clip|voice-link|bili)$/i.test(t)) || '原声应援';
           const label = String(c.title || '粉丝投稿语音')
             .replace(/^\[语音投稿\]\s*/, '')
             .replace(/^\[语音\]\s*/, '')
             .trim();
-          return {
-            id: 'v-ap-' + c.id,
-            cat,
-            label,
-            emoji: '🎙️',
-            audio: c.url,
-            author: c.author_nick || ''
-          };
+          const biliHref = safeBiliUrl(c.url);
+          if (biliHref || /\bbili\b|voice-link/i.test(rawTags)) {
+            if (!biliHref) return;
+            approvedVoiceBili.push({
+              id: 'vb-ap-' + c.id,
+              cat,
+              label,
+              emoji: '📺',
+              url: biliHref,
+              author: c.author_nick || ''
+            });
+          } else {
+            approvedVoiceClips.push({
+              id: 'v-ap-' + c.id,
+              cat,
+              label,
+              emoji: '🎙️',
+              audio: c.url,
+              author: c.author_nick || ''
+            });
+          }
         });
       renderCats();
       renderGrid();
+      renderBiliGrid();
     };
 
     const submitToggle = document.getElementById('vcSubmitToggle');
     const submitForm = document.getElementById('vcSubmitForm');
     const submitCancel = document.getElementById('vcSubmitCancel');
+    const biliSubmitToggle = document.getElementById('vcBiliSubmitToggle');
+    const biliSubmitForm = document.getElementById('vcBiliSubmitForm');
+    const biliSubmitCancel = document.getElementById('vcBiliSubmitCancel');
+    const biliSubmitBtn = document.getElementById('vcBiliSubmitBtn');
     const localFileInp = document.getElementById('vcLocalAudioFile');
     const localFileTip = document.getElementById('vcLocalFileTip');
     const submitBtn = document.getElementById('vcSubmitBtn');
@@ -1549,9 +1623,52 @@ window.HuashengmiStudio = (() => {
     submitToggle?.addEventListener('click', () => {
       if (!submitForm) return;
       submitForm.hidden = !submitForm.hidden;
+      if (!submitForm.hidden && biliSubmitForm) biliSubmitForm.hidden = true;
     });
     submitCancel?.addEventListener('click', () => {
       if (submitForm) submitForm.hidden = true;
+    });
+    biliSubmitToggle?.addEventListener('click', () => {
+      if (!biliSubmitForm) return;
+      biliSubmitForm.hidden = !biliSubmitForm.hidden;
+      if (!biliSubmitForm.hidden && submitForm) submitForm.hidden = true;
+    });
+    biliSubmitCancel?.addEventListener('click', () => {
+      if (biliSubmitForm) biliSubmitForm.hidden = true;
+    });
+    biliSubmitForm?.addEventListener('submit', async e => {
+      e.preventDefault();
+      const fd = new FormData(biliSubmitForm);
+      const label = String(fd.get('label') || '').trim();
+      const nick = String(fd.get('nick') || '').trim();
+      const cat = String(fd.get('cat') || '原声应援').trim();
+      const rawUrl = String(fd.get('url') || '').trim();
+      const url = safeBiliUrl(rawUrl);
+      if (!label) { notifyToast('请填写语音标题～'); return; }
+      if (!url) { notifyToast('请填写有效的 B 站视频链接（bilibili.com 或 b23.tv）'); return; }
+      if (biliSubmitBtn) { biliSubmitBtn.disabled = true; biliSubmitBtn.textContent = '提交中…'; }
+      try {
+        const res = await fetch('/api/cosmos/submit/clip', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            star: 'huashengmi',
+            title: '[语音] ' + label,
+            url,
+            tags: 'voice-clip|bili|' + cat,
+            author_nick: nick || '热心米崽'
+          })
+        });
+        const j = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(j.error || '提交失败（本地只读预览模式不支持写入）');
+        biliSubmitForm.reset();
+        biliSubmitForm.hidden = true;
+        notifyToast('📺 已提交给管理员！管理员在 /admin 切片管理点「设精选」后即可加入语音盒～');
+      } catch (err) {
+        notifyToast(err.message || '提交失败，请稍后重试');
+      } finally {
+        if (biliSubmitBtn) { biliSubmitBtn.disabled = false; biliSubmitBtn.textContent = '提交审核'; }
+      }
     });
     localFileInp?.addEventListener('change', e => {
       const f = e.target.files?.[0] || null;
@@ -1641,6 +1758,7 @@ window.HuashengmiStudio = (() => {
 
     renderCats();
     renderGrid();
+    renderBiliGrid();
     renderLocalGrid();
     renderQueue();
     document.addEventListener('click', e => {

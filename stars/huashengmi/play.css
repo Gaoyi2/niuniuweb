@@ -92,7 +92,7 @@
 /* ========== 3. 星光留声机弹窗（亲唱连播 / 无版权 K-Pop / 治愈白噪音 / 投稿审核） ========== */
 #playlist { width: min(540px, 94vw); background: linear-gradient(160deg, #d7edff 0%, #fffaf2 55%, #ffeef4 100%); }
 .pl-sub { opacity: .82; font-size: 13px; margin: 4px 0 12px; }
-.bgm-mode-tabs { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-bottom: 12px; }
+.bgm-mode-tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; margin-bottom: 12px; }
 .bgm-mode-tabs button {
   padding: 8px 6px; border-radius: 14px; font-size: 12.5px; font-weight: 850;
   background: rgba(255,255,255,.76); border: 1.5px solid #e6d1bc; color: #67422c; transition: background .16s;
@@ -111,6 +111,8 @@
 .bgm-meta strong { font-size: 15px; }
 .bgm-meta span { font-size: 12px; color: var(--muted); }
 .bgm-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.bgm-local-controls { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.bgm-local-controls[hidden], .bgm-vol-row[hidden] { display: none; }
 .bgm-controls button { padding: 6px 11px; border-radius: 999px; background: #fff3d6; font-size: 12.5px; font-weight: 850; }
 .bgm-controls button.is-main { background: var(--butter); padding: 6px 15px; }
 .bgm-controls button.is-on { background: #ffd8e6; color: #7a2344; }
@@ -124,6 +126,9 @@
 .bgm-track-item.is-on { background: #ffe89e; font-weight: 850; }
 .bgm-track-item > span:last-child { flex-shrink: 0; }
 .bgm-track-item small { display: block; font-size: 11px; opacity: .72; font-weight: 600; }
+.bgm-bili-item { color: #46230d; text-decoration: none; border: 1.5px solid #f0d7b6; transition: background .16s, transform .14s; }
+.bgm-bili-item:hover { background: #ffeec2; transform: translateY(-1px); }
+.bgm-bili-badge { font-size: 11.5px; font-weight: 850; padding: 3px 9px; border-radius: 999px; background: #ffe4ec; color: #9c254d; white-space: nowrap; }
 .bgm-kpop-tip { margin-top: 12px; padding: 8px 10px; border-radius: 12px; background: #f3f9ff; border: 1px dashed #b9d9f3; font-size: 12px; color: #365777; }
 .bgm-noise-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-top: 10px; }
 .bgm-noise-btn {
@@ -391,12 +396,24 @@
 .vc-sub-head button { padding: 4px 10px; border-radius: 999px; background: #fff; border: 1px solid var(--line); font-size: 11.5px; font-weight: 800; }
 .vc-sub-grid { display: grid; grid-template-columns: 1.4fr 1fr 0.9fr; gap: 8px; }
 .vc-sub-audio-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.vc-sub-audio-row input[type="url"] { flex: 1; min-width: 220px; }
+.vc-sub-audio-row input[type="url"] { flex: 1; min-width: 0; width: 100%; }
 .vc-submit-form input, .vc-submit-form select {
   padding: 9px 11px; border-radius: 12px; border: 1.5px solid var(--line); background: #fff; color: var(--cocoa); font: inherit; font-size: 13px;
 }
 .vc-sub-file-tip { font-size: 12px; font-weight: 800; color: #1b6b3a; background: #e6f7ed; padding: 6px 10px; border-radius: 10px; }
 .vc-sub-foot { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 11.5px; color: var(--muted); }
+.vc-bili-box { margin-top: 14px; padding: 12px; border-radius: 18px; background: linear-gradient(145deg, #fff7fb, #fffaf0); border: 1.5px solid #f0d7e3; }
+.vc-bili-box .st-label { margin-top: 0; }
+.vc-bili-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; }
+.vc-bili-item {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px;
+  border-radius: 14px; background: #fff; border: 1.5px solid #f0d7b6; color: #46230d; text-decoration: none;
+  font-size: 13px; font-weight: 800; transition: background .14s, transform .14s; min-width: 0;
+}
+.vc-bili-item:hover { background: #ffeec2; transform: translateY(-1px); }
+.vc-bili-meta { min-width: 0; display: grid; gap: 2px; overflow-wrap: anywhere; }
+.vc-bili-meta small { font-size: 11px; font-weight: 600; color: var(--muted); }
+.vc-bili-badge { font-size: 11px; font-weight: 850; padding: 3px 8px; border-radius: 999px; background: #ffe4ec; color: #9c254d; white-space: nowrap; flex-shrink: 0; }
 .vc-pending-box { margin-top: 14px; padding: 12px; border-radius: 18px; background: rgba(255,248,236,.8); border: 1.5px dashed #e2c5a0; }
 
 /* ========== 7. 跳舞桌宠 & 双角色物理巡逻 ========== */
@@ -408,6 +425,45 @@
 .dex-speed-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 10px; font-size: 12px; font-weight: 800; }
 .dex-speed-row button { padding: 5px 10px; border-radius: 999px; background: #fff; border: 1px solid var(--line); font-size: 12px; font-weight: 800; }
 .dex-speed-row button.is-on { background: #ff9ebc; color: #fff; border-color: transparent; }
+
+.footer-feedback-btn {
+  padding: 5px 12px; border-radius: 999px; background: var(--butter); color: #46230d;
+  font-size: 12.5px; font-weight: 850; border: 1.5px solid #e0a52c; transition: transform .14s;
+}
+.footer-feedback-btn:hover { transform: translateY(-1px); }
+
+#feedbackDialog { width: min(560px, 94vw); background: linear-gradient(160deg, #fffdf8 0%, #fff4e0 55%, #ffeef4 100%); }
+.fb-head p { font-size: 13px; color: var(--muted); margin: 4px 0 12px; line-height: 1.55; }
+.fb-form {
+  display: grid; gap: 9px; padding: 14px; border-radius: 18px;
+  background: rgba(255,255,255,.88); border: 1.5px solid #e9d2b5; margin-bottom: 14px;
+}
+.fb-form-row { display: grid; grid-template-columns: 0.9fr 1.1fr; gap: 8px; }
+.fb-form input, .fb-form select, .fb-form textarea {
+  width: 100%; min-width: 0; padding: 9px 11px; border-radius: 12px; border: 1.5px solid var(--line);
+  background: #fff; color: var(--cocoa); font: inherit; font-size: 13px;
+}
+.fb-form textarea { resize: vertical; min-height: 74px; }
+.fb-form-foot { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 11.5px; color: var(--muted); }
+.fb-list-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12.5px; color: var(--muted); margin-bottom: 8px; }
+.fb-list-head strong { color: var(--cocoa); font-size: 13.5px; }
+.fb-list { display: grid; gap: 8px; max-height: 280px; overflow-y: auto; padding-right: 2px; }
+.fb-empty { padding: 14px; text-align: center; font-size: 12.5px; color: var(--muted); background: rgba(255,255,255,.7); border-radius: 14px; border: 1.5px dashed #e2c5a0; }
+.fb-item {
+  display: grid; gap: 6px; padding: 11px 13px; border-radius: 16px;
+  background: rgba(255,255,255,.92); border: 1.5px solid #ecd7bd;
+}
+.fb-item-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+.fb-cat { font-size: 11px; font-weight: 850; padding: 2px 8px; border-radius: 999px; background: #fff0c7; color: #7a4311; }
+.fb-author { font-size: 11.5px; color: var(--muted); font-weight: 700; }
+.fb-text { margin: 0; font-size: 13px; line-height: 1.55; color: var(--cocoa); overflow-wrap: anywhere; }
+.fb-item-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 11px; color: var(--muted); }
+.fb-like-btn {
+  padding: 4px 10px; border-radius: 999px; background: #fff4df; border: 1px solid #e6c69b;
+  font-size: 12px; font-weight: 850; color: #5b2f13; transition: background .14s;
+}
+.fb-like-btn:hover:not(:disabled) { background: var(--butter); }
+.fb-like-btn:disabled { opacity: .65; }
 
 #petDexDialog { width: min(580px, 94vw); }
 .dex-head p { font-size: 13px; color: var(--muted); margin: 4px 0 12px; }
@@ -573,7 +629,7 @@
 }
 @media (max-width: 740px) {
   .wow-dock { width: 94%; padding: 15px; border-radius: 22px; }
-  .diy-import-row, .diy-text-grid, .vc-sub-grid, .quick-note-bar { grid-template-columns: minmax(0, 1fr); }
+  .diy-import-row, .diy-text-grid, .vc-sub-grid, .fb-form-row, .quick-note-bar { grid-template-columns: minmax(0, 1fr); }
   .qn-label { white-space: normal; }
   .diy-layout, .holo-layout { grid-template-columns: minmax(0, 1fr); }
   .holo-layout > *, .diy-layout > *, .bgm-meta, .vc-submit-form, .vc-sub-grid, .vc-submit-form input, .vc-submit-form select { min-width: 0; max-width: 100%; }
@@ -581,7 +637,7 @@
   .pet-bubble { max-width: min(74vw, 240px); }
   .pet-stage .pet-dock button { min-height: 32px; font-size: 12px; padding-inline: 8px; }
   body:has(input:focus, textarea:focus) .peanut-pet { visibility: hidden; }
-  .bgm-submit-form input, .vc-submit-form input, .vc-submit-form select, .quick-note-bar input, .diy-text-grid input { font-size: 16px; }
+  .bgm-submit-form input, .vc-submit-form input, .vc-submit-form select, .fb-form input, .fb-form select, .fb-form textarea, .quick-note-bar input, .diy-text-grid input { font-size: 16px; }
   .disco-hotspot { top: 4%; right: 8%; width: 62px; height: 62px; }
   .peanut-pet { right: 8px; bottom: max(10px, env(safe-area-inset-bottom)); }
   .pet-mini-fab { padding: 3px; }
