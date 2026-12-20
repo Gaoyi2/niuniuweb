@@ -1628,39 +1628,18 @@
       catView(img, catNames[ci]);
     };
     const movieURL = '/stars/xiaowei/assets/ruanruan.mp4';
-    let movieObject = '',
-      loadingMovie;
-    function loadMovie() {
-      if (loadingMovie) return loadingMovie;
-      loadingMovie = fetch(movieURL, { priority: 'low', signal: XW.signal(90000) })
-        .then(async (response) => {
-          if (!response.ok) throw Error();
-          movieObject = URL.createObjectURL(new Blob([await response.arrayBuffer()], { type: 'video/mp4' }));
-          return movieObject;
-        })
-        .catch(() => {
-          loadingMovie = undefined;
-          return movieURL;
-        });
-      return loadingMovie;
-    }
     $('#movieBtn').onclick = () => {
       let video = document.createElement('video');
       video.controls = true;
       video.playsInline = true;
-      video.preload = 'auto';
+      video.preload = 'metadata';
       video.poster = catPics[7];
+      video.src = movieURL;
       catView(video, '软软的眨眼瞬间 · 原声');
       video.onerror = () => {
         if (video.isConnected) $('#mediaTitle').textContent = '视频暂时无法播放，请检查网络后重试';
       };
-      const play = (url) => {
-        if (!video.isConnected) return;
-        video.src = url;
-        video.play().catch(() => {});
-      };
-      if (movieObject) play(movieObject);
-      else loadMovie().then(play);
+      video.play().catch(() => {});
     };
     catDialog.onclose = () => {
       const old = catMedia.querySelector('video');
