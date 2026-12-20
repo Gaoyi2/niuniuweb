@@ -7,6 +7,7 @@
 ```
 /opt/niuniu/
 ├── src/                 # 代码（仓库根目录全部内容，含 stars/、public/、deploy/）
+├── releases/            # 从目标镜像提取的只读前端快照，保留在 src 之外
 ├── pgdata/              # PostgreSQL 16 持久化数据目录
 ├── data/                # 上传文件（uploads/）及历史 SQLite 只读归档
 ├── backups/             # PostgreSQL 逻辑热备（niuniu-*.sql.gz，默认保留 7 天）
@@ -22,7 +23,7 @@
 均在 `/opt/niuniu/src/deploy` 下执行：
 
 ```bash
-docker compose up -d --build     # 构建并启动（无变更时用 up -d）
+docker compose up -d --no-build --pull never  # 仅用本地已有镜像启动已配置的服务
 docker compose ps                # 查看状态与健康检查
 docker compose logs -f api collector caddy
 docker compose restart api
@@ -33,26 +34,18 @@ docker compose restart collector
 
 ## 更新发版
 
-1. 本地改代码并测试（`node --check`、接口回归）。
-2. commit 并推送到仓库。
-3. 将代码同步到服务器 `/opt/niuniu/src`（例如 `rsync -av --delete --exclude deploy/.env --exclude data ./ user@<YOUR_SERVER_IP>:/opt/niuniu/src/`）。
-4. 在服务器 `/opt/niuniu/src/deploy` 执行：
+以下命令适用于已初始化的单机环境，数据库和本地 Caddy 镜像须可用。不要在同一项目并发发布。全新环境需先配置 .env、持久卷、数据库和代理。执行前取消当前 shell 中覆盖 .env 的 TAG 和 NNCM_STATIC_ROOT。脚本只更新应用和代理，不负责数据库或代理配置迁移。
 
-```bash
-./backup.sh pre-deploy          # 先备份
-docker compose build && docker compose up -d
-curl -fsS http://127.0.0.1:3210/api/health
-```
-
-也可直接执行 `./deploy.sh [TAG]`（更新 `.env` 里的 `TAG`、`build --pull`、`up -d` 并等待健康检查）。
+1. 使用通过回归的干净提交，同步到服务器 src，保留 deploy/.env、数据和 src 外的 releases。核对部署磁盘空间，保存旧提交、运行镜像 ID、旧标签、Caddyfile、Compose 和 .env。确认旧标签指向正在运行的应用镜像，且镜像含 /app/public/assets 和 /app/stars。若只有 latest，先给运行中的镜像另加一个未占用的恢复标签。不要清理恢复镜像。
+2. 在 deploy 目录执行 `bash backup.sh pre-deploy`，确认成功。使用未占用的新标签执行 `bash deploy.sh <新标签>`。已有标签即拒绝，不能用相同命令覆盖旧镜像。新版本只构建一次 api 镜像，采集器共用该镜像。
+3. 脚本从目标镜像提取静态目录到 releases，重建 API、采集器容器，检查镜像 ID、运行状态、重启次数及 Docker 健康。最长等待约 150 秒，需在采集器启动后看到两个递增的健康心跳及新房间元数据写入。有直播时还需看到本轮新弹幕、礼物或在线样本。休播时仅验证房间元数据，不要求观众发言。该检查不能代替逐房数据对账。
+4. 应用通过后切换 Caddy 静态挂载，确认代理运行，再写回 .env 的 TAG 和 NNCM_STATIC_ROOT。复核域名下的页面、静态资源、接口、采集队列和实际直播数据。全程允许短时版本混用和服务中断。持续异常时停止后续操作并回退。
 
 ## 回滚
 
-```bash
-./deploy.sh <旧版本TAG>         # 使用旧镜像标签重新部署
-```
+执行 `bash deploy.sh --rollback <旧标签>`。脚本要求本地已有目标镜像，禁止构建和拉取，复用同样的应用检查和静态资源切换。镜像缺失时在启动容器前退出。回滚后核对实际应用镜像 ID、Caddy 文件及访问情况，确认采集恢复。数据库、上传数据、Caddyfile 和环境变量中的其他配置不会自动回退。
 
-若旧版本没有单独镜像标签，则把代码还原到旧提交（`git checkout` 或还原备份文件）后重新 `docker compose build && docker compose up -d`。
+中途失败时 .env 仍保留旧设置，运行容器可能已切换。查看 `docker compose ps -a` 和 `docker compose logs --tail=100 api collector caddy`，明确执行旧标签回退，不要用 build 覆盖旧标签。若因外部平台、网络或数据库中断导致查验失败，核对实际镜像和采集状态后处理上游故障。保留当前及回退快照，确认没有挂载后再清理多余目录。
 
 旧版 `/opt/niuniu-dev`（systemd）保留作兜底：停止新栈后（`docker compose down`）可按旧方式启动，注意不能两个采集进程同时写同一个库。
 
@@ -79,7 +72,7 @@ curl -fsS http://127.0.0.1:3210/api/health
 ## 迁移到新机
 
 1. 旧机停采集/API，或先做一次在线备份。
-2. `rsync -av /opt/niuniu/ 新机:/opt/niuniu/`（至少包含 `src/`、`data/`、`deploy/.env`、`caddy/`）。
+2. `rsync -av /opt/niuniu/ 新机:/opt/niuniu/`（至少包含 `releases/`、`src/`、`data/`、`deploy/.env`、`caddy/`）。
 3. 新机 `cd /opt/niuniu/src/deploy && docker compose up -d`，检查 `docker compose ps` 与健康检查。
 4. 确认新机正常后修改 DNS 指向新机公网 IP。
 
@@ -127,3 +120,44 @@ docker exec niuniu-postgres-1 psql -U niuniu -d niuniu -c "SELECT pid, state, ro
 # 查看各容器实时 CPU / 内存
 docker stats --no-stream
 ```
+
+## 第一期运行指标
+
+参见[隔离验收记录、发布与回退检查表](phase-one-verification.md)。
+
+从 API、Collector 的现有容器日志按时间对齐 `[runtime]`、`[slow]`、`[queue]` 与主机监控。每分钟输出一次固定标签统计，耗时桶上界依次为 10、100、500、2000 毫秒和无穷，按四舍五入后的毫秒分桶，不累计。例 `[slow] {"route":"room","status":200,"ms":610}`。每个路由每分钟至多一条慢请求明细，禁止附上原始地址、参数和消息。容器日志仅供运维查看。
+
+- `http.*` 高而 `db.wait` 低时，比较缓存 `hit/stale/joined/refresh/failed`、SQL 执行耗时 `db.sql` 和 `db.analysisSql`（含连接等待的端到端耗时分别为 `db.read`、`db.analysisRead`） 和主机 CPU。合并等待数不等于实际重算次数。`db.wait` 为获取连接耗时，maxWaiting 为获取前观测的等待数；`db.timeout` 包含查询取消。
+- `/api/health` 的 ok 表示接口存活，数据库不可达要报错。用户数和容量最多复用 60 秒，collector_ok 单独检查 120 秒心跳。心跳正常时仍需查看采集队列。
+- 每 5 秒检查 pending、inFlight、最老待写 age、峰值 peak 和上批 duration（毫秒）。正常摘要每分钟最多一次，持续两次超过 5 秒或连续两次失败触发 queue-alert。首次丢弃立即报 queue-drop，queue-recovered 汇报本次累计。先核对失败时间和消息类型，不要盲目重放礼物。
+- 在隔离环境运行 `node --test tests/runtime.test.mjs`，模拟写入停滞、恢复和缓存请求合并。使用本机独立空库 nncm_test（预装 pg_trgm），仅为测试进程设置 NNCM_TEST_DATABASE_URL，执行 `node tests/replay.mjs 1` 对比 2066ede 和工作树。测试只接受 127.0.0.1，每次新建随机 schema，结束删除该 schema，切勿指向业务库。
+
+### 页面刷新与回退
+
+- 首页按上海自然日缓存，8 秒后有请求则后台刷新，180 秒后等待重建。访问量仅随正常刷新展示。分站按日期与主播标识缓存 30 秒；内容变更和隐私撤销清除受影响缓存及在途引用。新访客不触发清空。
+- 实时总览与今日晚报共用 30 秒基础统计；实时房间 45 秒。键区分范围、起点、固定终点、上海日期与房间，权限在读出后投影。上期随本期快照一起过期。原始分析缓存额外陈旧期限取 10 倍有效期与 300 秒的较大值，不续期；总览和房间轮询可短等 200 毫秒取得新结果。
+- 今日总览和房间约 45 秒、多日约 3 分钟刷新，历史关闭自动拉取。用 `node --test tests/runtime.test.mjs` 和隔离回放核对刷新次数与源时间。如有失效异常，回退配套 API 和静态资源版本，重启对应 API 使内存缓存清空，复核管理员与访客结果。
+
+### 隔离库统计对账
+
+按上文准备测试库后执行 `node tests/analytics.mjs`。脚本从 2066ede 取出旧日汇总，在 18 万条规律分布弹幕、少量礼物、跨日经验锚点和活动门票样本上比较逐房结果，并核对 0、1、20、21、80 个高光窗口的样本。空房与原实现一样不写日汇总行。
+
+首次本机 PostgreSQL 16.16 隔离测试，以 EXPLAIN (ANALYZE, BUFFERS) 执行时间为准，三轮中位数，旧版三条独立聚合时间相加，新版一条。今日、7 天、30 天分别由 8.47、51.80、354.54 ms 变为 4.07、14.57、57.53 ms。末轮共享命中页分别由 194、1362、3368 降至 97、681、1684，物理读页均为 0，30 天临时写页从 1014 降至 0。数值仅代表该数据集的数据库工作量，不能换算为线上响应时间。高光按 20 个窗口一批取样，80 个事件由 80 次取样往返降至 4 次。
+
+### 过载与维护
+
+Compose 的 API 服务使用以下三个整数参数。未填写时使用默认值，数值非法会在服务启动时明确报错，变更前可用 `docker compose --env-file deploy/.env.example -f deploy/docker-compose.yml config --quiet` 检查示例渲染。实际范围由 Node 在读取环境时校验。
+
+| 参数 | 默认 | 可选范围 |
+| --- | ---: | --- |
+| NNCM_ANALYSIS_CONCURRENCY | 2 | 1 至 2 |
+| NNCM_ANALYSIS_CAPACITY | 8 | 0 至 32，0 表示不排队 |
+| NNCM_ANALYSIS_QUEUE_MS | 5000 | 100 至 8000 毫秒 |
+
+首页后台刷新失败保留合格快照，硬期限取首页 180 秒与总览原期限的较早值。分站缓存 30 秒，最多 16 项。两类缓存同键失败退避 3 秒，繁忙且无合格结果返回 503。权限变化时，分析结果重新按最新权限过滤，无法安全复用的在途响应返回 503。个人展示开关仅清理会员映射、首页、动态昵称和对应账本。
+
+采集器收停机信号后停止接收，等在途事务完成，最多再跑三次剩余批次。8 秒停机预算含连接池关闭。出现 `[shutdown]` 时核对 pending、inFlight、drops 和容器退出码，事务卡住时写入结果可能未知，禁止据此直接重放。正常停机无法替代断电或强制终止时的持久化保障。
+
+- 每个 API 进程默认允许 2 个重建、8 个不同等待任务、每任务 2 条分析读取，排队最多 5 秒。2 秒为早期试验值，调整依据见[生产量级回放](phase-one-scale.md)。对单日和长周期读取，单句预算分别为 5、15 秒，总预算 10、30 秒含等待。仅在任务内复用的只读事务中设置超时，结束后回滚并归还连接。留意 analysis.wait、analysis.full、analysis.waitTimeout、analysis.sqlTimeout 与 db.timeout。
+- 过载先核对快照年龄。没有合格结果时返回 503 和 Retry-After，区别于原有限频 429。检查连接池等待和采集队列是否恢复，切勿用循环重启清空缓存。非必要预热争用时跳过。首次清理延后 3 分钟，汇总与清理在同一采集进程内互斥，按原周期触发，失败后下一轮重试。
+- 按隔离库说明执行 `node --test tests/*.test.mjs`。再仅为本次命令设置 OVERLOAD=1 执行 `node tests/replay.mjs`，锁定临时 schema 内的测试弹幕表，核验旧结果可用、冷请求超限返回 503、探活成功、解锁后新请求可用及 429 限流。恢复异常时回退上一套 API 模块与镜像，采集器单独复核跨日落库情况。
