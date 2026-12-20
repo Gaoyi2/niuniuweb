@@ -255,6 +255,8 @@ export const STAR_BY_ROOM = new Map(STAR_ROSTER.map((s) => [s.room_id, s]));
 const MAX_JSON_BODY = 12 * 1024 * 1024; // 12MB（支持最大 8MB 图片 base64 上传）
 const MAX_UPLOAD_BYTES = 8 * 1024 * 1024;
 const MAX_AUDIO_BYTES = 8 * 1024 * 1024; // 流式直写磁盘上限 8MB，避免 base64 展开爆内存
+const MAX_STATIC_UPLOAD_BYTES = 2 * 1024 * 1024;
+const MAX_GIF_UPLOAD_BYTES = 3 * 1024 * 1024;
 const SESSION_TTL_MS = 14 * 24 * 3600 * 1000;
 const MEMBER_SESSION_TTL_MS = 30 * 24 * 3600 * 1000;
 const HUYA_CODE_TTL_MS = 5 * 60 * 1000;
@@ -1261,6 +1263,12 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
     }
     const info = detectImageType(buf);
     if (!info) return { error: '无效的图片文件内容' };
+    if (info.ct === 'image/gif' && buf.length > MAX_GIF_UPLOAD_BYTES) {
+      return { error: '动图 GIF 大小不能超过 3MB' };
+    }
+    if (info.ct !== 'image/gif' && buf.length > MAX_STATIC_UPLOAD_BYTES) {
+      return { error: '静态图片大小不能超过 2MB，请先压缩或通过网页端上传' };
+    }
     const fname = `${Date.now().toString(36)}-${crypto.randomBytes(6).toString('hex')}${info.ext}`;
     fs.writeFileSync(path.join(uploadsDir, fname), buf);
     return { url: `/uploads/${fname}`, bytes: buf.length, ct: info.ct };
@@ -3446,12 +3454,46 @@ export async function createCosmosService({ db, dataDir, log, getLiveOverviewTod
       if (!STAR_BY_SLUG.has(slug)) { sendJson(res, 400, { error: '无效的主播星球' }); return true; }
       if (!nick || nick.length < 1) { sendJson(res, 400, { error: '请填写你的昵称' }); return true; }
       if (!content || content.length < 2) { sendJson(res, 400, { error: '应援留言至少写 2 个字哦' }); return true; }
+      const coreText = content.replace(/[\s\p{P}\p{S}]+/gu, '');
+      const isCheerNumber = /^(?:6{3,16}|23{2,12}|520|521|1314|888|999)$/.test(coreText);
+      const isCheerPhrase = isCheerNumber || /^(?:[哈呵嘿嘻啊呀呜冲牛赞强帅美爱6]{2,16}|(?:加油|冲鸭|好耶|太强了|牛牛){2,6})$/u.test(coreText);
+      if (!coreText || (/^\d+$/.test(coreText) && !isCheerNumber)) {
+        sendJson(res, 400, { error: '请写一句真实的应援内容，不能是纯数字或标点符号哦' });
+        return true;
+      }
+      if (!isCheerPhrase) {
+        // 放行常见笑声/应援字（如 哈哈哈哈哈、66666），仅拦截超长刷屏或无意义字符重复
+        if (/(.)\1{15,}/u.test(content) || /([^哈呵嘿嘻啊呀呜冲牛赞强帅美爱6])\1{7,}/u.test(content)) {
+          sendJson(res, 400, { error: '请不要连续重复刷同一个字或符号哦' });
+          return true;
+        }
+        const coreChars = Array.from(coreText);
+        const nonCheerChars = coreChars.filter((ch) => !/[哈呵嘿嘻啊呀呜冲牛赞强帅美爱6]/u.test(ch));
+        if ((nonCheerChars.length >= 8 && new Set(nonCheerChars).size <= 1) || (coreChars.length >= 16 && new Set(coreChars).size <= 2)) {
+          sendJson(res, 400, { error: '应援内容重复度过高啦，换句真诚的话吧' });
+          return true;
+        }
+      }
       const safeCheck = checkSubmissionSafety([nick, content], { allowUrl: false });
       if (!safeCheck.ok) { sendJson(res, 400, { error: safeCheck.error }); return true; }
+      const nowMs = Date.now();
+      const dupRow = await db.qGet(
+        `SELECT id FROM wall_notes
+         WHERE (star_slug = ? OR ip_hash = ?)
+           AND LOWER(content) = LOWER(?)
+           AND created_at >= ?
+           AND status <> 'rejected'
+         LIMIT 1`,
+        slug, ipHash, content, nowMs - 60 * 1000
+      );
+      if (dupRow) {
+        sendJson(res, 429, { error: '刚刚已经发过同样的应援啦，请 60 秒后再试' });
+        return true;
+      }
       const info = await insertSubmission(db, slug, memberId, 'note', `
         INSERT INTO wall_notes (star_slug, nick, huya_uid, content, pinned, likes, status, ip_hash, member_id, member_verified, created_at)
         VALUES (?, ?, ?, ?, 0, 0, 'approved', ?, ?, ?, ?) RETURNING id
-      `, slug, nick, huyaUid, content, ipHash, memberId, memberVerified, Date.now());
+      `, slug, nick, huyaUid, content, ipHash, memberId, memberVerified, nowMs);
       invalidateHomeCache();
       sendJson(res, 201, { ok: true, id: Number(info.lastInsertRowid), status: 'approved', member_verified: memberVerified, message: '留言已发布，已立刻挂上应援墙！' });
       return true;

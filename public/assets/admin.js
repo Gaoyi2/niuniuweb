@@ -50,29 +50,36 @@
     var p = function (n) { return String(n).padStart(2, '0'); };
     return (d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
   }
-  function readFileAsDataUrl(file) {
+  function readFileAsDataUrl(file, opts) {
+    var maxDim = (opts && opts.maxDim) || 1600;
+    var quality = (opts && opts.quality) || 0.82;
     return new Promise(function (resolve, reject) {
       var fr = new FileReader();
       fr.onload = function () {
         var raw = fr.result;
-        if (!file || file.type === 'image/gif' || file.size <= 320 * 1024) { resolve(raw); return; }
+        if (!file || file.type === 'image/gif') { resolve(raw); return; }
         var img = new Image();
         img.onload = function () {
           try {
-            var maxDim = 1600;
             var w = img.naturalWidth || img.width;
             var h = img.naturalHeight || img.height;
+            var needResize = Math.max(w, h) > maxDim;
+            if (!needResize && file.size <= 150 * 1024) { resolve(raw); return; }
             var sc = Math.min(1, maxDim / Math.max(w, h));
             var nw = Math.max(1, Math.round(w * sc));
             var nh = Math.max(1, Math.round(h * sc));
             var cv = document.createElement('canvas');
             cv.width = nw; cv.height = nh;
             var ctx = cv.getContext('2d');
-            ctx.fillStyle = '#FFFFFF';
-            ctx.fillRect(0, 0, nw, nh);
             ctx.drawImage(img, 0, 0, nw, nh);
-            var out = cv.toDataURL('image/jpeg', 0.82);
-            resolve(out.length < raw.length ? out : raw);
+            var out = cv.toDataURL('image/webp', quality);
+            if (!/^data:image\/webp/i.test(out)) {
+              ctx.fillStyle = '#FFFFFF';
+              ctx.fillRect(0, 0, nw, nh);
+              ctx.drawImage(img, 0, 0, nw, nh);
+              out = cv.toDataURL('image/jpeg', quality);
+            }
+            resolve((needResize || out.length < raw.length) ? out : raw);
           } catch { resolve(raw); }
         };
         img.onerror = function () { resolve(raw); };
@@ -860,7 +867,7 @@
         var btn = document.getElementById('btnUploadCover');
         if (btn) { btn.disabled = true; btn.textContent = '上传覆盖中…'; }
         try {
-          var b64 = await readFileAsDataUrl(f);
+          var b64 = await readFileAsDataUrl(f, { maxDim: 1600, quality: 0.82 });
           await api('/api/admin/star/' + encodeURIComponent(state.selectedStar) + '/cover', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -949,8 +956,9 @@
           var fileInp = cf.querySelector('input[type="file"]');
           if (fileInp && fileInp.files && fileInp.files[0]) {
             var f = fileInp.files[0];
-            if (f.size > 8 * 1024 * 1024) throw new Error('图片超过 8MB 上限');
-            var b64 = await readFileAsDataUrl(f);
+            if (f.type === 'image/gif' && f.size > 3 * 1024 * 1024) throw new Error('动图 GIF 不能超过 3MB');
+            if (f.size > 8 * 1024 * 1024) throw new Error('原图超过 8MB 上限');
+            var b64 = await readFileAsDataUrl(f, state.createKind === 'clip' ? { maxDim: 960, quality: 0.80 } : { maxDim: 1600, quality: 0.82 });
             if (state.createKind === 'clip') payload.cover_data = b64;
             else payload.image_data = b64;
           }
@@ -1095,7 +1103,7 @@
           var fi = ctf.querySelector('input[name="avatar_file"]');
           if (fi && fi.files && fi.files[0]) {
             if (fi.files[0].size > 8 * 1024 * 1024) throw new Error('头像图片超过 8MB 上限');
-            payload.avatar_data = await readFileAsDataUrl(fi.files[0]);
+            payload.avatar_data = await readFileAsDataUrl(fi.files[0], { maxDim: 400, quality: 0.82 });
             delete payload.clear_avatar;
           }
           var isEdit = Boolean(state.editingContributor && state.editingContributor.id);
