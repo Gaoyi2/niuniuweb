@@ -11,10 +11,10 @@
 | 主播 | 专属目录 | 线上访问路径 | 当前视觉基调 |
 | :--- | :--- | :--- | :--- |
 | **了了** | [`stars/liaoliao/`](stars/liaoliao/) | `/star/liaoliao` | 法式胶片画报站 |
-| **鲤鱼炫** | [`stars/liyuxuan/`](stars/liyuxuan/) | `/star/liyuxuan` | 暖调日杂生活志（已由 [@LiLiangF](https://github.com/LiLiangF) 共建首页） |
-| **乔乔乔大王** | [`stars/qiaoqiao/`](stars/qiaoqiao/) | `/star/qiaoqiao` | 奶油猫咖漫画站 |
-| **花生米** | [`stars/huashengmi/`](stars/huashengmi/) | `/star/huashengmi` | 日系毛绒手账站 |
-| **小唯** | [`stars/xiaowei/`](stars/xiaowei/) | `/star/xiaowei` | 樱粉豆奶云朵馆 |
+| **鲤鱼炫** | [`stars/liyuxuan/`](stars/liyuxuan/) | `/star/liyuxuan` | 蓝色鱼塘主题与漂流瓶（已由 [su颜 (@LiLiangF)](https://github.com/LiLiangF)、[@Imgyt259](https://github.com/Imgyt259) 共建） |
+| **乔乔乔大王** | [`stars/qiaoqiao/`](stars/qiaoqiao/) | `/star/qiaoqiao` | 惜乔放映室 & 乔乔猫咖双主题（已由 [@anglan666](https://github.com/anglan666) 共建） |
+| **花生米** | [`stars/huashengmi/`](stars/huashengmi/) | `/star/huashengmi` | 花生米的练舞室（已由 [Lvvvv (@LvvvvHxH)](https://github.com/LvvvvHxH) 共建） |
+| **小唯** | [`stars/xiaowei/`](stars/xiaowei/) | `/star/xiaowei` | 双子舞台 & 唯唯豆奶小卡册（已由 [@Gaoyi2](https://github.com/Gaoyi2)、[@guoyuchen99-ship-it](https://github.com/guoyuchen99-ship-it) 共建） |
 | **邦邦** | [`stars/bangbang/`](stars/bangbang/) | `/star/bangbang` | 一日四景（已由 [@cloudy-ll](https://github.com/cloudy-ll)、[我生活费都在这了 (@cost-of-living21)](https://github.com/cost-of-living21) 共建） |
 | **凯文KING** | [`stars/kevin/`](stars/kevin/) | `/star/kevin` | 白蓝热血日漫站 |
 | **小爽** | [`stars/xiaoshuang/`](stars/xiaoshuang/) | `/star/xiaoshuang` | 晴空樱花日记 |
